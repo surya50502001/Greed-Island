@@ -64,14 +64,14 @@ export interface EnemySpawnPoint {
 }
 
 export const INITIAL_ENEMY_SPAWNS: EnemySpawnPoint[] = [
-  { x: -38, z: -32, patrolRadius: 12, species: 'spider' },
-  { x: -64, z: -36, patrolRadius: 10, species: 'wolf' },
-  { x: -46, z: -60, patrolRadius: 11, species: 'spider' },
-  { x: 28, z: -28, patrolRadius: 13, species: 'wolf' },
-  { x: 42, z: 26, patrolRadius: 14, species: 'wolf' },
-  { x: -26, z: 44, patrolRadius: 12, species: 'wolf' },
-  { x: 16, z: 48, patrolRadius: 11, species: 'spider' },
-  { x: 46, z: -62, patrolRadius: 10, species: 'spider' },
+  { x: -66, z: -58, patrolRadius: 14, species: 'spider' },
+  { x: -94, z: -48, patrolRadius: 12, species: 'wolf' },
+  { x: -64, z: -88, patrolRadius: 12, species: 'spider' },
+  { x: 64, z: -54, patrolRadius: 14, species: 'wolf' },
+  { x: 76, z: 58, patrolRadius: 15, species: 'wolf' },
+  { x: -58, z: 74, patrolRadius: 13, species: 'wolf' },
+  { x: 54, z: 84, patrolRadius: 12, species: 'spider' },
+  { x: 92, z: -82, patrolRadius: 12, species: 'spider' },
 ];
 
 export interface EnemyDomainState {

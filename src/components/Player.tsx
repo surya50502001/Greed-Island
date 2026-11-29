@@ -691,6 +691,7 @@ export function Player({
         travelIdx,
         activeTravel.participantPlayerIds.length
       );
+      const prevYaw = ctrl.yaw;
       ctrl.position.set(sample.x, sample.y, sample.z);
       ctrl.velocity.set(0, 0, 0);
       ctrl.yaw = sample.yaw;
@@ -701,18 +702,50 @@ export function Player({
         groupRef.current.position.copy(ctrl.position);
         groupRef.current.rotation.y = ctrl.yaw;
       }
+      // Always keep the actual Hunter visible inside the translucent light-coat aura
       if (modelRef.current) {
-        modelRef.current.visible = !sample.isTransformedRay;
+        modelRef.current.visible = true;
       }
 
-      // Keep Hunter animating heroically (FlightAscend levitation on launch, Land brace on arrival)
-      if (!sample.isTransformedRay) {
-        animControllerRef.current.update(
-          sample.phase === 'Launching' || sample.phase === 'Preparing' ? 'FlightAscend' : 'Land',
-          0,
-          actions
+      // Continuous heroic sky-flight animation & forward torso tilt/banking
+      const flightClipState =
+        sample.phase === 'Preparing' ||
+        sample.phase === 'Launching' ||
+        sample.phase === 'Transforming'
+          ? 'FlightAscend'
+          : sample.phase === 'Flying'
+            ? 'FlightForward'
+            : sample.phase === 'Descending'
+              ? 'FlightDescend'
+              : 'Land';
+      animControllerRef.current.update(flightClipState, 0, actions);
+      mixer.update(rawDt);
+
+      if (tiltGroupRef.current) {
+        let targetPitchTilt = 0;
+        let targetBankTilt = 0;
+        if (sample.phase === 'Launching' || sample.phase === 'Preparing') {
+          targetPitchTilt = 0.22;
+        } else if (sample.phase === 'Transforming') {
+          targetPitchTilt = THREE.MathUtils.lerp(0.22, 0.72, sample.phaseProgress);
+        } else if (sample.phase === 'Flying') {
+          targetPitchTilt = THREE.MathUtils.clamp(0.88 - sample.pitch * 0.65, 0.45, 1.15);
+          const dyaw = Math.atan2(Math.sin(sample.yaw - prevYaw), Math.cos(sample.yaw - prevYaw));
+          targetBankTilt = THREE.MathUtils.clamp(-dyaw * 14, -0.45, 0.45);
+        } else if (sample.phase === 'Descending') {
+          targetPitchTilt = THREE.MathUtils.lerp(0.75, 0.14, sample.phaseProgress);
+        }
+        const tiltLerp = 1 - Math.exp(-8.5 * rawDt);
+        tiltGroupRef.current.rotation.x = THREE.MathUtils.lerp(
+          tiltGroupRef.current.rotation.x,
+          targetPitchTilt,
+          tiltLerp
         );
-        mixer.update(rawDt);
+        tiltGroupRef.current.rotation.z = THREE.MathUtils.lerp(
+          tiltGroupRef.current.rotation.z,
+          targetBankTilt,
+          tiltLerp
+        );
       }
 
       if (
@@ -721,50 +754,52 @@ export function Player({
         lastTravelIgniteIdRef.current !== activeTravel.eventId
       ) {
         lastTravelIgniteIdRef.current = activeTravel.eventId;
-        shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.22);
+        shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.20);
       }
 
       if (sample.phase === 'Arriving' && lastTravelArrivalIdRef.current !== activeTravel.eventId) {
         lastTravelArrivalIdRef.current = activeTravel.eventId;
         shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.24);
-        vfxRef?.current?.spawnShockwave(ctrl.position, '#fbbf24', 6.4);
+        vfxRef?.current?.spawnShockwave(ctrl.position, '#fbbf24', 6.8);
         vfxRef?.current?.spawnHitImpact(ctrl.position, 0, 1, '#fef08a', true);
       }
 
-      // 4-Act Cinematic Sky-Travel Camera
+      // 4-Act Hero-Focused Sky-Flight Chase Camera
       const rightX = Math.cos(sample.yaw);
       const rightZ = -Math.sin(sample.yaw);
-      let flyDist = 14.5;
-      let camHeight = 3.4;
-      let latShift = 0;
-      let targetFov = 78;
-      let lookY = ctrl.position.y + 1.0;
+      let flyDist = 6.2;
+      let camHeight = 1.65;
+      let latShift = 1.7;
+      let targetFov = 74;
+      let lookY = ctrl.position.y + 1.05;
 
       if (sample.phase === 'Preparing' || sample.phase === 'Launching' || sample.phase === 'Transforming') {
-        // Act 1: Low hero orbital sweep looking slightly upward into sky pillar
-        const orbit = elapsed * 0.0012;
-        flyDist = 5.4;
-        camHeight = -0.35;
-        latShift = Math.sin(orbit) * 2.2;
-        lookY = ctrl.position.y + 1.45;
-        targetFov = sample.phase === 'Transforming' ? 78 : 66;
+        // Act 1: Low hero orbital sweep admiring light-coat ignition
+        const orbit = elapsed * 0.0014;
+        flyDist = 4.6;
+        camHeight = 0.25;
+        latShift = Math.sin(orbit) * 1.8;
+        lookY = ctrl.position.y + 1.25;
+        targetFov = sample.phase === 'Transforming' ? 74 : 66;
       } else if (sample.phase === 'Flying') {
-        // Act 2: Sweeping panoramic banking sky view above clouds
-        flyDist = 14.5;
-        camHeight = 3.6;
-        latShift = 3.8;
-        targetFov = 82;
-      } else if (sample.phase === 'Descending') {
-        // Act 3: Swooping dive toward landmark
-        flyDist = THREE.MathUtils.lerp(13.5, 6.4, sample.phaseProgress);
-        camHeight = THREE.MathUtils.lerp(3.2, 2.0, sample.phaseProgress);
-        latShift = THREE.MathUtils.lerp(3.0, 0.6, sample.phaseProgress);
-        targetFov = THREE.MathUtils.lerp(80, 64, sample.phaseProgress);
-      } else {
-        // Act 4: Low heroic arrival shockwave framing
-        flyDist = 5.6;
+        // Act 2: Close hero-chase framing seeing the light-coated Hunter + sparkling stream + continent
+        flyDist = 6.2;
         camHeight = 1.65;
-        latShift = 0.4;
+        latShift = 1.7;
+        lookY = ctrl.position.y + 0.9;
+        targetFov = 76;
+      } else if (sample.phase === 'Descending') {
+        // Act 3: Swooping descent onto landmark town
+        flyDist = THREE.MathUtils.lerp(6.2, 4.8, sample.phaseProgress);
+        camHeight = THREE.MathUtils.lerp(1.65, 1.35, sample.phaseProgress);
+        latShift = THREE.MathUtils.lerp(1.7, 0.4, sample.phaseProgress);
+        lookY = ctrl.position.y + 1.1;
+        targetFov = THREE.MathUtils.lerp(76, 64, sample.phaseProgress);
+      } else {
+        // Act 4: Crisp landing shockwave framing
+        flyDist = 5.0;
+        camHeight = 1.45;
+        latShift = 0.35;
         targetFov = 62;
       }
 
@@ -1349,5 +1384,4 @@ export function Player({
   );
 }
 
-useGLTF.preload(DEFAULT_CHARACTER_MODEL_URL);
 useGLTF.preload('/models/animations_mixamo.glb');

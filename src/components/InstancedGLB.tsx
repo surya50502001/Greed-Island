@@ -23,6 +23,8 @@ interface InstancedGLBProps {
   receiveShadow?: boolean;
   /** Shift geometry base so its bounding box min.y sits at y=0 before instancing */
   groundAtZero?: boolean;
+  /** Optional reference height (meters) normalizing mesh height before applying per-instance scale */
+  targetHeight?: number;
   /** Optional GPU vertex wind-sway (trees, grass, flowers, bushes) */
   windSway?: WindSwayConfig;
 }
@@ -79,6 +81,7 @@ export function InstancedGLB({
   castShadow = true,
   receiveShadow = true,
   groundAtZero = true,
+  targetHeight,
   windSway,
 }: InstancedGLBProps) {
   const { scene } = useGLTF(url);
@@ -86,12 +89,15 @@ export function InstancedGLB({
   const windAmp = windSway?.amplitude ?? 0;
   const windSpeed = windSway?.speed ?? 1.8;
 
-  const { parts, baseOffsetY } = useMemo(() => {
+  const { parts, baseOffsetY, baseNormScale } = useMemo(() => {
     const result: ExtractedPart[] = [];
     scene.updateMatrixWorld(true);
     const rootInv = new THREE.Matrix4().copy(scene.matrixWorld).invert();
     const box = new THREE.Box3().setFromObject(scene);
+    const size = new THREE.Vector3();
+    box.getSize(size);
     const offsetY = groundAtZero && isFinite(box.min.y) ? -box.min.y : 0;
+    const normScale = targetHeight && size.y > 0.01 ? targetHeight / size.y : 1;
 
     scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -112,8 +118,8 @@ export function InstancedGLB({
         }
       }
     });
-    return { parts: result, baseOffsetY: offsetY };
-  }, [scene, groundAtZero, windAmp, windSpeed]);
+    return { parts: result, baseOffsetY: offsetY, baseNormScale: normScale };
+  }, [scene, groundAtZero, targetHeight, windAmp, windSpeed]);
 
   useEffect(() => {
     return () => {
@@ -143,11 +149,15 @@ export function InstancedGLB({
           dummy.rotation.set(0, 0, 0);
         }
         if (typeof item.scale === 'number') {
-          dummy.scale.setScalar(item.scale);
+          dummy.scale.setScalar(item.scale * baseNormScale);
         } else if (item.scale) {
-          dummy.scale.set(item.scale[0], item.scale[1], item.scale[2]);
+          dummy.scale.set(
+            item.scale[0] * baseNormScale,
+            item.scale[1] * baseNormScale,
+            item.scale[2] * baseNormScale
+          );
         } else {
-          dummy.scale.setScalar(1);
+          dummy.scale.setScalar(baseNormScale);
         }
         dummy.updateMatrix();
         worldM.multiplyMatrices(dummy.matrix, offsetM).multiply(part.localMatrix);
@@ -156,7 +166,7 @@ export function InstancedGLB({
       inst.instanceMatrix.needsUpdate = true;
       inst.computeBoundingSphere();
     });
-  }, [parts, instances, baseOffsetY]);
+  }, [parts, instances, baseOffsetY, baseNormScale]);
 
   if (instances.length === 0) return null;
 

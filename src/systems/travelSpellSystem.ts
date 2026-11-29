@@ -79,12 +79,12 @@ export function createSkyTravelEvent(
   const destY = getGroundHeight(landmark.x, landmark.z) + 0.08;
   const dist = Math.hypot(landmark.x - origin.x, landmark.z - origin.z);
 
-  const launchDurationMs = 1150;
-  const descendDurationMs = 1050;
-  const flightDurationMs = Math.max(1400, Math.min(3200, Math.round(1300 + dist * 6.5)));
-  const arcHeight = Math.round(46 + Math.min(26, dist * 0.08));
+  const launchDurationMs = 1400;
+  const descendDurationMs = 1200;
+  const flightDurationMs = Math.max(3200, Math.min(6400, Math.round(3000 + dist * 4.2)));
+  const arcHeight = Math.round(72 + Math.min(64, dist * 0.085));
   const curveOffset =
-    cardId === 'drift' ? 22 : Math.max(6, Math.min(18, Math.round(dist * 0.06)));
+    cardId === 'drift' ? 42 : Math.max(14, Math.min(38, Math.round(dist * 0.045)));
   const seed = Math.floor(Math.random() * 900000) + 1000;
 
   return {

@@ -16,38 +16,41 @@ interface LightRayCharacterProps {
 function getCardPalette(cardId: SpellTravelCardId): {
   core: string;
   aura: string;
+  spark: string;
 } {
   switch (cardId) {
     case 'magnetic_force':
-      return { core: '#f0f9ff', aura: '#38bdf8' };
+      return { core: '#f0f9ff', aura: '#38bdf8', spark: '#bae6fd' };
     case 'drift':
-      return { core: '#fdf4ff', aura: '#c084fc' };
+      return { core: '#fdf4ff', aura: '#c084fc', spark: '#f5d0fe' };
     case 'accompany':
     case 'return':
     default:
-      return { core: '#fefce8', aura: '#fbbf24' };
+      return { core: '#fefce8', aura: '#fbbf24', spark: '#fde68a' };
   }
 }
 
-const TRAIL_SEGMENTS = 32;
-const MOTE_COUNT = 90;
+const TRAIL_SEGMENTS = 48;
+const SPARKLE_COUNT = 260;
+const COAT_SPARKLE_COUNT = 70;
 
 const _tVec = new THREE.Vector3();
 const _cVec = new THREE.Vector3();
 const _sVec = new THREE.Vector3();
 
 /**
- * Volumetric HDR plasma comet head (feathered radial billboard) +
- * view-aligned 3D curved energy ribbon + 90-point star-dust wake.
- * Zero intersecting cardboard planes and zero per-frame allocations.
+ * Translucent Fresnel light-coat aura wrapping the visible flying Hunter +
+ * behind-body sparkling curved light-ray ribbon + 260 twinkling 4-point diamond
+ * star-sparkles swirling around the hero and trailing across the sky.
+ * Zero opaque blobs blocking the character and zero per-frame allocations.
  */
 export function LightRayCharacter({
   event,
   participantIndex,
   totalParticipants,
 }: LightRayCharacterProps) {
-  const headMeshRef = useRef<THREE.Mesh>(null);
-  const motesRef = useRef<THREE.Points>(null);
+  const coatGroupRef = useRef<THREE.Group>(null);
+  const sparklesRef = useRef<THREE.Points>(null);
 
   const palette = useMemo(() => getCardPalette(event.cardId), [event.cardId]);
 
@@ -55,16 +58,17 @@ export function LightRayCharacter({
   const histCountRef = useRef(0);
 
   const {
-    headMat,
+    coatMat,
     ribbonGeo,
     ribbonMat,
     posAttr,
-    motesGeo,
-    motesAttr,
-    moteSeeds,
-    motesMat,
+    sparklesGeo,
+    sparklesAttr,
+    sparkleSeeds,
+    sparklesMat,
   } = useMemo(() => {
-    const hMat = new THREE.ShaderMaterial({
+    // 1. Translucent Fresnel Elliptical Light-Coat Aura (rim-only glow around the flying body; center stays transparent)
+    const cMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       toneMapped: false,
@@ -74,6 +78,7 @@ export function LightRayCharacter({
         uCore: { value: new THREE.Color(palette.core) },
         uAura: { value: new THREE.Color(palette.aura) },
         uTime: { value: 0 },
+        uOpacity: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -86,21 +91,40 @@ export function LightRayCharacter({
         uniform vec3 uCore;
         uniform vec3 uAura;
         uniform float uTime;
+        uniform float uOpacity;
         varying vec2 vUv;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
         void main() {
           vec2 p = vUv * 2.0 - 1.0;
-          float r = length(p);
+          // Elliptical silhouette matching human torso/legs ratio
+          vec2 ep = vec2(p.x * 1.45, p.y * 0.92);
+          float r = length(ep);
           if (r > 1.0) discard;
-          float core = exp(-r * r * 12.0);
-          float halo = exp(-r * r * 3.2) * 0.72;
-          float flare = (exp(-abs(p.x) * 16.0) + exp(-abs(p.y) * 16.0)) * exp(-r * 3.0) * 0.45;
-          float mask = 1.0 - smoothstep(0.78, 1.0, r);
-          vec3 col = mix(uAura, uCore, clamp(core * 1.1, 0.0, 1.0)) * 2.8;
-          gl_FragColor = vec4(max(col, vec3(0.0)), clamp((core + halo + flare) * mask, 0.0, 1.0));
+
+          // Hollow center so the actual Hunter character inside renders sharp and unobstructed
+          float rimBand = exp(-pow((r - 0.56) * 5.2, 2.0));
+          float outerHalo = exp(-r * r * 3.0) * 0.34;
+          float outerFade = 1.0 - smoothstep(0.84, 1.0, r);
+          float slipstream = 0.72 + 0.28 * sin(p.y * 14.0 - uTime * 18.0 + p.x * 5.0);
+
+          // Shimmering micro-sparkles along the outer light coat
+          vec2 cell = floor(vec2(vUv.x * 18.0, vUv.y * 20.0 - uTime * 4.2));
+          float glint = pow(max(hash21(cell), 0.0), 11.0) * (0.45 + 0.55 * sin(uTime * 15.0 + cell.x * 4.0));
+
+          float alpha = clamp(((rimBand * 0.92 + outerHalo) * slipstream + glint * 0.7) * outerFade * uOpacity, 0.0, 1.0);
+          vec3 col = mix(uAura, uCore, clamp(rimBand * 0.75 + glint, 0.0, 1.0)) * 2.4;
+          gl_FragColor = vec4(max(col, vec3(0.0)), alpha);
         }
       `,
     });
 
+    // 2. View-Aligned Sparkling Curved Light-Ray Ribbon
     const positions = new Float32Array(TRAIL_SEGMENTS * 2 * 3);
     const uvs = new Float32Array(TRAIL_SEGMENTS * 2 * 2);
     const indices: number[] = [];
@@ -115,7 +139,7 @@ export function LightRayCharacter({
     rGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     rGeo.setIndex(indices);
     rGeo.setDrawRange(0, 0);
-    rGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 900);
+    rGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1800);
 
     const rMat = new THREE.ShaderMaterial({
       transparent: true,
@@ -140,78 +164,118 @@ export function LightRayCharacter({
         uniform vec3 uAura;
         uniform float uTime;
         varying vec2 vUv;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(234.12, 567.89));
+          p += dot(p, p + 34.12);
+          return fract(p.x * p.y);
+        }
+
         void main() {
-          float headFade = pow(max(1.0 - vUv.x, 0.0), 1.35);
-          float edgeSoft = pow(max(sin(vUv.y * 3.14159265), 0.0), 0.75);
-          float stream = 0.76 + 0.24 * sin(vUv.x * 26.0 - uTime * 22.0);
-          float alpha = clamp(headFade * edgeSoft * stream * 0.96, 0.0, 1.0);
-          vec3 col = mix(uAura, uCore, pow(edgeSoft, 2.2)) * 2.7;
+          float headFade = pow(max(1.0 - vUv.x, 0.0), 1.25);
+          float edgeSoft = pow(max(sin(vUv.y * 3.14159265), 0.0), 0.85);
+          float stream = 0.72 + 0.28 * sin(vUv.x * 34.0 - uTime * 22.0);
+
+          // Twinkling embedded star glints streaming inside the ribbon
+          vec2 uvCell = floor(vec2(vUv.x * 48.0 - uTime * 10.0, vUv.y * 9.0));
+          float starSeed = hash21(uvCell);
+          float twinkle = 0.5 + 0.5 * sin(uTime * 16.0 + starSeed * 40.0);
+          float sparkle = step(0.84, starSeed) * twinkle * 1.45;
+
+          float alpha = clamp((headFade * edgeSoft * stream * 0.88) + sparkle * headFade * edgeSoft, 0.0, 1.0);
+          vec3 col = mix(uAura, uCore, clamp(pow(edgeSoft, 2.0) + sparkle * 0.5, 0.0, 1.0)) * (2.5 + sparkle * 0.8);
           gl_FragColor = vec4(max(col, vec3(0.0)), alpha);
         }
       `,
     });
 
-    const mPos = new Float32Array(MOTE_COUNT * 3);
-    const seeds = new Float32Array(MOTE_COUNT * 3);
-    for (let i = 0; i < MOTE_COUNT; i++) {
-      seeds[i * 3] = (i % 29) / 29; // trail index fraction
-      seeds[i * 3 + 1] = ((i % 7) - 3) * 0.38; // radial scatter
-      seeds[i * 3 + 2] = (i % 11) * 0.57; // phase
-    }
-    const mGeo = new THREE.BufferGeometry();
-    const mAttr = new THREE.BufferAttribute(mPos, 3);
-    mAttr.setUsage(THREE.DynamicDrawUsage);
-    mGeo.setAttribute('position', mAttr);
-    mGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 900);
+    // 3. 260-Point Twinkling 4-Point Diamond Star-Sparkles
+    const sPos = new Float32Array(SPARKLE_COUNT * 3);
+    const seeds = new Float32Array(SPARKLE_COUNT * 4);
+    const attrSeeds = new Float32Array(SPARKLE_COUNT * 3);
+    for (let i = 0; i < SPARKLE_COUNT; i++) {
+      seeds[i * 4] = (i % 47) / 47; // normalized trail position
+      seeds[i * 4 + 1] = (i < COAT_SPARKLE_COUNT ? 0.58 : 0.95) + (i % 7) * 0.22; // radial orbit/scatter
+      seeds[i * 4 + 2] = (i % 13) * 0.62; // angular phase
+      seeds[i * 4 + 3] = ((i % 5) - 2) * 0.35; // lateral wobble
 
-    const mMat = new THREE.ShaderMaterial({
+      attrSeeds[i * 3] = (i % 19) * 0.53; // twinkle phase
+      attrSeeds[i * 3 + 1] = 8.0 + (i % 7) * 2.8; // twinkle speed
+      attrSeeds[i * 3 + 2] = i % 3 === 0 ? 1.55 : i % 2 === 0 ? 1.15 : 0.85; // point size scale
+    }
+    const sGeo = new THREE.BufferGeometry();
+    const sAttr = new THREE.BufferAttribute(sPos, 3);
+    sAttr.setUsage(THREE.DynamicDrawUsage);
+    sGeo.setAttribute('position', sAttr);
+    sGeo.setAttribute('aSeed', new THREE.BufferAttribute(attrSeeds, 3));
+    sGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1800);
+
+    const sMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
       toneMapped: false,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uCore: { value: new THREE.Color(palette.core) },
+        uSpark: { value: new THREE.Color(palette.spark) },
+        uTime: { value: 0 },
       },
       vertexShader: /* glsl */ `
+        attribute vec3 aSeed;
+        uniform float uTime;
+        varying float vTwinkle;
+        varying float vPhase;
         void main() {
+          float tw = 0.35 + 0.65 * pow(max(sin(uTime * aSeed.y + aSeed.x), 0.0), 3.0);
+          vTwinkle = tw;
+          vPhase = aSeed.x;
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = clamp(24.0 / max(-mvPos.z, 1.0), 2.0, 20.0);
+          gl_PointSize = clamp((38.0 * aSeed.z * (0.7 + 0.45 * tw)) / max(-mvPos.z, 1.0), 3.0, 30.0);
           gl_Position = projectionMatrix * mvPos;
         }
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 uCore;
+        uniform vec3 uSpark;
+        varying float vTwinkle;
+        varying float vPhase;
         void main() {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
           float r2 = dot(p, p);
           if (r2 > 1.0) discard;
-          float g = exp(-r2 * 4.5);
-          gl_FragColor = vec4(uCore * 2.6, g * 0.9);
+          // Crisp 4-point diamond star glint + radiant core
+          float horiz = exp(-abs(p.x) * 3.0) * exp(-abs(p.y) * 14.0);
+          float vert = exp(-abs(p.y) * 3.0) * exp(-abs(p.x) * 14.0);
+          float core = exp(-r2 * 10.0);
+          float halo = exp(-r2 * 3.5) * 0.32;
+          float intensity = clamp((horiz + vert + core + halo) * vTwinkle, 0.0, 1.0);
+          vec3 col = mix(uSpark, uCore, clamp(core + (horiz + vert) * 0.4, 0.0, 1.0)) * 2.9;
+          gl_FragColor = vec4(max(col, vec3(0.0)), intensity);
         }
       `,
     });
 
     return {
-      headMat: hMat,
+      coatMat: cMat,
       ribbonGeo: rGeo,
       ribbonMat: rMat,
       posAttr: pAttr,
-      motesGeo: mGeo,
-      motesAttr: mAttr,
-      moteSeeds: seeds,
-      motesMat: mMat,
+      sparklesGeo: sGeo,
+      sparklesAttr: sAttr,
+      sparkleSeeds: seeds,
+      sparklesMat: sMat,
     };
   }, [palette]);
 
   useEffect(() => {
     return () => {
-      headMat.dispose();
+      coatMat.dispose();
       ribbonGeo.dispose();
       ribbonMat.dispose();
-      motesGeo.dispose();
-      motesMat.dispose();
+      sparklesGeo.dispose();
+      sparklesMat.dispose();
     };
-  }, [headMat, ribbonGeo, ribbonMat, motesGeo, motesMat]);
+  }, [coatMat, ribbonGeo, ribbonMat, sparklesGeo, sparklesMat]);
 
   useFrame(({ camera, clock }) => {
     const startMs = event.localStartPerfMs ?? performance.now();
@@ -219,114 +283,159 @@ export function LightRayCharacter({
     const sample = evaluateTravelCurve(event, elapsedMs, participantIndex, totalParticipants);
     const t = clock.getElapsedTime();
 
-    if (headMeshRef.current) {
-      headMeshRef.current.visible = sample.isTransformedRay;
-      if (sample.isTransformedRay) {
-        headMeshRef.current.position.set(sample.x, sample.y + 1.0, sample.z);
-        headMeshRef.current.lookAt(camera.position);
-        const pulse = 1.0 + Math.sin(t * 14) * 0.08;
-        headMeshRef.current.scale.setScalar(pulse);
-        headMat.uniforms.uTime.value = t;
+    const showCoat = sample.phase !== 'Arriving' && sample.phase !== 'Completed';
+    if (coatGroupRef.current) {
+      coatGroupRef.current.visible = showCoat;
+      if (showCoat) {
+        coatGroupRef.current.position.set(sample.x, sample.y + 0.95, sample.z);
+        coatGroupRef.current.lookAt(camera.position);
+        coatMat.uniforms.uTime.value = t;
+        const coatFade =
+          sample.phase === 'Preparing' || sample.phase === 'Launching'
+            ? Math.min(1, sample.phaseProgress * 1.6)
+            : sample.phase === 'Descending'
+              ? Math.max(0.2, 1 - sample.phaseProgress * 0.8)
+              : 1.0;
+        coatMat.uniforms.uOpacity.value = 0.88 * coatFade;
       }
     }
 
-    if (motesRef.current) {
-      motesRef.current.visible = sample.isTransformedRay && histCountRef.current >= 2;
+    const showTrail =
+      sample.phase === 'Transforming' ||
+      sample.phase === 'Flying' ||
+      sample.phase === 'Descending';
+
+    if (sparklesRef.current) {
+      sparklesRef.current.visible = showCoat && histCountRef.current >= 1;
     }
 
-    if (!sample.isTransformedRay) {
+    if (!showTrail) {
       histCountRef.current = 0;
       ribbonGeo.setDrawRange(0, 0);
+      if (showCoat && sparklesRef.current) {
+        // Pre-ignition & arrival swirling coat sparkles tightly around the Hunter
+        const sArr = sparklesAttr.array as Float32Array;
+        sparklesMat.uniforms.uTime.value = t;
+        for (let i = 0; i < SPARKLE_COUNT; i++) {
+          const rad = sparkleSeeds[i * 4 + 1] * 0.9;
+          const ph = sparkleSeeds[i * 4 + 2] + t * 5.2;
+          const lift = ((i % 17) / 17) * 1.9;
+          sArr[i * 3] = sample.x + Math.cos(ph) * rad;
+          sArr[i * 3 + 1] = sample.y + 0.15 + lift;
+          sArr[i * 3 + 2] = sample.z + Math.sin(ph) * rad;
+        }
+        sparklesAttr.needsUpdate = true;
+      }
       return;
     }
 
-    // Shift world trail history and prepend current comet head
+    // Anchor trail cleanly slightly behind the light-coated Hunter's waist so body stays clear
+    const fwdX = Math.sin(sample.yaw);
+    const fwdZ = Math.cos(sample.yaw);
+    const anchorX = sample.x - fwdX * 0.55;
+    const anchorY = sample.y + 0.88;
+    const anchorZ = sample.z - fwdZ * 0.55;
+
     for (let i = Math.min(histCountRef.current, TRAIL_SEGMENTS - 1); i > 0; i--) {
       history[i * 3] = history[(i - 1) * 3];
       history[i * 3 + 1] = history[(i - 1) * 3 + 1];
       history[i * 3 + 2] = history[(i - 1) * 3 + 2];
     }
-    history[0] = sample.x;
-    history[1] = sample.y + 1.0;
-    history[2] = sample.z;
+    history[0] = anchorX;
+    history[1] = anchorY;
+    history[2] = anchorZ;
     histCountRef.current = Math.min(TRAIL_SEGMENTS, histCountRef.current + 1);
 
     const n = histCountRef.current;
-    if (n < 2) {
-      ribbonGeo.setDrawRange(0, 0);
-      return;
+    if (n >= 2) {
+      const posArr = posAttr.array as Float32Array;
+      const uvArr = (ribbonGeo.attributes.uv as THREE.BufferAttribute).array as Float32Array;
+      ribbonMat.uniforms.uTime.value = t;
+
+      for (let i = 0; i < n; i++) {
+        const frac = i / (n - 1);
+        const halfW = (1 - frac) * 0.92 + 0.08;
+        const hx = history[i * 3];
+        const hy = history[i * 3 + 1];
+        const hz = history[i * 3 + 2];
+
+        const nextIdx = Math.min(i + 1, n - 1);
+        const prevIdx = Math.max(i - 1, 0);
+        _tVec.set(
+          history[prevIdx * 3] - history[nextIdx * 3],
+          history[prevIdx * 3 + 1] - history[nextIdx * 3 + 1],
+          history[prevIdx * 3 + 2] - history[nextIdx * 3 + 2]
+        );
+        if (_tVec.lengthSq() < 1e-6) _tVec.set(0, 1, 0);
+        else _tVec.normalize();
+
+        _cVec.set(camera.position.x - hx, camera.position.y - hy, camera.position.z - hz).normalize();
+        _sVec.crossVectors(_tVec, _cVec);
+        if (_sVec.lengthSq() < 1e-6) _sVec.set(1, 0, 0);
+        else _sVec.normalize();
+
+        const v0 = i * 6;
+        posArr[v0] = hx - _sVec.x * halfW;
+        posArr[v0 + 1] = hy - _sVec.y * halfW;
+        posArr[v0 + 2] = hz - _sVec.z * halfW;
+        posArr[v0 + 3] = hx + _sVec.x * halfW;
+        posArr[v0 + 4] = hy + _sVec.y * halfW;
+        posArr[v0 + 5] = hz + _sVec.z * halfW;
+
+        const u0 = i * 4;
+        uvArr[u0] = frac;
+        uvArr[u0 + 1] = 0;
+        uvArr[u0 + 2] = frac;
+        uvArr[u0 + 3] = 1;
+      }
+
+      posAttr.needsUpdate = true;
+      (ribbonGeo.attributes.uv as THREE.BufferAttribute).needsUpdate = true;
+      ribbonGeo.setDrawRange(0, (n - 1) * 6);
     }
 
-    const posArr = posAttr.array as Float32Array;
-    const uvArr = (ribbonGeo.attributes.uv as THREE.BufferAttribute).array as Float32Array;
-    ribbonMat.uniforms.uTime.value = t;
-
-    for (let i = 0; i < n; i++) {
-      const frac = i / (n - 1);
-      const halfW = (1 - frac) * 0.88 + 0.08;
-      const hx = history[i * 3];
-      const hy = history[i * 3 + 1];
-      const hz = history[i * 3 + 2];
-
-      const nextIdx = Math.min(i + 1, n - 1);
-      const prevIdx = Math.max(i - 1, 0);
-      _tVec.set(
-        history[prevIdx * 3] - history[nextIdx * 3],
-        history[prevIdx * 3 + 1] - history[nextIdx * 3 + 1],
-        history[prevIdx * 3 + 2] - history[nextIdx * 3 + 2]
-      );
-      if (_tVec.lengthSq() < 1e-6) _tVec.set(0, 1, 0);
-      else _tVec.normalize();
-
-      _cVec.set(camera.position.x - hx, camera.position.y - hy, camera.position.z - hz).normalize();
-      _sVec.crossVectors(_tVec, _cVec);
-      if (_sVec.lengthSq() < 1e-6) _sVec.set(1, 0, 0);
-      else _sVec.normalize();
-
-      const v0 = i * 6;
-      posArr[v0] = hx - _sVec.x * halfW;
-      posArr[v0 + 1] = hy - _sVec.y * halfW;
-      posArr[v0 + 2] = hz - _sVec.z * halfW;
-      posArr[v0 + 3] = hx + _sVec.x * halfW;
-      posArr[v0 + 4] = hy + _sVec.y * halfW;
-      posArr[v0 + 5] = hz + _sVec.z * halfW;
-
-      const u0 = i * 4;
-      uvArr[u0] = frac;
-      uvArr[u0 + 1] = 0;
-      uvArr[u0 + 2] = frac;
-      uvArr[u0 + 3] = 1;
+    // 70 swirling sparkles tightly hugging the light coat + 190 lingering star-sparkles down the wake
+    const sArr = sparklesAttr.array as Float32Array;
+    sparklesMat.uniforms.uTime.value = t;
+    for (let i = 0; i < SPARKLE_COUNT; i++) {
+      const rad = sparkleSeeds[i * 4 + 1];
+      const ph = sparkleSeeds[i * 4 + 2] + t * 5.8;
+      if (i < COAT_SPARKLE_COUNT) {
+        const offsetAlong = ((i % 9) - 4) * 0.22;
+        sArr[i * 3] = sample.x + Math.cos(ph) * rad - fwdX * offsetAlong;
+        sArr[i * 3 + 1] = sample.y + 0.95 + Math.sin(ph * 1.4) * rad * 0.72;
+        sArr[i * 3 + 2] = sample.z + Math.sin(ph) * rad - fwdZ * offsetAlong;
+      } else {
+        const segIdx = Math.min(Math.max(n - 1, 0), Math.floor(sparkleSeeds[i * 4] * Math.max(n - 1, 1)));
+        const wob = sparkleSeeds[i * 4 + 3];
+        sArr[i * 3] = history[segIdx * 3] + Math.cos(ph) * rad + wob;
+        sArr[i * 3 + 1] = history[segIdx * 3 + 1] + Math.sin(ph * 1.3) * rad * 0.65;
+        sArr[i * 3 + 2] = history[segIdx * 3 + 2] + Math.sin(ph) * rad - wob;
+      }
     }
-
-    posAttr.needsUpdate = true;
-    (ribbonGeo.attributes.uv as THREE.BufferAttribute).needsUpdate = true;
-    ribbonGeo.setDrawRange(0, (n - 1) * 6);
-
-    // Populate streaming star-dust wake along recorded trail points
-    const mArr = motesAttr.array as Float32Array;
-    for (let i = 0; i < MOTE_COUNT; i++) {
-      const segIdx = Math.min(n - 1, Math.floor(moteSeeds[i * 3] * (n - 1)));
-      const rad = moteSeeds[i * 3 + 1];
-      const ph = moteSeeds[i * 3 + 2] + t * 5.0;
-      mArr[i * 3] = history[segIdx * 3] + Math.cos(ph) * rad;
-      mArr[i * 3 + 1] = history[segIdx * 3 + 1] + Math.sin(ph * 1.3) * rad * 0.6;
-      mArr[i * 3 + 2] = history[segIdx * 3 + 2] + Math.sin(ph) * rad;
-    }
-    motesAttr.needsUpdate = true;
+    sparklesAttr.needsUpdate = true;
   });
 
   return (
     <>
-      {/* Billboarded Soft Plasma Comet Head */}
-      <mesh ref={headMeshRef} visible={false} material={headMat} frustumCulled={false}>
-        <planeGeometry args={[4.4, 4.4]} />
-      </mesh>
+      {/* Translucent Elliptical Fresnel Light-Coat Aura Wrapping the Flying Hunter */}
+      <group ref={coatGroupRef} visible={false}>
+        <mesh material={coatMat} frustumCulled={false}>
+          <planeGeometry args={[2.3, 2.9]} />
+        </mesh>
+      </group>
 
-      {/* View-Aligned Volumetric Sky Comet Ribbon */}
+      {/* Sparkling View-Aligned Curved Light-Ray Ribbon */}
       <mesh geometry={ribbonGeo} material={ribbonMat} frustumCulled={false} />
 
-      {/* 90-Point Streaming Star-Dust Wake */}
-      <points ref={motesRef} visible={false} geometry={motesGeo} material={motesMat} frustumCulled={false} />
+      {/* 260 Twinkling 4-Point Diamond Star-Sparkles */}
+      <points
+        ref={sparklesRef}
+        visible={false}
+        geometry={sparklesGeo}
+        material={sparklesMat}
+        frustumCulled={false}
+      />
     </>
   );
 }

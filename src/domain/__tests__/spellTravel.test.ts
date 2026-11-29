@@ -86,8 +86,9 @@ describe('Greed Island spell travel & summoning cards', () => {
       crystalPeak
     );
 
+    expect(ev.totalDurationMs).toBeGreaterThanOrEqual(5000);
     const mid = evaluateTravelCurve(ev, ev.launchDurationMs + ev.flightDurationMs * 0.5, 0, 1);
-    expect(mid.y).toBeGreaterThan(50);
+    expect(mid.y).toBeGreaterThan(70);
     expect(mid.isTransformedRay).toBe(true);
 
     const end = evaluateTravelCurve(ev, ev.totalDurationMs, 0, 1);

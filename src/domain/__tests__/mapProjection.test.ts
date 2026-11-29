@@ -9,9 +9,9 @@ import {
 import { ISLAND_RADIUS, LANDMARKS } from '../world/island';
 
 describe('world map & mini-map projection helpers', () => {
-  it('projects world origin to map center and offsets zoomed coordinates accurately across 2.5x island', () => {
-    expect(ISLAND_RADIUS).toBe(340);
-    expect(WORLD_MAP_SPAN).toBeCloseTo(340 * 2.15);
+  it('projects world origin to map center and offsets zoomed coordinates accurately across expanded continent', () => {
+    expect(ISLAND_RADIUS).toBe(920);
+    expect(WORLD_MAP_SPAN).toBeCloseTo(920 * 2.15);
 
     const center = worldToMapPoint(0, 0, 200, 1, 0, 0);
     expect(center).toEqual({ x: 100, y: 100 });
@@ -24,7 +24,7 @@ describe('world map & mini-map projection helpers', () => {
     expect(north.y).toBeLessThan(100);
 
     // Every landmark projects inside the unzoomed world map bounds
-    expect(LANDMARKS.length).toBeGreaterThanOrEqual(6);
+    expect(LANDMARKS.length).toBeGreaterThanOrEqual(9);
     for (const lm of LANDMARKS) {
       const pt = worldToMapPoint(lm.x, lm.z, 340, 1, 0, 0);
       expect(pt.x).toBeGreaterThan(0);

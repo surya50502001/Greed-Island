@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { BiomeId, ISLAND_RADIUS } from '../../domain/world/island';
+import { BiomeId, ISLAND_RADIUS, WORLD_METERS_TO_LORE_MILES } from '../../domain/world/island';
 import {
   computeCardinalDirection,
   computeDistanceMeters,
@@ -81,7 +81,7 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
   const [pan, setPan] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
   const [cursorCoords, setCursorCoords] = useState<{ x: number; z: number } | null>(null);
   const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
-  const topoMapUrl = useMemo(() => getIslandTopographicDataUrl(512), []);
+  const topoMapUrl = useMemo(() => getIslandTopographicDataUrl(768), []);
   const landmarks = useMemo(
     () => travelLandmarks ?? getAllTravelLandmarks(),
     [travelLandmarks]
@@ -523,7 +523,7 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                 </div>
               )}
 
-              {/* Compass N */}
+              {/* Compass N & 100 mi Continent Scale Badge */}
               <div
                 style={{
                   position: 'absolute',
@@ -537,6 +537,23 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                 }}
               >
                 N
+              </div>
+              <div
+                style={{
+                  position: 'absolute',
+                  right: '10px',
+                  bottom: '10px',
+                  padding: '3px 8px',
+                  borderRadius: '999px',
+                  background: 'rgba(8, 13, 24, 0.82)',
+                  border: '1px solid rgba(212, 175, 55, 0.35)',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  color: '#fde68a',
+                  pointerEvents: 'none',
+                }}
+              >
+                Scale · ~100 mi Continent
               </div>
             </div>
 
@@ -640,10 +657,16 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                       {activeLandmark.subtitle}
                     </div>
                   </div>
-                  <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#cbd5e1' }}>
-                    {computeDistanceMeters(playerPos.x, playerPos.z, activeLandmark.x, activeLandmark.z)}m{' '}
-                    {computeCardinalDirection(playerPos.x, playerPos.z, activeLandmark.x, activeLandmark.z)}
-                  </span>
+                  {(() => {
+                    const distM = computeDistanceMeters(playerPos.x, playerPos.z, activeLandmark.x, activeLandmark.z);
+                    const distMi = (distM * WORLD_METERS_TO_LORE_MILES).toFixed(1);
+                    return (
+                      <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#cbd5e1', textAlign: 'right' }}>
+                        {distM}m ({distMi} mi){' '}
+                        {computeCardinalDirection(playerPos.x, playerPos.z, activeLandmark.x, activeLandmark.z)}
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 {/* Quick landmark chips */}

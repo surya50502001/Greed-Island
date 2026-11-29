@@ -194,19 +194,23 @@ export function evaluateTravelCurve(
 
     const nextT = clamp01(t + 0.02);
     const nextEased = easeInOutCubic(nextT);
+    const nextArcLift = Math.sin(nextT * Math.PI) * (ev.cardId === 'drift' ? 12 : 7);
     const nextLat =
       ev.cardId === 'drift'
         ? Math.sin(nextT * Math.PI * 2.5 + (ev.pathSeed % 7)) * ev.curveOffset * Math.sin(nextT * Math.PI)
         : Math.sin(nextT * Math.PI) * ev.curveOffset;
     const nx = ox + dirX * nextEased + perpX * nextLat;
     const nz = oz + dirZ * nextEased + perpZ * nextLat;
+    const ny = cruiseY + nextArcLift;
+    const stepHoriz = Math.hypot(nx - x, nz - z);
+    const dynamicPitch = stepHoriz > 0.005 ? Math.atan2(ny - y, stepHoriz) : 0.1;
 
     return {
       x,
       y,
       z,
       yaw: Math.atan2(nx - x, nz - z),
-      pitch: 0.12,
+      pitch: Math.max(-0.55, Math.min(0.65, dynamicPitch)),
       phase,
       phaseProgress: t,
       isTransformedRay: true,
@@ -245,12 +249,12 @@ export function createOfflineSpellTravelEvent(
   destination: { x: number; y: number; z: number; label: string }
 ): SpellTravelEvent {
   const dist = Math.hypot(destination.x - origin.x, destination.z - origin.z);
-  const launchDurationMs = 1100;
-  const descendDurationMs = 1100;
+  const launchDurationMs = 1200;
+  const descendDurationMs = 1200;
   const flightDurationMs =
     cardId === 'drift'
-      ? Math.max(2600, Math.min(5400, Math.round(2400 + dist * 22)))
-      : Math.max(2000, Math.min(4400, Math.round(1800 + dist * 16)));
+      ? Math.max(3200, Math.min(6200, Math.round(3000 + dist * 6)))
+      : Math.max(2800, Math.min(5600, Math.round(2800 + dist * 5)));
   const seed = Math.floor(Math.random() * 900000) + 1000;
   return {
     eventId: `offline-${Date.now()}-${seed}`,

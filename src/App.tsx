@@ -61,12 +61,12 @@ import {
   BASE_MODEL_URLS,
   CharacterAppearanceConfig,
   loadCharacterConfig,
-  saveCharacterConfig,
 } from './core/characterConfig';
-import { CharacterCustomizerModal } from './components/CharacterCustomizerModal';
 import { CinematicPostProcessing } from './systems/CinematicPostProcessing';
 import { WorldAtmosphere } from './systems/WorldAtmosphere';
 import { GatherSpellVFX } from './vfx/GatherSpellVFX';
+import { SceneErrorBoundary } from './components/SceneErrorBoundary';
+import { useResolvedCharacterModelUrl } from './utils/resolveCharacterModelUrl';
 import {
   DEFAULT_RAID_SCHEDULER_CONFIG,
   RaidEvent,
@@ -102,18 +102,10 @@ import { RaidGatheringPanel } from './components/raids/RaidGatheringPanel';
 import { RaidEncounterHUD } from './components/raids/RaidEncounterHUD';
 import { RaidRewardModal } from './components/raids/RaidRewardModal';
 import {
-  applyWorldDamage,
-  mergeWorldPlayers,
-  removeWorldPlayer,
-  upsertWorldPlayer,
-} from './domain/multiplayer/validation';
-import {
-  ConnectionStatus,
   GreedSignalRClient,
   MovementInputPayload,
   RemotePlayerSnapshot,
 } from './network/SignalRClient';
-import { MultiplayerLobby } from './components/multiplayer/MultiplayerLobby';
 import { RemotePlayer } from './components/multiplayer/RemotePlayer';
 import { CardTravelEffects } from './components/cards/CardTravelEffects';
 import { AccompanyInviteBanner, SpellCardModal } from './components/cards/SpellCardModal';
@@ -157,11 +149,12 @@ export function App() {
   const allTravelLandmarks = useMemo(() => getAllTravelLandmarks(), []);
   const [isTouchVisible, setIsTouchVisible] = useState(false);
   const [, setPointerLocked] = useState(false);
-  const [characterConfig, setCharacterConfig] = useState<CharacterAppearanceConfig>(() =>
+  const [characterConfig] = useState<CharacterAppearanceConfig>(() =>
     loadCharacterConfig()
   );
-  const [isCustomizerOpen, setIsCustomizerOpen] = useState(true);
-  const [isStartScreen, setIsStartScreen] = useState(true);
+  const resolvedPlayerModelUrl = useResolvedCharacterModelUrl(
+    BASE_MODEL_URLS[characterConfig.baseModelId]
+  );
   const [castBanner, setCastBanner] = useState<string | null>(null);
   const castBannerTimerRef = useRef<number | null>(null);
 
@@ -185,23 +178,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    setPlayerHp((prev) => (isStartScreen ? styledMaxHp : Math.min(prev, styledMaxHp)));
-  }, [styledMaxHp, isStartScreen]);
-
-  const handleUpdateCharacterConfig = useCallback((next: CharacterAppearanceConfig) => {
-    setCharacterConfig(next);
-    saveCharacterConfig(next);
-  }, []);
-
-  const handleConfirmCustomizer = useCallback(() => {
-    setCharacterConfig((prev) => {
-      const normalized = { ...prev, playerName: prev.playerName.trim() || 'Hunter' };
-      saveCharacterConfig(normalized);
-      return normalized;
-    });
-    setIsCustomizerOpen(false);
-    setIsStartScreen(false);
-  }, []);
+    setPlayerHp((prev) => Math.min(prev, styledMaxHp));
+  }, [styledMaxHp]);
 
   // Multiplayer Shared World, Identity & PvP State
   const signalRRef = useRef<GreedSignalRClient | null>(null);
@@ -210,24 +188,16 @@ export function App() {
     attackId: -1,
     targets: new Set(),
   });
-  const [isLobbyOpen, setIsLobbyOpen] = useState(true);
-  const [isMultiplayerActive, setIsMultiplayerActive] = useState(false);
-  const [mpBusy, setMpBusy] = useState(false);
-  const [mpStatus, setMpStatus] = useState<string | null>(null);
-  const [mpConnectionStatus, setMpConnectionStatus] = useState<ConnectionStatus>('disconnected');
-  const [mpLocalPlayerId, setMpLocalPlayerId] = useState<string | null>(null);
-  const [mpCharacterName, setMpCharacterName] = useState<string | null>(null);
-  const [mpRoomPlayers, setMpRoomPlayers] = useState<RemotePlayerSnapshot[]>([]);
-  const [mpLocalSpawn, setMpLocalSpawn] = useState<{
+  const [isMultiplayerActive] = useState(false);
+  const [mpLocalPlayerId] = useState<string | null>(null);
+  const [mpCharacterName] = useState<string | null>(null);
+  const [mpRoomPlayers] = useState<RemotePlayerSnapshot[]>([]);
+  const [mpLocalSpawn] = useState<{
     x: number;
     y: number;
     z: number;
     yaw: number;
   } | null>(null);
-
-  const mpSelfIdRef = useRef<string | null>(null);
-  const mpReconnectTokenRef = useRef<string | null>(null);
-  const mpCharNameRef = useRef<string | null>(null);
 
   // Local Card Inventory, Active 4-Slot Loadout (derived from deckState), Cooldowns & Materials
   const [cardInventory, setCardInventory] = useState<CardInventory>(() =>
@@ -315,240 +285,6 @@ export function App() {
   }, [comboState.timer > 0]);
 
   const isDead = playerHp <= 0;
-
-  const ensureSignalRConnected = useCallback(async () => {
-    if (!signalRRef.current) {
-      signalRRef.current = new GreedSignalRClient();
-    }
-    await signalRRef.current.connect({
-      onConnectionStateChange: (status) => {
-        setMpConnectionStatus(status);
-      },
-      onPlayerJoined: (snapshot) => {
-        if (snapshot.playerId === mpSelfIdRef.current) return;
-        remoteSnapshotsRef.current[snapshot.playerId] = snapshot;
-        setMpRoomPlayers((prev) => upsertWorldPlayer(prev, snapshot));
-      },
-      onPlayerMoved: (snapshot) => {
-        if (snapshot.playerId === mpSelfIdRef.current) return;
-        remoteSnapshotsRef.current[snapshot.playerId] = snapshot;
-      },
-      onPlayerLeft: (payload) => {
-        delete remoteSnapshotsRef.current[payload.playerId];
-        setMpRoomPlayers((prev) => removeWorldPlayer(prev, payload.playerId));
-      },
-      onPlayerDamaged: (ev) => {
-        const selfId = mpSelfIdRef.current;
-        if (ev.targetPlayerId === selfId) {
-          setPlayerHp(ev.currentHealth);
-          if (ev.isAlive) {
-            combatBridgeRef.current?.triggerHitReaction();
-          }
-          handleDamageNumber({
-            x: 50,
-            y: 44,
-            amount: ev.damage,
-            isFinisher: ev.comboStep === 4,
-            comboStep: ev.comboStep,
-          });
-        } else {
-          const target = remoteSnapshotsRef.current[ev.targetPlayerId];
-          if (target) {
-            remoteSnapshotsRef.current[ev.targetPlayerId] = {
-              ...target,
-              currentHealth: ev.currentHealth,
-              maxHealth: ev.maxHealth,
-              isAlive: ev.isAlive,
-            };
-            vfxRef.current?.spawnHitImpact(
-              { x: target.x, y: target.y, z: target.z },
-              0,
-              1,
-              ev.comboStep === 4 ? '#fb923c' : '#67e8f9',
-              ev.comboStep === 4
-            );
-            handleDamageNumber({
-              x: 50,
-              y: 36,
-              amount: ev.damage,
-              isFinisher: ev.comboStep === 4,
-              comboStep: ev.comboStep,
-            });
-          }
-          setMpRoomPlayers((prev) =>
-            applyWorldDamage(prev, ev.targetPlayerId, ev.currentHealth, ev.maxHealth, ev.isAlive)
-          );
-        }
-      },
-      onPlayerDied: (ev) => {
-        if (ev.playerId === mpSelfIdRef.current) {
-          setPlayerHp(0);
-          setGrimoireMode('closed');
-          setIsFlying(false);
-          combatBridgeRef.current?.triggerDeath();
-        } else {
-          const target = remoteSnapshotsRef.current[ev.playerId];
-          if (target) {
-            remoteSnapshotsRef.current[ev.playerId] = {
-              ...target,
-              currentHealth: 0,
-              isAlive: false,
-            };
-          }
-          setMpRoomPlayers((prev) =>
-            applyWorldDamage(prev, ev.playerId, 0, 100, false)
-          );
-        }
-      },
-      onPlayerRespawned: (ev) => {
-        const p = ev.player;
-        if (p.playerId === mpSelfIdRef.current) {
-          setPlayerHp(p.currentHealth);
-          setIsFlying(false);
-          combatBridgeRef.current?.reviveAtStartingPlaza(p.x, p.z);
-        } else {
-          remoteSnapshotsRef.current[p.playerId] = p;
-          setMpRoomPlayers((prev) => upsertWorldPlayer(prev, p));
-        }
-      },
-      onSpellTravelStarted: (ev) => {
-        const stamped: SpellTravelEvent = { ...ev, localStartPerfMs: performance.now() };
-        setActiveTravels((prev) => [...prev.filter((t) => t.eventId !== ev.eventId), stamped]);
-        window.setTimeout(() => {
-          setActiveTravels((prev) => prev.filter((t) => t.eventId !== ev.eventId));
-        }, ev.totalDurationMs + 350);
-      },
-      onSpellTravelCompleted: (payload) => {
-        setActiveTravels((prev) => prev.filter((t) => t.eventId !== payload.eventId));
-        for (const p of payload.players) {
-          if (p.playerId !== mpSelfIdRef.current) {
-            remoteSnapshotsRef.current[p.playerId] = p;
-          }
-        }
-      },
-      onWeaponSummonStarted: (ev) => {
-        const stamped: WeaponSummonEvent = { ...ev, localStartPerfMs: performance.now() };
-        setActiveWeaponSummons((prev) => [...prev, stamped]);
-        if (ev.playerId === mpSelfIdRef.current) {
-          setEquippedWeaponType(ev.weaponType);
-          setHasWeapon(true);
-        } else {
-          const existing = remoteSnapshotsRef.current[ev.playerId];
-          if (existing) {
-            remoteSnapshotsRef.current[ev.playerId] = {
-              ...existing,
-              hasWeapon: true,
-              weaponType: ev.weaponType,
-            };
-          }
-        }
-        window.setTimeout(() => {
-          setActiveWeaponSummons((prev) => prev.filter((w) => w.eventId !== ev.eventId));
-        }, ev.durationMs + 200);
-      },
-      onAccompanyInviteReceived: (invite) => {
-        setPendingAccompanyInvite(invite);
-      },
-      onAccompanyInviteResponded: (res) => {
-        if (res.accepted) {
-          setAcceptedCompanions((prev) =>
-            prev.some((c) => c.playerId === res.playerId)
-              ? prev
-              : [...prev, { playerId: res.playerId, characterName: res.characterName }]
-          );
-        }
-      },
-      onReconnected: () => {
-        const selfId = mpSelfIdRef.current;
-        const token = mpReconnectTokenRef.current;
-        const charName = mpCharNameRef.current;
-        if (!selfId || !token || !charName || !signalRRef.current) return;
-        void signalRRef.current.reconnectWorld(selfId, token, charName).then((res) => {
-          if (!res.success) {
-            setMpStatus(res.error ?? 'Failed to restore session after reconnect.');
-            return;
-          }
-          const activeIds = new Set(res.players.map((p) => p.playerId));
-          for (const existingId of Object.keys(remoteSnapshotsRef.current)) {
-            if (!activeIds.has(existingId)) {
-              delete remoteSnapshotsRef.current[existingId];
-            }
-          }
-          for (const p of res.players) {
-            if (p.playerId === selfId) {
-              setPlayerHp(p.currentHealth);
-              if (!p.isAlive) combatBridgeRef.current?.triggerDeath();
-            } else {
-              remoteSnapshotsRef.current[p.playerId] = p;
-            }
-          }
-          setMpRoomPlayers((prev) => mergeWorldPlayers(prev, res.players, selfId));
-        });
-      },
-      onDisconnected: () => {
-        setMpStatus('Disconnected from multiplayer server.');
-      },
-    });
-  }, [handleDamageNumber]);
-
-  const handleEnterWorld = useCallback(
-    async (characterName: string) => {
-      setMpBusy(true);
-      setMpStatus(null);
-      try {
-        await ensureSignalRConnected();
-        const res = await signalRRef.current!.enterWorld(characterName);
-        if (!res.success) {
-          setMpStatus(res.error ?? 'Failed to enter world.');
-          return;
-        }
-        mpSelfIdRef.current = res.playerId ?? null;
-        mpReconnectTokenRef.current = res.reconnectToken ?? null;
-        mpCharNameRef.current = res.characterName ?? characterName;
-        setMpLocalPlayerId(res.playerId ?? null);
-        setMpCharacterName(res.characterName ?? characterName);
-        setMpRoomPlayers((prev) =>
-          mergeWorldPlayers(prev, res.players, res.playerId ?? null)
-        );
-
-        for (const p of res.players) {
-          if (p.playerId === res.playerId) {
-            delete remoteSnapshotsRef.current[p.playerId];
-            setMpLocalSpawn({ x: p.x, y: p.y, z: p.z, yaw: p.yaw });
-            setPlayerHp(p.currentHealth);
-          } else {
-            const existing = remoteSnapshotsRef.current[p.playerId];
-            if (!existing || p.timestampMs >= existing.timestampMs) {
-              remoteSnapshotsRef.current[p.playerId] = p;
-            }
-          }
-        }
-        setIsMultiplayerActive(true);
-        setIsLobbyOpen(false);
-      } catch (err) {
-        setMpStatus(
-          err instanceof Error && err.message.includes('VITE_MULTIPLAYER_URL')
-            ? err.message
-            : 'Could not reach multiplayer server. Check backend URL.'
-        );
-      } finally {
-        setMpBusy(false);
-      }
-    },
-    [ensureSignalRConnected]
-  );
-
-  const handlePlaySolo = useCallback(() => {
-    void signalRRef.current?.disconnect();
-    mpSelfIdRef.current = null;
-    mpReconnectTokenRef.current = null;
-    mpCharNameRef.current = null;
-    remoteSnapshotsRef.current = {};
-    setIsMultiplayerActive(false);
-    setMpConnectionStatus('disconnected');
-    setMpRoomPlayers([]);
-    setIsLobbyOpen(false);
-  }, []);
 
   const handleLocalStateBroadcast = useCallback(
     (payload: MovementInputPayload) => {
@@ -1149,7 +885,6 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
-      if (isCustomizerOpen) return;
       if (e.code === 'Tab' && isAnyGrimoireOpen && !isDead) {
         e.preventDefault();
         setGrimoireMode((prev) => (prev === 'radial' ? 'binder' : 'radial'));
@@ -1165,7 +900,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDead, isAnyGrimoireOpen, isMapOpen, isCustomizerOpen, dispatchGameAction]);
+  }, [isDead, isAnyGrimoireOpen, isMapOpen, dispatchGameAction]);
 
   const activeSceneRaid =
     raidsRef.current.find((r) => r.status === 'InProgress') ??
@@ -1206,7 +941,7 @@ export function App() {
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 0.95,
         }}
-        camera={{ fov: 60, near: 0.1, far: 1800, position: [0, 6, 10] }}
+        camera={{ fov: 60, near: 0.1, far: 4800, position: [0, 6, 10] }}
         onContextMenu={(e) => e.preventDefault()}
       >
         <WorldAtmosphere playerPosRef={playerPosRef} />
@@ -1245,101 +980,184 @@ export function App() {
           />
         </Environment>
 
-        <Suspense fallback={null}>
-          <World />
-          <Enemies
-            enemiesRef={enemiesRef}
-            playerPosRef={playerPosRef}
-            isInvisible={isInvisible}
-            isFlying={isFlying}
-            isPlayerDead={isDead}
-            onPlayerHit={handlePlayerHit}
-          />
-          <CombatVFX ref={vfxRef} />
-          <RaidBossActor
-            raid={activeSceneRaid}
-            bossRef={activeBossRef}
-            playerPosRef={playerPosRef}
-            isInvisible={isInvisible}
-            isPlayerDead={isDead}
-            onBossAttackHit={(dmg, abilityName) => handlePlayerHit(dmg, abilityName)}
-          />
-          <Player
-            modelUrl={BASE_MODEL_URLS[characterConfig.baseModelId]}
-            appearanceConfig={characterConfig}
-            combatStyle={deckState.combatStyle}
-            playerPosRef={playerPosRef}
-            playerYawRef={playerYawRef}
-            enemiesRef={enemiesRef}
-            isFlying={isFlying}
-            hasWeapon={hasWeapon}
-            isInvisible={isInvisible}
-            isGrimoireOpen={isBinderOpen || isMapOpen || isLobbyOpen || isCustomizerOpen}
-            isRadialOpen={isRadialOpen}
-            isDead={isDead}
-            spellCastCounter={spellCastCounter}
-            weaponType={equippedWeaponType}
-            activeTravel={
-              activeTravels.find((t) =>
-                t.participantPlayerIds.includes(mpLocalPlayerId ?? LOCAL_PLAYER_ID)
-              ) ?? null
-            }
-            localPlayerId={mpLocalPlayerId ?? LOCAL_PLAYER_ID}
-            flightSpeedMultiplier={getFlightSpeedMultiplier(
-              deckState.ownedCards['gale_flight']?.level ??
-                cardInventory.cards['flight']?.level ??
-                1
-            )}
-            weaponAttackBonus={getWeaponAttackBonus(
-              deckState.ownedCards['weapon']?.level ??
-                cardInventory.cards['weapon']?.level ??
-                1
-            )}
-            initialSpawn={mpLocalSpawn}
-            characterName={isMultiplayerActive ? mpCharacterName : null}
-            onLocalStateBroadcast={isMultiplayerActive ? handleLocalStateBroadcast : undefined}
-            combatBridgeRef={combatBridgeRef}
-            touchBridgeRef={touchBridgeRef}
-            vfxRef={vfxRef}
-            onDamageNumber={handleDamageNumber}
-            onMeleeHitCheck={handleMeleeBossCheck}
-            onComboHit={handleComboHit}
-            onPointerLockChange={setPointerLocked}
-          />
-          {isMultiplayerActive &&
-            mpRoomPlayers
-              .filter((p) => p.playerId !== mpLocalPlayerId)
-              .map((rp) => (
-                <RemotePlayer
-                  key={rp.playerId}
-                  initialSnapshot={rp}
-                  snapshotsRef={remoteSnapshotsRef}
-                  activeTravels={activeTravels}
+        <SceneErrorBoundary label="World">
+          <Suspense fallback={null}>
+            <World />
+          </Suspense>
+        </SceneErrorBoundary>
+
+        <SceneErrorBoundary label="Enemies">
+          <Suspense fallback={null}>
+            <Enemies
+              enemiesRef={enemiesRef}
+              playerPosRef={playerPosRef}
+              isInvisible={isInvisible}
+              isFlying={isFlying}
+              isPlayerDead={isDead}
+              onPlayerHit={handlePlayerHit}
+            />
+          </Suspense>
+        </SceneErrorBoundary>
+
+        <CombatVFX ref={vfxRef} />
+
+        <SceneErrorBoundary label="RaidBoss">
+          <Suspense fallback={null}>
+            <RaidBossActor
+              raid={activeSceneRaid}
+              bossRef={activeBossRef}
+              playerPosRef={playerPosRef}
+              isInvisible={isInvisible}
+              isPlayerDead={isDead}
+              onBossAttackHit={(dmg, abilityName) => handlePlayerHit(dmg, abilityName)}
+            />
+          </Suspense>
+        </SceneErrorBoundary>
+
+        {resolvedPlayerModelUrl && (
+          <SceneErrorBoundary
+            label="Player"
+            fallback={
+              <Suspense fallback={null}>
+                <Player
+                  modelUrl="/models/adventurer_human.glb"
+                  appearanceConfig={characterConfig}
+                  combatStyle={deckState.combatStyle}
+                  playerPosRef={playerPosRef}
+                  playerYawRef={playerYawRef}
+                  enemiesRef={enemiesRef}
+                  isFlying={isFlying}
+                  hasWeapon={hasWeapon}
+                  isInvisible={isInvisible}
+                  isGrimoireOpen={isBinderOpen || isMapOpen}
+                  isRadialOpen={isRadialOpen}
+                  isDead={isDead}
+                  spellCastCounter={spellCastCounter}
+                  weaponType={equippedWeaponType}
+                  activeTravel={
+                    activeTravels.find((t) =>
+                      t.participantPlayerIds.includes(mpLocalPlayerId ?? LOCAL_PLAYER_ID)
+                    ) ?? null
+                  }
+                  localPlayerId={mpLocalPlayerId ?? LOCAL_PLAYER_ID}
+                  flightSpeedMultiplier={getFlightSpeedMultiplier(
+                    deckState.ownedCards['gale_flight']?.level ??
+                      cardInventory.cards['flight']?.level ??
+                      1
+                  )}
+                  weaponAttackBonus={getWeaponAttackBonus(
+                    deckState.ownedCards['weapon']?.level ??
+                      cardInventory.cards['weapon']?.level ??
+                      1
+                  )}
+                  initialSpawn={mpLocalSpawn}
+                  characterName={isMultiplayerActive ? mpCharacterName : null}
+                  onLocalStateBroadcast={isMultiplayerActive ? handleLocalStateBroadcast : undefined}
+                  combatBridgeRef={combatBridgeRef}
+                  touchBridgeRef={touchBridgeRef}
+                  vfxRef={vfxRef}
+                  onDamageNumber={handleDamageNumber}
+                  onMeleeHitCheck={handleMeleeBossCheck}
+                  onComboHit={handleComboHit}
+                  onPointerLockChange={setPointerLocked}
                 />
-              ))}
-          <CardTravelEffects
-            activeTravels={activeTravels}
-            activeWeaponSummons={activeWeaponSummons}
-            playerPositions={{
-              [mpLocalPlayerId ?? LOCAL_PLAYER_ID]: {
-                x: playerPosRef.current.x,
-                y: playerPosRef.current.y,
-                z: playerPosRef.current.z,
-              },
-              ...Object.fromEntries(
-                Object.entries(remoteSnapshotsRef.current).map(([pid, s]) => [
-                  pid,
-                  { x: s.x, y: s.y, z: s.z },
-                ])
-              ),
-            }}
-          />
-        </Suspense>
-        <GatherSpellVFX
-          active={isBinderOpen && !isDead}
-          originRef={playerPosRef}
-          accentColor={characterConfig.colors.staffOrb}
-        />
+              </Suspense>
+            }
+          >
+            <Suspense fallback={null}>
+              <Player
+                modelUrl={resolvedPlayerModelUrl}
+                appearanceConfig={characterConfig}
+                combatStyle={deckState.combatStyle}
+                playerPosRef={playerPosRef}
+                playerYawRef={playerYawRef}
+                enemiesRef={enemiesRef}
+                isFlying={isFlying}
+                hasWeapon={hasWeapon}
+                isInvisible={isInvisible}
+                isGrimoireOpen={isBinderOpen || isMapOpen}
+                isRadialOpen={isRadialOpen}
+                isDead={isDead}
+                spellCastCounter={spellCastCounter}
+                weaponType={equippedWeaponType}
+                activeTravel={
+                  activeTravels.find((t) =>
+                    t.participantPlayerIds.includes(mpLocalPlayerId ?? LOCAL_PLAYER_ID)
+                  ) ?? null
+                }
+                localPlayerId={mpLocalPlayerId ?? LOCAL_PLAYER_ID}
+                flightSpeedMultiplier={getFlightSpeedMultiplier(
+                  deckState.ownedCards['gale_flight']?.level ??
+                    cardInventory.cards['flight']?.level ??
+                    1
+                )}
+                weaponAttackBonus={getWeaponAttackBonus(
+                  deckState.ownedCards['weapon']?.level ??
+                    cardInventory.cards['weapon']?.level ??
+                    1
+                )}
+                initialSpawn={mpLocalSpawn}
+                characterName={isMultiplayerActive ? mpCharacterName : null}
+                onLocalStateBroadcast={isMultiplayerActive ? handleLocalStateBroadcast : undefined}
+                combatBridgeRef={combatBridgeRef}
+                touchBridgeRef={touchBridgeRef}
+                vfxRef={vfxRef}
+                onDamageNumber={handleDamageNumber}
+                onMeleeHitCheck={handleMeleeBossCheck}
+                onComboHit={handleComboHit}
+                onPointerLockChange={setPointerLocked}
+              />
+            </Suspense>
+          </SceneErrorBoundary>
+        )}
+
+        <SceneErrorBoundary label="RemotePlayers">
+          <Suspense fallback={null}>
+            {isMultiplayerActive &&
+              mpRoomPlayers
+                .filter((p) => p.playerId !== mpLocalPlayerId)
+                .map((rp) => (
+                  <RemotePlayer
+                    key={rp.playerId}
+                    initialSnapshot={rp}
+                    snapshotsRef={remoteSnapshotsRef}
+                    activeTravels={activeTravels}
+                  />
+                ))}
+          </Suspense>
+        </SceneErrorBoundary>
+
+        <SceneErrorBoundary label="TravelVFX">
+          <Suspense fallback={null}>
+            <CardTravelEffects
+              activeTravels={activeTravels}
+              activeWeaponSummons={activeWeaponSummons}
+              playerPositions={{
+                [mpLocalPlayerId ?? LOCAL_PLAYER_ID]: {
+                  x: playerPosRef.current.x,
+                  y: playerPosRef.current.y,
+                  z: playerPosRef.current.z,
+                },
+                ...Object.fromEntries(
+                  Object.entries(remoteSnapshotsRef.current).map(([pid, s]) => [
+                    pid,
+                    { x: s.x, y: s.y, z: s.z },
+                  ])
+                ),
+              }}
+            />
+          </Suspense>
+        </SceneErrorBoundary>
+
+        <SceneErrorBoundary label="GatherVFX">
+          <Suspense fallback={null}>
+            <GatherSpellVFX
+              active={isBinderOpen && !isDead}
+              originRef={playerPosRef}
+              accentColor={characterConfig.colors.staffOrb}
+            />
+          </Suspense>
+        </SceneErrorBoundary>
         <CinematicPostProcessing />
       </Canvas>
 
@@ -1396,23 +1214,10 @@ export function App() {
         loadout={activeLoadout}
         cooldowns={cardCooldowns}
         onActivateSlotCard={handleActivateCard}
-        multiplayerStatus={isMultiplayerActive ? mpConnectionStatus : null}
+        multiplayerStatus={null}
         onRevive={handleRevive}
-        onOpenSettings={() => {
-          setIsStartScreen(false);
-          setIsCustomizerOpen(true);
-        }}
         deckState={deckState}
         castBanner={castBanner}
-      />
-      <CharacterCustomizerModal
-        isOpen={isCustomizerOpen}
-        isStartScreen={isStartScreen}
-        config={characterConfig}
-        onChange={handleUpdateCharacterConfig}
-        onConfirm={handleConfirmCustomizer}
-        deckState={deckState}
-        onDeckStateChange={setDeckState}
       />
       <RaidEncounterHUD
         raid={activeSceneRaid}
@@ -1427,7 +1232,7 @@ export function App() {
           z: playerPosRef.current.z,
         }}
         nowSec={raidUiTick}
-        hidden={isAnyGrimoireOpen || isMapOpen || isCustomizerOpen}
+        hidden={isAnyGrimoireOpen || isMapOpen}
         dismissedIds={dismissedRaidIds}
         trackedRaidId={trackedRaidId}
         onDismiss={(id) =>
@@ -1458,7 +1263,7 @@ export function App() {
         raids={raidsRef.current}
         trackedRaidId={trackedRaidId}
         isCompact={isTouchVisible}
-        hidden={isLobbyOpen || isMapOpen || isDead}
+        hidden={isMapOpen || isDead}
         onOpenFullMap={() => {
           setGrimoireMode('closed');
           setIsMapOpen(true);
@@ -1512,13 +1317,6 @@ export function App() {
           setPendingAccompanyInvite(null);
         }}
       />
-      <MultiplayerLobby
-        isOpen={isLobbyOpen}
-        statusMessage={mpStatus}
-        isBusy={mpBusy}
-        onEnterWorld={handleEnterWorld}
-        onPlaySolo={handlePlaySolo}
-      />
       <MobileControls
         touchBridgeRef={touchBridgeRef}
         isFlying={isFlying}
@@ -1528,10 +1326,6 @@ export function App() {
         onVisibilityChange={setIsTouchVisible}
         onToggleGrimoire={() => dispatchGameAction('toggleGrimoire')}
         onToggleMap={() => dispatchGameAction('toggleMap')}
-        onOpenSettings={() => {
-          setIsStartScreen(false);
-          setIsCustomizerOpen(true);
-        }}
       />
     </div>
   );

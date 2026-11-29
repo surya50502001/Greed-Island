@@ -10,64 +10,94 @@ export interface LandmarkInfo {
   radius: number;
 }
 
-/** 2.5x expanded Greed Island radius (meters). */
-export const ISLAND_RADIUS = 340;
+/** Expanded Greed Island continent radius (meters; ~1.84 km playable landmass + outer horizon mountains). */
+export const ISLAND_RADIUS = 920;
 export const WATER_LEVEL = -1.6;
 export const INVISIBILITY_DURATION = 8.0;
+
+/** Lore continent scale ratio so map UI expresses epic 100-mile distances cleanly. */
+export const WORLD_METERS_TO_LORE_MILES = 0.058;
 
 export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'starting_plaza',
-    name: 'Starting Plaza',
+    name: 'Antokiba (Hometown)',
     biome: 'meadow',
-    subtitle: 'Walled Town Hub & Sunlit Meadow',
+    subtitle: 'Walled Greed Island Hometown & Market Square',
     x: 0,
     z: 0,
-    radius: 22,
+    radius: 48,
   },
   {
-    id: 'ancient_ruins',
-    name: 'Ancient Ruins',
+    id: 'masadora_city',
+    name: 'Masadora',
+    biome: 'meadow',
+    subtitle: 'Spell Card Bazaar & Western Plains City',
+    x: -320,
+    z: 260,
+    radius: 46,
+  },
+  {
+    id: 'soufrabi_port',
+    name: 'Soufrabi Port',
+    biome: 'coastal',
+    subtitle: 'Eastern Harbor Town & Seaside Lighthouse',
+    x: 520,
+    z: 310,
+    radius: 44,
+  },
+  {
+    id: 'limeiro_castle',
+    name: 'Limeiro Fortress',
     biome: 'ruins',
-    subtitle: 'Ancient Ruin Valley',
-    x: -145,
-    z: -115,
-    radius: 26,
+    subtitle: 'Northern Stone Citadel & Ruined Colosseum',
+    x: -480,
+    z: -340,
+    radius: 44,
   },
   {
     id: 'crystal_peak',
     name: 'Crystal Peak',
     biome: 'volcanic',
-    subtitle: 'Volcanic Crags & Crystal Ridge',
-    x: 155,
-    z: -135,
-    radius: 32,
+    subtitle: 'Alpine Volcanic Spire & Crystal Ridge',
+    x: 490,
+    z: -390,
+    radius: 48,
   },
   {
     id: 'forest_shrine',
-    name: 'Forest Shrine',
+    name: 'Aiai Forest Shrine',
     biome: 'forest',
-    subtitle: 'Emerald Grove Sanctuary',
-    x: 10,
-    z: 175,
-    radius: 24,
+    subtitle: 'Deep Emerald Grove Sanctuary',
+    x: 35,
+    z: 510,
+    radius: 38,
+  },
+  {
+    id: 'ancient_ruins',
+    name: 'Rubicuta Ruins',
+    biome: 'ruins',
+    subtitle: 'Ancient Temple Valley & Aqueducts',
+    x: -220,
+    z: -490,
+    radius: 40,
   },
   {
     id: 'emerald_cliffs',
     name: 'Emerald Cliffs',
     biome: 'coastal',
-    subtitle: 'Western Coastal Cliffs',
-    x: -165,
-    z: 125,
-    radius: 22,
+    subtitle: 'Western Sea Cliffs & Watchtower',
+    x: -560,
+    z: 120,
+    radius: 34,
   },
   {
     id: 'sunspire_harbor',
-    name: 'Sunspire Harbor',
-    biome: 'coastal',
-    subtitle: 'Eastern Coastal Overlook',
-    x: 175,
-    z: 115,
-    radius: 22,
+    name: 'Dorias Village',
+    biome: 'meadow',
+    subtitle: 'Eastern Crossroads Town & Orchard',
+    x: 410,
+    z: 40,
+    radius: 36,
   },
 ];

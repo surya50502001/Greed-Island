@@ -307,10 +307,10 @@ function TravelEventVisual({ event }: { event: SpellTravelEvent }) {
         beamMat.uniforms.uTime.value = t;
         const beamOp =
           phase === 'Transforming'
-            ? 0.92
+            ? 0.52
             : phase === 'Launching'
-              ? 0.78
-              : Math.max(0, 1 - (elapsed - (event.totalDurationMs - 320)) / 320);
+              ? 0.45
+              : Math.max(0, 1 - (elapsed - (event.totalDurationMs - 320)) / 320) * 0.55;
         beamMat.uniforms.uOpacity.value = Math.max(0, beamOp);
         beamMeshRef.current.scale.set(atDest ? 1.35 : 1.0, 1.0, atDest ? 1.35 : 1.0);
       }

@@ -16,6 +16,7 @@ import {
 } from '../../domain/cards/spellTravel';
 import { RemotePlayerSnapshot } from '../../network/SignalRClient';
 import { Nameplate } from './Nameplate';
+import { useResolvedCharacterModelUrl } from '../../utils/resolveCharacterModelUrl';
 
 interface RemotePlayerProps {
   initialSnapshot: RemotePlayerSnapshot;
@@ -23,12 +24,19 @@ interface RemotePlayerProps {
   activeTravels?: SpellTravelEvent[];
 }
 
-export function RemotePlayer({
+export function RemotePlayer(props: RemotePlayerProps) {
+  const modelUrl = useResolvedCharacterModelUrl(DEFAULT_CHARACTER_MODEL_URL);
+  if (!modelUrl) return null;
+  return <RemotePlayerInner {...props} modelUrl={modelUrl} />;
+}
+
+function RemotePlayerInner({
   initialSnapshot,
   snapshotsRef,
   activeTravels = [],
-}: RemotePlayerProps) {
-  const { scene, animations } = useGLTF(DEFAULT_CHARACTER_MODEL_URL);
+  modelUrl,
+}: RemotePlayerProps & { modelUrl: string }) {
+  const { scene, animations } = useGLTF(modelUrl);
 
   const rootRef = useRef<THREE.Group>(null);
   const modelRef = useRef<THREE.Group>(null);

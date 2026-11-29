@@ -43,15 +43,15 @@ function IslandTerrain() {
     [diffMap, norMap, roughMap].forEach((tex, idx) => {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(74, 74);
+      tex.repeat.set(185, 185);
       tex.colorSpace = idx === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       tex.needsUpdate = true;
     });
   }, [diffMap, norMap, roughMap]);
 
   const geometry = useMemo(() => {
-    const size = Math.ceil(ISLAND_RADIUS * 2.4);
-    const segments = 220;
+    const size = Math.ceil(ISLAND_RADIUS * 2.35);
+    const segments = 280;
     const geo = new THREE.PlaneGeometry(size, size, segments, segments);
     geo.rotateX(-Math.PI / 2);
 
@@ -130,7 +130,7 @@ function Ocean() {
   }, [normalMap]);
 
   const waterGeo = useMemo(() => {
-    const geo = new THREE.PlaneGeometry(2400, 2400, 96, 96);
+    const geo = new THREE.PlaneGeometry(6400, 6400, 112, 112);
     geo.rotateX(-Math.PI / 2);
     return geo;
   }, []);
@@ -182,11 +182,65 @@ function Ocean() {
       <mesh geometry={waterGeo} material={waterMaterial} position={[0, WATER_LEVEL, 0]} receiveShadow />
       {/* Subtle animated coastal surf ring */}
       <mesh ref={foamRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, WATER_LEVEL + 0.08, 0]}>
-        <ringGeometry args={[ISLAND_RADIUS * 0.74, ISLAND_RADIUS * 0.88, 96]} />
+        <ringGeometry args={[ISLAND_RADIUS * 0.78, ISLAND_RADIUS * 0.90, 128]} />
         <meshBasicMaterial color="#d8f5ff" transparent opacity={0.14} depthWrite={false} />
       </mesh>
     </group>
   );
+}
+
+/**
+ * Outer distant alpine mountain silhouettes across the sea (1,220m - 2,400m horizon band),
+ * blending into atmospheric fog to evoke an expansive 100-mile continent horizon.
+ */
+function DistantHorizonMountains() {
+  const { geometry, material } = useMemo(() => {
+    const geo = new THREE.RingGeometry(1220, 2400, 144, 14);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const r = Math.hypot(x, z);
+      const ang = Math.atan2(z, x);
+
+      const radialEnv = Math.sin(
+        Math.max(0, Math.min(1, (r - 1220) / 1180)) * Math.PI
+      );
+      const ridge =
+        (Math.abs(Math.sin(ang * 7 + 0.5)) * 0.6 +
+          Math.abs(Math.cos(ang * 13 - 1.1)) * 0.4) *
+        (110 + Math.sin(r * 0.008) * 35);
+      const y = -8 + radialEnv * ridge;
+      pos.setY(i, y);
+
+      const snowMix = Math.max(0, Math.min(1, (y - 62) / 36));
+      colors[i * 3] = 0.38 + snowMix * 0.42;
+      colors[i * 3 + 1] = 0.47 + snowMix * 0.36;
+      colors[i * 3 + 2] = 0.56 + snowMix * 0.32;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.95,
+      metalness: 0.02,
+    });
+    return { geometry: geo, material: mat };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+      material.dispose();
+    };
+  }, [geometry, material]);
+
+  return <mesh geometry={geometry} material={material} />;
 }
 
 export function World() {
@@ -256,10 +310,11 @@ export function World() {
     <group>
       <IslandTerrain />
       <Ocean />
+      <DistantHorizonMountains />
       <Landmarks />
 
       {/* Ambient fantasy pollen / light motes */}
-      <Sparkles count={120} scale={[320, 20, 320]} position={[0, 10, 0]} size={2.2} speed={0.25} color="#fef9c3" opacity={0.45} />
+      <Sparkles count={150} scale={[560, 28, 560]} position={[0, 12, 0]} size={2.4} speed={0.25} color="#fef9c3" opacity={0.45} />
 
       {/* GPU Wind-Swaying Instanced Trees */}
       {TREE_URLS.map((url, idx) => (

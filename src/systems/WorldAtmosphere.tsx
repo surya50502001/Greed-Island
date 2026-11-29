@@ -134,10 +134,10 @@ export function WorldAtmosphere({ playerPosRef }: WorldAtmosphereProps) {
 
   return (
     <>
-      <fogExp2 attach="fog" args={['#b8daf2', 0.0021]} />
+      <fogExp2 attach="fog" args={['#b8daf2', 0.00058]} />
 
       <mesh ref={skyMeshRef} material={skyMaterial} frustumCulled={false}>
-        <sphereGeometry args={[1200, 32, 20]} />
+        <sphereGeometry args={[3600, 36, 22]} />
       </mesh>
 
       <ambientLight intensity={0.38} color="#fff2df" />
