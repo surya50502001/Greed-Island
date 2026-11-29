@@ -167,19 +167,38 @@ describe('VRM animation & dual-arm IK verification', () => {
     expect(pElbowL.z).toBeGreaterThan(pHandL.z + 0.05); // left elbow behind left wrist
     expect(pElbowR.z).toBeGreaterThan(pHandR.z + 0.05); // right elbow behind right wrist
 
-    // Also verify [G] left-hand open-Grimoire hold pose raises palm to chest-front
-    mixer.stopAllAction();
+    // Also verify [G] left-hand open-Grimoire hold pose WHILE Mixamo Idle is active (chest height, forward)
+    const mixamoPath = path.resolve(cwd, 'public/models/animations_mixamo.glb');
+    if (fs.existsSync(mixamoPath)) {
+      const mixamo = parseGlbHierarchy(mixamoPath);
+      const mocapClips = retargetMixamoToVrm(vrm.scene, mixamo.scene, mixamo.animations);
+      const idleClip = mocapClips.find((c) => c.name === 'Idle')!;
+      const idleAction = mixer.clipAction(idleClip);
+      idleAction.play();
+      mixer.update(0.25);
+    } else {
+      mixer.stopAllAction();
+    }
     const bookPose = computeLeftArmBookHoldPose(vrm.scene);
     expect(bookPose).not.toBeNull();
     if (bookPose) {
+      if (bookPose.shoulderBone && bookPose.shoulderQuat) {
+        bookPose.shoulderBone.quaternion.copy(bookPose.shoulderQuat);
+      }
       bookPose.upperArmBone.quaternion.copy(bookPose.upperQuat);
       bookPose.lowerArmBone.quaternion.copy(bookPose.lowerQuat);
       bookPose.handBone.quaternion.copy(bookPose.handQuat);
       vrm.scene.updateMatrixWorld(true);
+      const bookShoulderPos = new THREE.Vector3();
+      const bookElbowPos = new THREE.Vector3();
       const bookHandPos = new THREE.Vector3();
+      bookPose.upperArmBone.getWorldPosition(bookShoulderPos);
+      bookPose.lowerArmBone.getWorldPosition(bookElbowPos);
       bookPose.handBone.getWorldPosition(bookHandPos);
       expect(bookHandPos.y).toBeGreaterThan(0.95);
-      expect(bookHandPos.z).toBeLessThan(-0.15); // in front of torso (VRM -Z forward)
+      expect(bookHandPos.y).toBeLessThan(1.22); // chest/solar-plexus height, never cheek/ear!
+      expect(bookHandPos.z).toBeLessThan(-0.18); // in front of torso (VRM -Z forward)
+      expect(bookElbowPos.y).toBeLessThan(bookShoulderPos.y - 0.12);
     }
   });
 });

@@ -751,6 +751,9 @@ export function Player({
     const bookPose = leftArmBookPoseRef.current;
     if (bookPose && bookHoldBlendRef.current > 0.01) {
       const b = bookHoldBlendRef.current;
+      if (bookPose.shoulderBone && bookPose.shoulderQuat) {
+        bookPose.shoulderBone.quaternion.slerp(bookPose.shoulderQuat, b);
+      }
       bookPose.upperArmBone.quaternion.slerp(bookPose.upperQuat, b);
       bookPose.lowerArmBone.quaternion.slerp(bookPose.lowerQuat, b);
       bookPose.handBone.quaternion.slerp(bookPose.handQuat, b);
@@ -1174,9 +1177,9 @@ export function Player({
       {leftHandBone && (isRadialOpen || isGrimoireOpen) &&
         createPortal(
           <HeldGrimoireBook
-            scale={handInvScale}
-            position={[-0.065 * handInvScale, -0.042 * handInvScale, -0.01 * handInvScale]}
-            rotation={[Math.PI, 0, 0]}
+            scale={handInvScale * 0.78}
+            position={[-0.055 * handInvScale, -0.032 * handInvScale, -0.015 * handInvScale]}
+            rotation={[Math.PI, 0.15, 0]}
           />,
           leftHandBone
         )}

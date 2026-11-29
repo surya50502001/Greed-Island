@@ -44,7 +44,6 @@ import {
   PlayerTouchBridge,
 } from './components/Player';
 import { CombatVFX, CombatVFXHandle } from './components/CombatVFX';
-import { Grimoire } from './components/Grimoire';
 import { GrimoireOverlay } from './components/GrimoireOverlay';
 import { GrimoireRadialDial } from './components/GrimoireRadialDial';
 import { ActiveDamageNumber, HUD } from './components/HUD';
@@ -1301,9 +1300,6 @@ export function App() {
             }}
           />
         </Suspense>
-        <Grimoire
-          isOpen={isBinderOpen && !isDead}
-        />
         <GatherSpellVFX
           active={isBinderOpen && !isDead}
           originRef={playerPosRef}
@@ -1396,6 +1392,7 @@ export function App() {
           z: playerPosRef.current.z,
         }}
         nowSec={raidUiTick}
+        hidden={isAnyGrimoireOpen || isMapOpen || isCustomizerOpen}
         dismissedIds={dismissedRaidIds}
         trackedRaidId={trackedRaidId}
         onDismiss={(id) =>
@@ -1426,7 +1423,7 @@ export function App() {
         raids={raidsRef.current}
         trackedRaidId={trackedRaidId}
         isCompact={isTouchVisible}
-        hidden={isLobbyOpen || isMapOpen || isBinderOpen || isDead}
+        hidden={isLobbyOpen || isMapOpen || isDead}
         onOpenFullMap={() => {
           setGrimoireMode('closed');
           setIsMapOpen(true);
@@ -1489,6 +1486,10 @@ export function App() {
         onVisibilityChange={setIsTouchVisible}
         onToggleGrimoire={() => dispatchGameAction('toggleGrimoire')}
         onToggleMap={() => dispatchGameAction('toggleMap')}
+        onOpenSettings={() => {
+          setIsStartScreen(false);
+          setIsCustomizerOpen(true);
+        }}
       />
     </div>
   );

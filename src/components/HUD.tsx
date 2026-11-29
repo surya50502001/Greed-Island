@@ -13,12 +13,11 @@ import { COMBAT_STYLES } from '../core/combatStyles';
 import type { PlayerDeckState } from '../core/playerDeckStore';
 import {
   ChargeIcon,
-  CustomizeIcon,
   EyeIcon,
-  renderHotbarSvgIcon,
   SwordIcon,
   WingIcon,
 } from './GameIcons';
+import { CardArtScene } from './ArcaneCardView';
 
 export interface ActiveDamageNumber extends FloatingDamageEvent {
   id: number;
@@ -75,6 +74,7 @@ export const HUD: React.FC<HUDProps> = ({
   castBanner = null,
 }) => {
   const activeStyle = deckState ? COMBAT_STYLES[deckState.combatStyle] : null;
+  void onOpenSettings;
   const isInvisible = invisTimer > 0;
   const invisPct = Math.max(0, Math.min(100, (invisTimer / INVISIBILITY_DURATION) * 100));
   const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
@@ -196,33 +196,6 @@ export const HUD: React.FC<HUDProps> = ({
             />
           </div>
         </div>
-        {onOpenSettings && !isDead && (
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            style={{
-              position: 'fixed',
-              top: '50px',
-              right: '10px',
-              zIndex: 22,
-              pointerEvents: 'auto',
-              padding: '5px 10px',
-              borderRadius: '4px',
-              background: 'rgba(20, 18, 16, 0.8)',
-              border: '1px solid rgba(212, 184, 128, 0.34)',
-              color: '#f5e6c8',
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px',
-            }}
-          >
-            <CustomizeIcon size={12} color="#d4af37" />
-            <span>Customize</span>
-          </button>
-        )}
 
         {/* Active ability tags (sleek dark-stone & brass, zero emoji clutter) */}
         <div
@@ -231,7 +204,7 @@ export const HUD: React.FC<HUDProps> = ({
             gap: '6px',
             flexWrap: 'wrap',
             justifyContent: 'center',
-            marginTop: hideKeyboardHints ? '72px' : undefined,
+            marginTop: hideKeyboardHints ? '48px' : undefined,
           }}
         >
           {multiplayerStatus && multiplayerStatus !== 'connected' && (
@@ -600,93 +573,150 @@ export const HUD: React.FC<HUDProps> = ({
                   onClick={() => !isDisabled && cardId && onActivateSlotCard?.(cardId)}
                   style={{
                     position: 'relative',
-                    minWidth: hideKeyboardHints ? '60px' : '86px',
-                    minHeight: hideKeyboardHints ? '44px' : '56px',
-                    padding: hideKeyboardHints ? '4px 6px' : '6px 9px',
-                    borderRadius: '4px',
-                    border: `1px solid ${
+                    width: hideKeyboardHints ? '64px' : '82px',
+                    height: hideKeyboardHints ? '64px' : '74px',
+                    padding: 0,
+                    borderRadius: '6px',
+                    border: `${isCardActive ? '1.5px' : '1px'} solid ${
                       isCardActive
-                        ? '#d4af37'
+                        ? '#f7c948'
                         : outOfCharges
-                          ? 'rgba(220, 38, 38, 0.6)'
+                          ? 'rgba(220, 38, 38, 0.7)'
                           : cardId
-                            ? 'rgba(212, 184, 128, 0.36)'
-                            : 'rgba(168, 162, 158, 0.2)'
+                            ? '#967c4b'
+                            : 'rgba(150, 124, 75, 0.25)'
                     }`,
-                    background: isCardActive
-                      ? 'rgba(66, 48, 22, 0.88)'
-                      : 'rgba(20, 18, 16, 0.84)',
-                    boxShadow: isCardActive ? '0 0 10px rgba(212, 175, 55, 0.32)' : '0 3px 10px rgba(0,0,0,0.42)',
-                    color: outOfCharges ? '#fca5a5' : cardId ? '#f5e6c8' : '#78716c',
-                    fontSize: hideKeyboardHints ? '9px' : '10.5px',
-                    fontWeight: 700,
+                    background: '#121116',
+                    boxShadow: isCardActive
+                      ? '0 0 14px rgba(247, 201, 72, 0.48)'
+                      : '0 4px 12px rgba(0, 0, 0, 0.52), inset 0 0 0 1px rgba(212, 175, 55, 0.14)',
                     cursor: !isDisabled ? 'pointer' : 'default',
                     display: 'flex',
                     flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '2px',
-                    opacity: cd > 0 || outOfCharges ? 0.6 : 1,
+                    overflow: 'hidden',
+                    opacity: outOfCharges ? 0.6 : 1,
                     touchAction: 'manipulation',
                   }}
                 >
-                  {!hideKeyboardHints && (
+                  {/* Clean dark-spotlight centered spell emblem */}
+                  {cardId ? (
+                    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+                      <CardArtScene
+                        cardId={cardId}
+                        category={masterDef?.category ?? def?.category ?? 'Vanguard'}
+                      />
+                    </div>
+                  ) : null}
+
+                  {/* Top-left slot number badge + top-right plain Lv.X */}
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 2,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '4px 5px 0',
+                      width: '100%',
+                    }}
+                  >
                     <span
                       style={{
-                        position: 'absolute',
-                        top: '3px',
-                        left: '5px',
+                        background: '#181920',
+                        border: '1px solid rgba(150, 124, 75, 0.45)',
+                        color: '#f1f5f9',
+                        padding: '0 4.5px',
+                        borderRadius: '3px',
                         fontSize: '8.5px',
-                        color: '#a8a29e',
                         fontWeight: 700,
+                        lineHeight: 1.3,
                       }}
                     >
                       {idx + 1}
                     </span>
-                  )}
-                  {owned && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                      {charges !== null && (
+                        <span
+                          style={{
+                            color: charges > 0 ? '#7dd3fc' : '#f87171',
+                            fontSize: '8px',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '1px',
+                          }}
+                        >
+                          <ChargeIcon size={7} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
+                          {charges}
+                        </span>
+                      )}
+                      {owned && (
+                        <span
+                          style={{
+                            fontSize: '8.5px',
+                            color: '#f1f5f9',
+                            fontWeight: 600,
+                            lineHeight: 1,
+                            textShadow: '0 1px 2px rgba(0,0,0,0.9)',
+                          }}
+                        >
+                          Lv.{owned.level}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  {/* Spacer pushing title cleanly to bottom */}
+                  <div style={{ flex: 1 }} />
+
+                  {/* Bottom card label (crisp bone-white, zero overlap) */}
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 2,
+                      padding: '0 4px 4px',
+                      width: '100%',
+                      display: 'flex',
+                      justifyContent: 'center',
+                    }}
+                  >
                     <span
+                      style={{
+                        color: outOfCharges ? '#fca5a5' : cardId ? '#f5efe2' : '#78716c',
+                        fontSize: hideKeyboardHints ? '8.5px' : '9.5px',
+                        fontWeight: 600,
+                        maxWidth: '100%',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        textShadow: '0 1px 3px rgba(0,0,0,0.95)',
+                      }}
+                    >
+                      {label}
+                    </span>
+                  </div>
+
+                  {/* Cooldown Dimming Overlay */}
+                  {cd > 0 && (
+                    <div
                       style={{
                         position: 'absolute',
-                        top: '3px',
-                        right: '5px',
-                        fontSize: '8.5px',
-                        color: '#d4af37',
-                        fontWeight: 700,
-                      }}
-                    >
-                      Lv.{owned.level}
-                    </span>
-                  )}
-                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: '6px' }}>
-                    {renderHotbarSvgIcon(
-                      cardId,
-                      hideKeyboardHints ? 14 : 16,
-                      isCardActive ? '#fbbf24' : '#e7e5e4'
-                    )}
-                  </span>
-                  <span style={{ maxWidth: '84px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {label}
-                  </span>
-                  {cd > 0 ? (
-                    <span style={{ fontSize: '9px', color: '#f59e0b' }}>
-                      {Math.ceil(cd)}s
-                    </span>
-                  ) : charges !== null ? (
-                    <span
-                      style={{
-                        fontSize: '9px',
-                        color: charges > 0 ? '#7dd3fc' : '#f87171',
-                        fontWeight: 800,
-                        display: 'inline-flex',
+                        inset: 0,
+                        zIndex: 4,
+                        background: 'rgba(8, 10, 14, 0.74)',
+                        display: 'flex',
                         alignItems: 'center',
-                        gap: '2px',
+                        justifyContent: 'center',
                       }}
                     >
-                      <ChargeIcon size={8} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
-                      {charges}
-                    </span>
-                  ) : null}
+                      <span
+                        className="gi-serif"
+                        style={{ color: '#f7c948', fontSize: '14px', fontWeight: 700 }}
+                      >
+                        {Math.ceil(cd)}s
+                      </span>
+                    </div>
+                  )}
                 </button>
               );
             })}

@@ -10,6 +10,7 @@ interface RaidNotificationsProps {
   raids: RaidEvent[];
   playerPos: Vec3;
   nowSec: number;
+  hidden?: boolean;
   dismissedIds: Set<string>;
   trackedRaidId: string | null;
   onDismiss: (raidId: string) => void;
@@ -40,6 +41,7 @@ export const RaidNotifications: React.FC<RaidNotificationsProps> = ({
   raids,
   playerPos,
   nowSec,
+  hidden = false,
   dismissedIds,
   trackedRaidId,
   onDismiss,
@@ -47,6 +49,7 @@ export const RaidNotifications: React.FC<RaidNotificationsProps> = ({
   onViewOnMap,
   onClearTrack,
 }) => {
+  if (hidden) return null;
   const activeRaids = raids.filter(
     (r) =>
       r.status === 'Upcoming' ||
@@ -118,22 +121,22 @@ export const RaidNotifications: React.FC<RaidNotificationsProps> = ({
           const badge = statusBadge(raid.status);
 
           return (
-            <div
-              key={raid.raidId}
-              style={{
-                pointerEvents: 'auto',
-                padding: '9px 11px',
-                borderRadius: '10px',
-                background: 'rgba(11, 14, 21, 0.9)',
-                border: `1px solid ${badge.border}`,
-                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
-                backdropFilter: 'blur(8px)',
-                color: '#f8fafc',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '6px',
-              }}
-            >
+              <div
+                key={raid.raidId}
+                style={{
+                  pointerEvents: 'auto',
+                  padding: '8px 10px',
+                  borderRadius: '4px',
+                  background: 'rgba(18, 17, 15, 0.84)',
+                  border: `1px solid rgba(212, 175, 55, 0.42)`,
+                  boxShadow: '0 8px 22px rgba(0, 0, 0, 0.52)',
+                  backdropFilter: 'blur(8px)',
+                  color: '#f5e6c8',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '5px',
+                }}
+              >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -197,12 +200,12 @@ export const RaidNotifications: React.FC<RaidNotificationsProps> = ({
                 type="button"
                 onClick={() => onViewOnMap(raid.raidId)}
                 style={{
-                  padding: '5px 8px',
-                  borderRadius: '6px',
-                  border: '1px solid rgba(148, 163, 184, 0.28)',
-                  background: 'rgba(30, 41, 59, 0.75)',
-                  color: '#e2e8f0',
-                  fontSize: '11px',
+                  padding: '4px 8px',
+                  borderRadius: '3px',
+                  border: '1px solid rgba(212, 175, 55, 0.36)',
+                  background: 'rgba(32, 28, 22, 0.78)',
+                  color: '#f5e6c8',
+                  fontSize: '10.5px',
                   fontWeight: 700,
                   cursor: 'pointer',
                 }}

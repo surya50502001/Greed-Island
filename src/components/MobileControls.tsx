@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookIcon, GamepadIcon, MapIcon } from './GameIcons';
+import { BookIcon, CustomizeIcon, GamepadIcon, MapIcon } from './GameIcons';
 import { isTouchControlPreferred } from '../domain/input/controls';
 import { PlayerTouchBridge } from './Player';
 
@@ -11,6 +11,7 @@ interface MobileControlsProps {
   isMapOpen?: boolean;
   onToggleGrimoire: () => void;
   onToggleMap: () => void;
+  onOpenSettings?: () => void;
   onVisibilityChange?: (visible: boolean) => void;
 }
 
@@ -26,6 +27,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   isMapOpen = false,
   onToggleGrimoire,
   onToggleMap,
+  onOpenSettings,
   onVisibilityChange,
 }) => {
   const [visible, setVisible] = useState<boolean>(() => isTouchControlPreferred());
@@ -292,6 +294,32 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               <BookIcon size={13} color={isGrimoireOpen ? '#f5e6c8' : '#d6d3d1'} />
               <span>{isGrimoireOpen ? 'Close' : 'Book'}</span>
             </button>
+
+            {onOpenSettings && (
+              <button
+                type="button"
+                aria-label="Customize Character & Style"
+                title="Customize Character & Style"
+                onContextMenu={(e) => e.preventDefault()}
+                onClick={onOpenSettings}
+                style={{
+                  width: '30px',
+                  height: '30px',
+                  padding: 0,
+                  borderRadius: '4px',
+                  border: '1px solid rgba(212, 184, 128, 0.34)',
+                  background: 'rgba(20, 18, 16, 0.8)',
+                  color: '#f5e6c8',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  touchAction: 'manipulation',
+                  cursor: 'pointer',
+                }}
+              >
+                <CustomizeIcon size={13} color="#d4af37" />
+              </button>
+            )}
           </>
         )}
 

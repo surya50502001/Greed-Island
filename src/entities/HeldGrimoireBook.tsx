@@ -32,6 +32,23 @@ export function HeldGrimoireBook({
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const tuned = mats.map((m) => {
+          if (!m) return m;
+          const next = m.clone();
+          if ((next as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+            const std = next as THREE.MeshStandardMaterial;
+            if (/ParchmentPages/i.test(std.name)) {
+              std.color.set('#cbb790');
+              std.roughness = 0.96;
+              std.metalness = 0.0;
+            } else if (/ArcaneRuneInk/i.test(std.name)) {
+              std.emissiveIntensity = 0.85;
+            }
+          }
+          return next;
+        });
+        mesh.material = Array.isArray(mesh.material) ? tuned : tuned[0];
       }
     });
     return cloned;
@@ -47,10 +64,10 @@ export function HeldGrimoireBook({
     if (rootRef.current) {
       const s = scale * animScaleRef.current;
       rootRef.current.scale.setScalar(s);
-      rootRef.current.position.y = position[1] + Math.sin(clock.getElapsedTime() * 3.2) * 0.008 * scale;
+      rootRef.current.position.y = position[1] + Math.sin(clock.getElapsedTime() * 3.0) * 0.004 * scale;
     }
     if (haloRef.current) {
-      haloRef.current.rotation.z = clock.getElapsedTime() * 1.4;
+      haloRef.current.rotation.z = clock.getElapsedTime() * 1.2;
     }
   });
 
@@ -58,16 +75,15 @@ export function HeldGrimoireBook({
     <group ref={rootRef} position={position} rotation={rotation} scale={scale * 0.05}>
       <primitive object={clonedBook} />
       {/* Subtle floating arcane rune halo just above open pages */}
-      <mesh ref={haloRef} position={[0, 0.055, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.095, 0.115, 28]} />
+      <mesh ref={haloRef} position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.075, 0.09, 28]} />
         <meshBasicMaterial
           color="#38bdf8"
           transparent
-          opacity={0.55}
+          opacity={0.22}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           side={THREE.DoubleSide}
-          toneMapped={false}
         />
       </mesh>
     </group>

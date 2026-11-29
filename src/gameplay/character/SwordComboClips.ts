@@ -398,15 +398,15 @@ export function buildSwordComboClips(
 ): THREE.AnimationClip[] {
   void _armDown;
 
-  // Balanced realistic middle guard (Chudan-no-kamae inspired)
+  // Balanced realistic middle guard (Chudan-no-kamae inspired, relaxed shoulders)
   const readyStance = (breath = 0): SwordPoseKeyframe => ({
     time: 0,
     hipsOffsetY: -0.04 + breath * 0.014,
-    wristTarget: [0.16, 1.02 + breath * 0.018, 0.42],
-    elbowPole: [0.38, 0.86, -0.08],
-    bladeDir: [-0.14, 0.56, 0.82],
-    leftWristTarget: [-0.18, 1.02 + breath * 0.015, 0.34],
-    leftElbowPole: [-0.38, 0.86, -0.14],
+    wristTarget: [0.22, 0.98 + breath * 0.016, 0.34],
+    elbowPole: [0.36, 0.84, -0.08],
+    bladeDir: [-0.08, 0.54, 0.84],
+    leftWristTarget: [-0.22, 0.96 + breath * 0.014, 0.2],
+    leftElbowPole: [-0.36, 0.84, -0.12],
     pose: {
       Hips: [0.05, -0.18, 0],
       Torso: [0.07 + breath * 0.02, 0.08, 0],
@@ -818,6 +818,8 @@ export function buildSwordComboClips(
 }
 
 export interface LeftArmBookHoldPose {
+  shoulderBone?: THREE.Bone;
+  shoulderQuat?: THREE.Quaternion;
   upperArmBone: THREE.Bone;
   lowerArmBone: THREE.Bone;
   handBone: THREE.Bone;
@@ -828,13 +830,14 @@ export interface LeftArmBookHoldPose {
 
 /**
  * Computes anatomical 2-bone IK local quaternions so the character's left hand holds
- * an open Grimoire at chest height with palm tilted toward the character & camera.
- * Restores all bind transforms before returning.
+ * an open Grimoire comfortably at low-chest / solar-plexus height, overriding any
+ * Mixamo clavicle lift cleanly. Restores all bind transforms before returning.
  */
 export function solveLeftArmBookHold(
   scene: THREE.Object3D,
   bindMap: Map<string, BoneBindInfo>
 ): LeftArmBookHoldPose | null {
+  const cInfo = bindMap.get('Clavicle.L');
   const uInfo = bindMap.get('UpperArm.L');
   const lInfo = bindMap.get('LowerArm.L');
   const hInfo = bindMap.get('Hand.L');
@@ -874,7 +877,7 @@ export function solveLeftArmBookHold(
     scene.updateMatrixWorld(true);
   }
 
-  // Slight natural torso counter-pose while checking the open book
+  // Comfortable low-chest / solar-plexus reading position with elbow naturally tucked down at ribcage
   const ik = solveArmFrame(
     'L',
     scene,
@@ -882,8 +885,8 @@ export function solveLeftArmBookHold(
     isVrm0,
     hipWorldBaseY,
     rigUnitScale,
-    [-0.25, 1.16, 0.35],
-    [-0.44, 0.88, -0.10],
+    [-0.18, 1.04, 0.34],
+    [-0.30, 0.88, 0.02],
     null,
     null
   );
@@ -893,7 +896,6 @@ export function solveLeftArmBookHold(
     const upperQuat = new THREE.Quaternion(...ik.upperArmQ);
     const lowerQuat = new THREE.Quaternion(...ik.lowerArmQ);
 
-    // Rotate Hand.L so palm (local -Y) points Up-and-slightly-Back toward Hunter & camera
     uInfo.bone.quaternion.copy(upperQuat);
     lInfo.bone.quaternion.copy(lowerQuat);
     hInfo.bone.quaternion.copy(hInfo.bindLocalQuat);
@@ -905,12 +907,14 @@ export function solveLeftArmBookHold(
     hInfo.bone.getWorldQuaternion(handWorldQ).normalize();
 
     const curPalmWorld = new THREE.Vector3(0, -1, 0).applyQuaternion(handWorldQ).normalize();
-    const tgtPalmWorld = charVecToScene([0.12, 0.88, -0.46], isVrm0, new THREE.Vector3()).normalize();
+    const tgtPalmWorld = charVecToScene([0.14, 0.92, -0.36], isVrm0, new THREE.Vector3()).normalize();
     const qAlign = new THREE.Quaternion().setFromUnitVectors(curPalmWorld, tgtPalmWorld);
     const desiredHandWorldQ = qAlign.multiply(handWorldQ).normalize();
     const handQuat = lowerWorldQ.clone().invert().multiply(desiredHandWorldQ).normalize();
 
     result = {
+      shoulderBone: cInfo?.bone,
+      shoulderQuat: cInfo?.bindLocalQuat.clone(),
       upperArmBone: uInfo.bone,
       lowerArmBone: lInfo.bone,
       handBone: hInfo.bone,
