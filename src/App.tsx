@@ -1059,6 +1059,7 @@ export function App() {
                   onDamageNumber={handleDamageNumber}
                   onMeleeHitCheck={handleMeleeBossCheck}
                   onComboHit={handleComboHit}
+                  onFallDamage={(dmg) => handlePlayerHit(dmg, 'fall_impact')}
                   onPointerLockChange={setPointerLocked}
                 />
               </Suspense>
@@ -1105,6 +1106,7 @@ export function App() {
                 onDamageNumber={handleDamageNumber}
                 onMeleeHitCheck={handleMeleeBossCheck}
                 onComboHit={handleComboHit}
+                onFallDamage={(dmg) => handlePlayerHit(dmg, 'fall_impact')}
                 onPointerLockChange={setPointerLocked}
               />
             </Suspense>

@@ -4,6 +4,8 @@ import { useAnimations, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getGroundHeight, getTerrainHeight } from '../world/terrain';
+import { WATER_LEVEL } from '../domain/world/island';
+import { resolveWorldCollision } from '../systems/worldCollision';
 import { createInitialEnemyStates, stepEnemyAI } from '../domain/enemies/ai';
 import { EnemyDomainState, EnemyTarget } from '../domain/enemies/types';
 
@@ -297,6 +299,21 @@ export function Enemies({
 
     for (const enemy of enemiesRef.current) {
       const hitEvent = stepEnemyAI(enemy, targetRef.current, dt, getGroundHeight);
+      if (enemy.alive) {
+        resolveWorldCollision(enemy.position, undefined, 0.62, 1.25);
+        const gy = getGroundHeight(enemy.position.x, enemy.position.z);
+        if (gy < WATER_LEVEL - 0.55) {
+          // Keep terrestrial creatures out of deep ocean & river channels
+          const hx = enemy.home.x - enemy.position.x;
+          const hz = enemy.home.z - enemy.position.z;
+          const len = Math.hypot(hx, hz) || 1;
+          enemy.position.x += (hx / len) * dt * 6.5;
+          enemy.position.z += (hz / len) * dt * 6.5;
+          enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
+        } else {
+          enemy.position.y = gy;
+        }
+      }
       if (hitEvent) {
         onPlayerHit?.(hitEvent.damage, hitEvent.enemyId);
       }

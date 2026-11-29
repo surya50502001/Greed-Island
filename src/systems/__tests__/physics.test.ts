@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { CharacterController } from '../../gameplay/character/CharacterController';
+import { WATER_LEVEL } from '../../domain/world/island';
+import { getGroundHeight, getTerrainNormal } from '../../world/terrain';
+import {
+  AIR_DRAG_COEFF,
+  computeFallDamage,
+  EARTH_GRAVITY,
+  WATER_FLOAT_OFFSET,
+} from '../physicsConstants';
+import {
+  clampCameraAgainstColliders,
+  resolveWorldCollision,
+} from '../worldCollision';
+
+describe('Real-world physics simulation', () => {
+  it('enforces Earth gravity (9.81 m/s^2) with quadratic air drag and realistic fall-impact damage', () => {
+    expect(EARTH_GRAVITY).toBeCloseTo(9.81, 2);
+    const terminalVelocity = Math.sqrt(EARTH_GRAVITY / AIR_DRAG_COEFF);
+    expect(terminalVelocity).toBeGreaterThan(45);
+    expect(terminalVelocity).toBeLessThan(65);
+
+    expect(computeFallDamage(5.0)).toBe(0);
+    expect(computeFallDamage(11.5)).toBe(0);
+    expect(computeFallDamage(18.0)).toBeGreaterThan(20);
+  });
+
+  it('executes a parabolic jump arc under 9.81 m/s^2 gravity and lands cleanly grounded', () => {
+    const ctrl = new CharacterController(0, 0);
+    const groundY = getGroundHeight(0, 0);
+    expect(ctrl.position.y).toBeCloseTo(groundY, 3);
+
+    // Hold Space to trigger jump anticipation (0.08s) -> takeoff (6.6 m/s)
+    ctrl.setKey('Space', true);
+    let maxHeight = ctrl.position.y;
+    for (let i = 0; i < 6; i++) {
+      ctrl.update(0.025, 0, 0, false, false, false, 1);
+      maxHeight = Math.max(maxHeight, ctrl.position.y);
+    }
+    ctrl.setKey('Space', false);
+    expect(ctrl.grounded).toBe(false);
+    expect(ctrl.velocity.y).toBeGreaterThan(4.0);
+
+    // Step through 2.0 seconds of flight & landing
+    for (let i = 0; i < 80; i++) {
+      ctrl.update(0.025, 0, 0, false, false, false, 1);
+      maxHeight = Math.max(maxHeight, ctrl.position.y);
+    }
+
+    // Ideal height = 6.6^2 / (2 * 9.81) ~= 2.22m above ground
+    expect(maxHeight - groundY).toBeGreaterThan(1.8);
+    expect(maxHeight - groundY).toBeLessThan(2.5);
+    expect(ctrl.grounded).toBe(true);
+    expect(ctrl.position.y).toBeCloseTo(groundY, 3);
+  });
+
+  it('applies Archimedes buoyancy so characters float in deep water instead of sinking to the seabed', () => {
+    // Deep ocean perimeter (inside ISLAND_RADIUS=920 boundary) where seabed is ~-5.2m and water is -1.6m
+    const ctrl = new CharacterController(900, 0);
+    ctrl.position.y = WATER_LEVEL - 2.4;
+
+    let lastStep = ctrl.update(0.02, 0, 0, false, false, false, 1);
+    for (let i = 0; i < 120; i++) {
+      lastStep = ctrl.update(0.02, 0, 0, false, false, false, 1);
+    }
+
+    expect(lastStep.isSwimming).toBe(true);
+    expect(lastStep.inWater).toBe(true);
+    expect(lastStep.fallDamage).toBe(0);
+    expect(ctrl.position.y).toBeGreaterThan(WATER_LEVEL - WATER_FLOAT_OFFSET - 0.35);
+    expect(ctrl.position.y).toBeLessThan(WATER_LEVEL - WATER_FLOAT_OFFSET + 0.35);
+  });
+
+  it('computes unit terrain normals accurately on flat plazas vs steep slopes', () => {
+    const flatN = getTerrainNormal(0, 0);
+    expect(flatN.y).toBeGreaterThan(0.99);
+
+    const slopeN = getTerrainNormal(420, -340);
+    const len = Math.hypot(slopeN.x, slopeN.y, slopeN.z);
+    expect(len).toBeCloseTo(1, 5);
+    expect(slopeN.y).toBeLessThan(0.98);
+  });
+
+  it('resolves solid collisions against houses while leaving spawn, stone gate doorways, and high flight clear', () => {
+    const groundCenter = getGroundHeight(0, 0);
+    const spawnPos = { x: 0, y: groundCenter, z: 0 };
+    expect(resolveWorldCollision(spawnPos)).toBe(false);
+
+    // North Antokiba stone gate center roadway (x=0, z=-39) must remain passable
+    const gatePos = { x: 0, y: getGroundHeight(0, -39), z: -39 };
+    expect(resolveWorldCollision(gatePos)).toBe(false);
+
+    // Walking inside Antokiba house (-18, -12) must push the player out along normal and cancel inward velocity
+    const houseGround = getGroundHeight(-18, -12);
+    const insideHouse = { x: -17.6, y: houseGround + 0.2, z: -11.5 };
+    const vel = { x: 5, z: 5 };
+    expect(resolveWorldCollision(insideHouse, vel)).toBe(true);
+    expect(Math.hypot(insideHouse.x - -17.6, insideHouse.z - -11.5)).toBeGreaterThan(0.2);
+
+    // Flying at y = +8m over a 4m tall stone wall passes unobstructed
+    const overWall = { x: 38.5, y: groundCenter + 8.0, z: 0 };
+    expect(resolveWorldCollision(overWall)).toBe(false);
+
+    // Camera occlusion pulls camera out from inside the Antokiba house wall
+    const anchor = { x: -12, y: houseGround + 1.45, z: -12 };
+    const desiredCam = { x: -18, y: houseGround + 1.6, z: -12 };
+    clampCameraAgainstColliders(anchor, desiredCam, 0.35);
+    expect(desiredCam.x).toBeGreaterThan(-17.0);
+  });
+});

@@ -1,6 +1,17 @@
 import * as THREE from 'three';
 import { ISLAND_RADIUS } from '../../types/game';
-import { getGroundHeight } from '../../world/terrain';
+import { getGroundHeight, getTerrainNormal, getWaterSurfaceY } from '../../world/terrain';
+import { resolveWorldCollision } from '../../systems/worldCollision';
+import {
+  AIR_DRAG_COEFF,
+  BUOYANCY_STIFFNESS,
+  computeFallDamage,
+  EARTH_GRAVITY,
+  MAX_WALKABLE_NORMAL_Y,
+  SWIM_SUBMERSION_DEPTH,
+  WATER_FLOAT_OFFSET,
+  WATER_VERTICAL_DAMPING,
+} from '../../systems/physicsConstants';
 import { CharacterLocomotionState } from './CharacterStates';
 
 import {
@@ -37,6 +48,12 @@ export interface CharacterStepResult {
   isBlocking: boolean;
   flightTiltX: number;
   flightRollZ: number;
+  inWater: boolean;
+  isSwimming: boolean;
+  onSteepSlope: boolean;
+  fallImpactSpeed: number;
+  fallDamage: number;
+  slopePitch: number;
 }
 
 export class CharacterController {
@@ -81,9 +98,11 @@ export class CharacterController {
   private readonly dodgeDuration = 0.36;
 
   // Reusable math vectors & step result (zero per-frame allocations)
+  private elapsedTime = 0;
   private readonly forwardVec = new THREE.Vector3();
   private readonly rightVec = new THREE.Vector3();
   private readonly moveDir = new THREE.Vector3();
+  private readonly normalVec = { x: 0, y: 1, z: 0 };
   private readonly stepResult: CharacterStepResult = {
     state: 'Idle',
     horizSpeed: 0,
@@ -97,6 +116,12 @@ export class CharacterController {
     isBlocking: false,
     flightTiltX: 0,
     flightRollZ: 0,
+    inWater: false,
+    isSwimming: false,
+    onSteepSlope: false,
+    fallImpactSpeed: 0,
+    fallDamage: 0,
+    slopePitch: 0,
   };
 
   constructor(initialX = 0, initialZ = 0) {
@@ -344,6 +369,7 @@ export class CharacterController {
     flightSpeedMultiplier = 1
   ): CharacterStepResult {
     const safeDt = Math.min(dt, 0.05);
+    this.elapsedTime += safeDt;
     const input = this.readInputs(isGrimoireOpen);
 
     // Clear combo if weapon was unsummoned or player started flying/blocking
@@ -410,6 +436,12 @@ export class CharacterController {
 
     let flightTiltX = 0;
     let flightRollZ = 0;
+    let inWater = false;
+    let isSwimming = false;
+    let onSteepSlope = false;
+    let fallImpactSpeed = 0;
+    let fallDamage = 0;
+    let slopePitch = 0;
 
     if (isFlying) {
       const cosPitch = Math.cos(camPitch);
@@ -433,13 +465,14 @@ export class CharacterController {
       const accel = this.moveDir.lengthSq() > 0.01 ? 6.5 : 4.5;
       this.velocity.lerp(targetVel, 1 - Math.exp(-accel * safeDt));
       this.position.addScaledVector(this.velocity, safeDt);
+      resolveWorldCollision(this.position, this.velocity, 0.44, 1.82);
 
       const floorY = getGroundHeight(this.position.x, this.position.z) + 0.4;
       if (this.position.y < floorY) {
         this.position.y = floorY;
         if (this.velocity.y < 0) this.velocity.y = 0;
       }
-      if (this.position.y > 95) this.position.y = 95;
+      if (this.position.y > 140) this.position.y = 140;
       this.grounded = false;
 
       const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -468,6 +501,16 @@ export class CharacterController {
         this.moveDir.normalize();
       }
 
+      const waterY = getWaterSurfaceY(this.position.x, this.position.z, this.elapsedTime);
+      const groundHereY = getGroundHeight(this.position.x, this.position.z);
+      const submersion = waterY - this.position.y;
+      const waterDepth = waterY - groundHereY;
+      inWater = submersion > 0.05 && waterDepth > 0.05;
+      isSwimming = submersion >= SWIM_SUBMERSION_DEPTH && waterDepth >= SWIM_SUBMERSION_DEPTH;
+
+      getTerrainNormal(this.position.x, this.position.z, this.normalVec);
+      onSteepSlope = !isSwimming && this.grounded && this.normalVec.y < MAX_WALKABLE_NORMAL_Y;
+
       const hasMoveInput = this.moveDir.lengthSq() > 0.01;
       if (hasMoveInput && !this.wasMoving && this.grounded) {
         this.startMovingTimer = 0.14;
@@ -480,40 +523,76 @@ export class CharacterController {
       const isPureStrafe = forwardInput === 0 && strafeInput !== 0;
 
       let targetSpeed = 0;
-      if (this.dodgeTimer > 0) {
+      if (isSwimming) {
+        targetSpeed = hasMoveInput ? (input.sprint ? 4.8 : 3.4) : 0;
+      } else if (this.dodgeTimer > 0) {
         const dodgeProgress = 1 - this.dodgeTimer / this.dodgeDuration;
         targetSpeed = 14.5 - dodgeProgress * 4.0;
       } else if (this.attackTimer > 0) {
-        // Reduce translational velocity during sword swing so swings feel grounded
         targetSpeed = hasMoveInput ? 1.8 : 0;
       } else if (isBlocking) {
         targetSpeed = hasMoveInput ? 2.2 : 0;
       } else if (hasMoveInput) {
         if (isPureBackward) {
-          targetSpeed = 3.8;
+          targetSpeed = 3.4;
         } else if (isPureStrafe) {
-          targetSpeed = input.sprint ? 7.6 : 4.6;
+          targetSpeed = input.sprint ? 6.8 : 4.4;
         } else if (input.sprint) {
-          targetSpeed = 13.4;
+          targetSpeed = 9.8;
         } else if (hasWeapon) {
-          targetSpeed = 6.2;
+          targetSpeed = 5.8;
         } else {
           targetSpeed = 4.8;
+        }
+      }
+
+      // Viscous wading water drag & real terrain slope effort/downhill momentum
+      if (inWater && !isSwimming) {
+        const wadeFactor = Math.max(0.55, 1 - 0.35 * (submersion / SWIM_SUBMERSION_DEPTH));
+        targetSpeed *= wadeFactor;
+      } else if (!isSwimming && this.grounded && hasMoveInput) {
+        const slopeAlongMove = this.moveDir.x * this.normalVec.x + this.moveDir.z * this.normalVec.z;
+        if (slopeAlongMove < 0) {
+          targetSpeed *= Math.max(0.68, 1 + slopeAlongMove * 0.72);
+        } else if (slopeAlongMove > 0) {
+          targetSpeed *= Math.min(1.12, 1 + slopeAlongMove * 0.28);
         }
       }
 
       const dodgeDirX = this.dodgeTimer > 0 && !hasMoveInput ? Math.sin(this.yaw) : this.moveDir.x;
       const dodgeDirZ = this.dodgeTimer > 0 && !hasMoveInput ? Math.cos(this.yaw) : this.moveDir.z;
 
-      const targetVx = dodgeDirX * targetSpeed;
-      const targetVz = dodgeDirZ * targetSpeed;
-      const accelRate = this.grounded
-        ? this.dodgeTimer > 0
-          ? 20.0
-          : hasMoveInput
-            ? (input.sprint ? 14.5 : 11.5)
-            : 9.2
-        : 3.8;
+      let targetVx = dodgeDirX * targetSpeed;
+      let targetVz = dodgeDirZ * targetSpeed;
+
+      // Reject uphill velocity input & engage tangential gravity slide on steep (>38 deg) slopes
+      if (onSteepSlope) {
+        const normalXZLen = Math.hypot(this.normalVec.x, this.normalVec.z);
+        if (normalXZLen > 1e-4) {
+          const downX = this.normalVec.x / normalXZLen;
+          const downZ = this.normalVec.z / normalXZLen;
+          const upDot = targetVx * downX + targetVz * downZ;
+          if (upDot < 0) {
+            targetVx -= downX * upDot;
+            targetVz -= downZ * upDot;
+          }
+        }
+      }
+
+      // Real inertia: weighted ground traction, fluid water inertia, and conserved air momentum
+      const accelRate = isSwimming
+        ? 4.2
+        : this.grounded
+          ? this.dodgeTimer > 0
+            ? 20.0
+            : onSteepSlope
+              ? 2.8
+              : hasMoveInput
+                ? input.sprint
+                  ? 10.5
+                  : 8.5
+                : 7.5
+          : 1.35;
 
       this.velocity.x = THREE.MathUtils.lerp(
         this.velocity.x,
@@ -526,8 +605,14 @@ export class CharacterController {
         1 - Math.exp(-accelRate * safeDt)
       );
 
+      if (onSteepSlope) {
+        this.velocity.x += this.normalVec.x * EARTH_GRAVITY * 1.15 * safeDt;
+        this.velocity.z += this.normalVec.z * EARTH_GRAVITY * 1.15 * safeDt;
+      }
+
       if (
         !hasMoveInput &&
+        !onSteepSlope &&
         this.dodgeTimer <= 0 &&
         this.attackTimer <= 0 &&
         Math.hypot(this.velocity.x, this.velocity.z) < 0.05
@@ -536,10 +621,12 @@ export class CharacterController {
         this.velocity.z = 0;
       }
 
-      // Jump anticipation + takeoff
+      // Realistic jump takeoff (6.6 m/s under 9.81 m/s^2 gravity -> ~2.22m apex)
       if (
         input.jump &&
         this.grounded &&
+        !onSteepSlope &&
+        !isSwimming &&
         !this.pendingJump &&
         this.landRecoveryTimer <= 0 &&
         this.attackTimer <= 0
@@ -551,20 +638,42 @@ export class CharacterController {
         this.jumpAnticipationTimer -= safeDt;
         if (this.jumpAnticipationTimer <= 0) {
           this.pendingJump = false;
-          this.velocity.y = 11.0;
+          this.velocity.y = 6.6;
           this.grounded = false;
           this.jumpStartHoldTimer = 0.18;
         }
       }
 
-      this.velocity.y -= 28 * safeDt;
+      // Vertical forces: Archimedes water buoyancy vs Earth gravity + quadratic air drag
+      if (isSwimming) {
+        const treadLift = input.jump ? 0.55 : input.descend ? -0.55 : 0;
+        const targetFloatY = waterY - WATER_FLOAT_OFFSET + treadLift;
+        const buoyAccel =
+          (targetFloatY - this.position.y) * BUOYANCY_STIFFNESS -
+          this.velocity.y * WATER_VERTICAL_DAMPING;
+        this.velocity.y += buoyAccel * safeDt;
+        this.grounded = false;
+      } else {
+        const dragY =
+          -Math.sign(this.velocity.y) * AIR_DRAG_COEFF * this.velocity.y * this.velocity.y;
+        this.velocity.y += (-EARTH_GRAVITY + dragY) * safeDt;
+      }
+
       this.position.x += this.velocity.x * safeDt;
       this.position.z += this.velocity.z * safeDt;
       this.position.y += this.velocity.y * safeDt;
 
+      // Solid O(1) spatial-hash collision against buildings, walls, gates, rocks & tree trunks
+      resolveWorldCollision(this.position, this.velocity, 0.44, 1.82);
+
       const groundY = getGroundHeight(this.position.x, this.position.z);
       if (this.position.y <= groundY) {
         this.jumpStartHoldTimer = 0;
+        if (!this.grounded && !isSwimming && waterY - groundY < 1.2) {
+          const impactV = Math.max(0, -this.velocity.y);
+          fallImpactSpeed = impactV;
+          fallDamage = computeFallDamage(impactV);
+        }
         if (!this.grounded && (this.velocity.y < -2.2 || this.pendingFlightLand)) {
           this.landRecoveryTimer = 0.16;
           if (this.pendingFlightLand) {
@@ -577,7 +686,7 @@ export class CharacterController {
         this.position.y = groundY;
         this.velocity.y = 0;
         this.grounded = true;
-      } else if (this.position.y - groundY > 0.22) {
+      } else if (this.position.y - groundY > 0.22 || isSwimming) {
         this.grounded = false;
       }
 
@@ -592,6 +701,8 @@ export class CharacterController {
           this.rotateTowards(moveYaw, 9.0, safeDt);
         }
       }
+
+      slopePitch = -(Math.sin(this.yaw) * this.normalVec.x + Math.cos(this.yaw) * this.normalVec.z);
     }
 
     const distFromCenter = Math.hypot(this.position.x, this.position.z);
@@ -605,6 +716,7 @@ export class CharacterController {
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     const state = this.resolveState(
       isFlying,
+      isSwimming,
       hasWeapon,
       isBlocking,
       horizSpeed,
@@ -636,6 +748,12 @@ export class CharacterController {
     this.stepResult.isBlocking = isBlocking;
     this.stepResult.flightTiltX = flightTiltX;
     this.stepResult.flightRollZ = flightRollZ;
+    this.stepResult.inWater = inWater;
+    this.stepResult.isSwimming = isSwimming;
+    this.stepResult.onSteepSlope = onSteepSlope;
+    this.stepResult.fallImpactSpeed = fallImpactSpeed;
+    this.stepResult.fallDamage = fallDamage;
+    this.stepResult.slopePitch = slopePitch;
 
     return this.stepResult;
   }
@@ -649,6 +767,7 @@ export class CharacterController {
 
   private resolveState(
     isFlying: boolean,
+    isSwimming: boolean,
     hasWeapon: boolean,
     isBlocking: boolean,
     horizSpeed: number,
@@ -673,6 +792,9 @@ export class CharacterController {
       if (this.velocity.y > 2.8) return 'FlightAscend';
       if (this.velocity.y < -2.8) return 'FlightDescend';
       return horizSpeed > 1.8 ? 'FlightForward' : 'FlightHover';
+    }
+    if (isSwimming) {
+      return horizSpeed > 0.6 ? 'FlightForward' : 'FlightHover';
     }
     if (this.flightLandTimer > 0) return 'FlightLand';
 

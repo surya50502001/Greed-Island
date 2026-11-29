@@ -3,6 +3,7 @@ import { createPortal, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getGroundHeight } from '../world/terrain';
+import { clampCameraAgainstColliders } from '../systems/worldCollision';
 import { EnemyEntity } from './Enemies';
 import { CharacterController, COMBO_SPECS, ActiveComboStep } from '../gameplay/character/CharacterController';
 import { CharacterAnimationController } from '../gameplay/character/CharacterAnimationController';
@@ -102,6 +103,7 @@ interface PlayerProps {
   onDamageNumber?: (ev: FloatingDamageEvent) => void;
   onMeleeHitCheck?: (params: MeleeHitCheckParams) => boolean;
   onComboHit?: (comboStep: number, attackName: string) => void;
+  onFallDamage?: (damage: number) => void;
   onPointerLockChange: (locked: boolean) => void;
 }
 
@@ -149,6 +151,7 @@ export function Player({
   onDamageNumber,
   onMeleeHitCheck,
   onComboHit,
+  onFallDamage,
   onPointerLockChange,
 }: PlayerProps) {
   const { camera, gl } = useThree();
@@ -849,6 +852,25 @@ export function Player({
     playerPosRef.current.copy(ctrl.position);
     if (playerYawRef) playerYawRef.current = ctrl.yaw;
 
+    // Real-world kinetic landing impulse & fall damage feedback
+    if (step.fallImpactSpeed > 6.5) {
+      const impactShake = Math.min(0.28, (step.fallImpactSpeed - 6.0) * 0.028);
+      shakeIntensityRef.current = Math.max(shakeIntensityRef.current, impactShake);
+      if (step.fallImpactSpeed > 10.5) {
+        vfxRef?.current?.spawnShockwave(ctrl.position, '#cbd5e1', 2.4);
+      }
+    }
+    if (step.fallDamage > 0) {
+      onFallDamage?.(step.fallDamage);
+      onDamageNumber?.({
+        x: 50,
+        y: 44,
+        amount: step.fallDamage,
+        isFinisher: step.fallDamage >= 30,
+        comboStep: 0,
+      });
+    }
+
     if (onLocalStateBroadcast) {
       onLocalStateBroadcast({
         x: ctrl.position.x,
@@ -1304,6 +1326,7 @@ export function Player({
     if (camY < terrainUnderCam) camY = terrainUnderCam;
 
     camPosRef.current.set(camX, camY, camZ);
+    clampCameraAgainstColliders(camTargetRef.current, camPosRef.current, 0.35);
     camera.position.lerp(camPosRef.current, 1 - Math.exp(-15 * rawDt));
     if (shakeIntensityRef.current > 0.002) {
       const s = shakeIntensityRef.current;

@@ -1,4 +1,4 @@
-import { BiomeId, ISLAND_RADIUS, LANDMARKS } from '../domain/world/island';
+import { BiomeId, ISLAND_RADIUS, LANDMARKS, WATER_LEVEL } from '../domain/world/island';
 
 export function seededRandom(seed: number): () => number {
   let s = seed % 2147483647;
@@ -209,6 +209,41 @@ export function getGroundHeight(x: number, z: number): number {
   }
 
   return y;
+}
+
+/**
+ * Computes the unit terrain surface normal at world (x, z) via central differences
+ * (zero per-frame allocations when `out` is provided).
+ */
+export function getTerrainNormal(
+  x: number,
+  z: number,
+  out: { x: number; y: number; z: number } = { x: 0, y: 1, z: 0 }
+): { x: number; y: number; z: number } {
+  const eps = 0.45;
+  const hL = getGroundHeight(x - eps, z);
+  const hR = getGroundHeight(x + eps, z);
+  const hD = getGroundHeight(x, z - eps);
+  const hU = getGroundHeight(x, z + eps);
+  const nx = hL - hR;
+  const ny = 2 * eps;
+  const nz = hD - hU;
+  const invLen = 1 / Math.hypot(nx, ny, nz);
+  out.x = nx * invLen;
+  out.y = ny * invLen;
+  out.z = nz * invLen;
+  return out;
+}
+
+/**
+ * Instantaneous ocean/river water surface elevation matching `World.tsx` GPU waves.
+ */
+export function getWaterSurfaceY(x: number, z: number, timeSec = 0): number {
+  return (
+    WATER_LEVEL +
+    Math.sin(x * 0.035 + timeSec * 1.15) * 0.18 +
+    Math.cos(z * 0.042 + timeSec * 0.92) * 0.15
+  );
 }
 
 function mixColor(
