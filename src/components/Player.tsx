@@ -18,11 +18,8 @@ import {
   SpellTravelEvent,
   SpellWeaponType,
 } from '../domain/cards/spellTravel';
-import {
-  CombatVFXHandle,
-  createAnimeSlashMaterial,
-  createCrescentArcGeometry,
-} from './CombatVFX';
+import { CombatVFXHandle } from './CombatVFX';
+import { SwordSlashRibbon } from '../vfx/SwordSlashRibbon';
 import { applyEnemyDamage } from '../domain/enemies/ai';
 import { calculateMeleeDamage } from '../domain/combat/rules';
 import { Vec3 } from '../domain/math/vec3';
@@ -157,8 +154,7 @@ export function Player({
   const groupRef = useRef<THREE.Group>(null);
   const tiltGroupRef = useRef<THREE.Group>(null);
   const modelRef = useRef<THREE.Group>(null);
-  const slashTrailRef = useRef<THREE.Mesh>(null);
-  const slashAuraRef = useRef<THREE.Mesh>(null);
+  const slashRibbonMeshRef = useRef<THREE.Mesh>(null);
   const auraGroupRef = useRef<THREE.Group>(null);
   const weaponGroupRef = useRef<THREE.Group>(null);
 
@@ -222,29 +218,21 @@ export function Player({
   // Reusable swept-blade & projection vectors (zero per-frame allocations)
   const bladeBaseRef = useRef(new THREE.Vector3());
   const bladeTipRef = useRef(new THREE.Vector3());
+  const localBladeBaseRef = useRef(new THREE.Vector3());
+  const localBladeTipRef = useRef(new THREE.Vector3());
   const prevBladeBaseRef = useRef(new THREE.Vector3());
   const prevBladeTipRef = useRef(new THREE.Vector3());
   const hasPrevBladeRef = useRef(false);
   const impactPointRef = useRef(new THREE.Vector3());
   const projVecRef = useRef(new THREE.Vector3());
 
-  const { crescentGeo, spinCrescentGeo, slashCoreMat, slashAuraMat } = useMemo(() => {
-    return {
-      crescentGeo: createCrescentArcGeometry(1.05, 0.78, Math.PI * 0.94, 36),
-      spinCrescentGeo: createCrescentArcGeometry(1.12, 0.94, Math.PI * 1.58, 44),
-      slashCoreMat: createAnimeSlashMaterial(),
-      slashAuraMat: createAnimeSlashMaterial(),
-    };
-  }, []);
+  const slashRibbon = useMemo(() => new SwordSlashRibbon(), []);
 
   useEffect(() => {
     return () => {
-      crescentGeo.dispose();
-      spinCrescentGeo.dispose();
-      slashCoreMat.dispose();
-      slashAuraMat.dispose();
+      slashRibbon.dispose();
     };
-  }, [crescentGeo, spinCrescentGeo, slashCoreMat, slashAuraMat]);
+  }, [slashRibbon]);
 
   // Reusable camera vectors
   const camTargetRef = useRef(new THREE.Vector3());
@@ -812,6 +800,7 @@ export function Player({
       hitEnemiesThisAttackRef.current.clear();
       finisherShockwaveFiredRef.current = false;
       hasPrevBladeRef.current = false;
+      slashRibbon.reset();
     }
 
     if (weaponGroupRef.current) {
@@ -851,74 +840,39 @@ export function Player({
             : activeStep === 3
               ? '#fde047'
               : '#fb923c';
-      const auraColor =
-        activeStep === 1
-          ? '#0ea5e9'
-          : activeStep === 2
-            ? '#8b5cf6'
-            : activeStep === 3
-              ? '#38bdf8'
-              : '#fde047';
-
-      const showTrail = step.isAttackActiveHitWindow;
-      const trailFade = showTrail
-        ? Math.sin(
-            ((p - spec.activeWindow[0]) / (spec.activeWindow[1] - spec.activeWindow[0])) * Math.PI
-          )
-        : 0;
-
-      if (slashTrailRef.current && slashAuraRef.current) {
-        slashTrailRef.current.visible = showTrail;
-        slashAuraRef.current.visible = showTrail;
-        const targetGeo = activeStep === 3 ? spinCrescentGeo : crescentGeo;
-        if (slashTrailRef.current.geometry !== targetGeo) {
-          slashTrailRef.current.geometry = targetGeo;
-          slashAuraRef.current.geometry = targetGeo;
-        }
-
-        slashCoreMat.uniforms.uColorCore.value.set(activeStep === 4 ? '#fef08a' : '#ffffff');
-        slashCoreMat.uniforms.uColorEdge.value.set(trailColor);
-        slashCoreMat.uniforms.uOpacity.value = Math.max(0.2, trailFade * 1.05);
-        slashCoreMat.uniforms.uTime.value = clock.getElapsedTime();
-
-        slashAuraMat.uniforms.uColorCore.value.set(trailColor);
-        slashAuraMat.uniforms.uColorEdge.value.set(auraColor);
-        slashAuraMat.uniforms.uOpacity.value = Math.max(0.1, trailFade * 0.55);
-        slashAuraMat.uniforms.uTime.value = clock.getElapsedTime();
-
-        if (activeStep === 1) {
-          slashTrailRef.current.position.set(0.06, 1.18, 0.72);
-          slashTrailRef.current.rotation.set(Math.PI / 2 + 0.38, -0.26, -1.15 + p * 2.2);
-          slashTrailRef.current.scale.setScalar(1.0);
-        } else if (activeStep === 2) {
-          slashTrailRef.current.position.set(0.06, 1.18, 0.72);
-          slashTrailRef.current.rotation.set(Math.PI / 2 - 0.38, 0.26, 1.15 - p * 2.2);
-          slashTrailRef.current.scale.setScalar(1.06);
-        } else if (activeStep === 3) {
-          slashTrailRef.current.position.set(0, 1.14, 0.18);
-          slashTrailRef.current.rotation.set(Math.PI / 2, 0.08, -p * Math.PI * 2.2);
-          slashTrailRef.current.scale.setScalar(1.18);
-        } else {
-          slashTrailRef.current.position.set(0.06, 1.24, 0.88);
-          slashTrailRef.current.rotation.set(0.18, Math.PI / 2, -1.35 + p * 2.4);
-          slashTrailRef.current.scale.setScalar(1.38);
-        }
-
-        slashAuraRef.current.position.copy(slashTrailRef.current.position);
-        slashAuraRef.current.rotation.copy(slashTrailRef.current.rotation);
-        slashAuraRef.current.scale.copy(slashTrailRef.current.scale).multiplyScalar(1.14);
-      }
 
       // Compute actual world-space blade segment [base -> tip]
       if (weaponGroupRef.current) {
         weaponGroupRef.current.updateMatrixWorld(true);
         bladeBaseRef.current.set(0, 0.18, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
-        bladeTipRef.current.set(0, 1.2, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
+        bladeTipRef.current.set(0, 1.24, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
       } else {
-        bladeBaseRef.current.copy(ctrl.position).add(new THREE.Vector3(0, 1.1, 0));
-        bladeTipRef.current
-          .copy(ctrl.position)
-          .add(new THREE.Vector3(Math.sin(ctrl.yaw) * 1.4, 1.1, Math.cos(ctrl.yaw) * 1.4));
+        bladeBaseRef.current.set(ctrl.position.x, ctrl.position.y + 1.1, ctrl.position.z);
+        bladeTipRef.current.set(
+          ctrl.position.x + Math.sin(ctrl.yaw) * 1.4,
+          ctrl.position.y + 1.1,
+          ctrl.position.z + Math.cos(ctrl.yaw) * 1.4
+        );
+      }
+
+      // Feed blade-following ribbon in local character groupRef space (zero per-frame allocs)
+      if (slashRibbonMeshRef.current && groupRef.current) {
+        if (step.isAttackActiveHitWindow) {
+          localBladeBaseRef.current.copy(bladeBaseRef.current);
+          localBladeTipRef.current.copy(bladeTipRef.current);
+          groupRef.current.worldToLocal(localBladeBaseRef.current);
+          groupRef.current.worldToLocal(localBladeTipRef.current);
+          slashRibbon.pushSample(localBladeBaseRef.current, localBladeTipRef.current);
+          slashRibbon.setStyle(
+            activeStep === 4 ? '#fef08a' : '#ffffff',
+            trailColor,
+            1.0,
+            clock.getElapsedTime()
+          );
+          slashRibbonMeshRef.current.visible = true;
+        } else {
+          slashRibbonMeshRef.current.visible = slashRibbon.fadeOut(rawDt);
+        }
       }
 
       if (step.isAttackActiveHitWindow) {
@@ -1058,8 +1012,9 @@ export function Player({
       hasPrevBladeRef.current = true;
     } else {
       hasPrevBladeRef.current = false;
-      if (slashTrailRef.current) slashTrailRef.current.visible = false;
-      if (slashAuraRef.current) slashAuraRef.current.visible = false;
+      if (slashRibbonMeshRef.current) {
+        slashRibbonMeshRef.current.visible = slashRibbon.fadeOut(rawDt);
+      }
     }
 
     // Flight aura animation
@@ -1161,22 +1116,13 @@ export function Player({
         />
       )}
 
-      {/* Anime Crescent Melee Slash Trail (GLSL core + additive energy wake) */}
+      {/* Blade-Following Anime Slash Ribbon Trail */}
       <mesh
-        ref={slashTrailRef}
-        geometry={crescentGeo}
-        material={slashCoreMat}
+        ref={slashRibbonMeshRef}
+        geometry={slashRibbon.geometry}
+        material={slashRibbon.material}
+        frustumCulled={false}
         visible={false}
-        position={[0, 1.25, 0.55]}
-        rotation={[Math.PI / 2, 0, 0]}
-      />
-      <mesh
-        ref={slashAuraRef}
-        geometry={crescentGeo}
-        material={slashAuraMat}
-        visible={false}
-        position={[0, 1.25, 0.55]}
-        rotation={[Math.PI / 2, 0, 0]}
       />
 
       {/* Flight Wind / Aura Effect (framed low around feet/lower coat so body & face stay clear) */}

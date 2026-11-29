@@ -120,14 +120,16 @@ export function createAnimeSlashMaterial(): THREE.ShaderMaterial {
       varying vec2 vUv;
 
       void main() {
-        float arcMask = pow(sin(vUv.x * 3.14159265), 0.65);
-        float edgeGlow = smoothstep(0.55, 0.96, vUv.y);
+        // NaN guard: sin(PI) is slightly negative in float precision and pow(negative, y)
+        // returns NaN, which the HalfFloat bloom chain smears into black squares.
+        float arcMask = pow(max(sin(vUv.x * 3.14159265), 0.0), 0.65);
+        float edgeGlow = clamp(smoothstep(0.55, 0.96, vUv.y), 0.0, 1.0);
         float innerFade = smoothstep(0.0, 0.35, vUv.y);
         float outerSoft = 1.0 - smoothstep(0.94, 1.0, vUv.y);
         float streaks = 0.72 + 0.28 * sin(vUv.y * 24.0 - vUv.x * 10.0 + uTime * 22.0);
-        float alpha = arcMask * innerFade * outerSoft * streaks * uOpacity;
+        float alpha = clamp(arcMask * innerFade * outerSoft * streaks * uOpacity, 0.0, 1.0);
         vec3 col = mix(uColorEdge, uColorCore, pow(edgeGlow, 1.4));
-        gl_FragColor = vec4(col * 1.35, alpha);
+        gl_FragColor = vec4(max(col * 1.35, vec3(0.0)), alpha);
       }
     `,
   });

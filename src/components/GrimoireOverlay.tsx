@@ -1098,17 +1098,60 @@ export function GrimoireOverlay({
       )}
 
       <div className="grimoire-book-container">
-        {/* Top Action Controls: Combat Dial Switcher + Close */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
+        {/* Top Action Controls: Segmented Mode Tabs (Combat Dial | Full Grimoire) + Close */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
           {onSwitchToDial && (
-            <button
-              type="button"
-              className="grimoire-close-btn"
-              style={{ borderColor: 'rgba(56, 189, 248, 0.5)', color: '#7dd3fc' }}
-              onClick={onSwitchToDial}
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '4px',
+                borderRadius: '999px',
+                background: 'rgba(9, 13, 24, 0.88)',
+                border: '1px solid rgba(212, 175, 55, 0.38)',
+              }}
             >
-              ✦ Combat Dial [Tab]
-            </button>
+              <button
+                type="button"
+                className="grimoire-close-btn"
+                style={{
+                  background: 'transparent',
+                  borderColor: 'transparent',
+                  color: '#cbd5e1',
+                  padding: '5px 11px',
+                }}
+                onClick={onSwitchToDial}
+              >
+                ✦ Combat Dial{' '}
+                <span
+                  style={{
+                    marginLeft: '4px',
+                    padding: '1px 5px',
+                    borderRadius: '4px',
+                    background: 'rgba(255,255,255,0.08)',
+                    border: '1px solid rgba(255,255,255,0.16)',
+                    fontSize: '9px',
+                    color: '#7dd3fc',
+                  }}
+                >
+                  Tab
+                </span>
+              </button>
+              <button
+                type="button"
+                className="grimoire-close-btn"
+                style={{
+                  background: 'linear-gradient(135deg, rgba(217, 119, 6, 0.38), rgba(120, 53, 15, 0.55))',
+                  borderColor: 'rgba(251, 191, 36, 0.65)',
+                  color: '#fde68a',
+                  padding: '5px 11px',
+                  cursor: 'default',
+                }}
+              >
+                📖 Full Grimoire
+              </button>
+            </div>
           )}
           <button
             type="button"

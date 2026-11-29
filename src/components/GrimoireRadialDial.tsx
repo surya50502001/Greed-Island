@@ -117,11 +117,6 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Tab') {
-        e.preventDefault();
-        onOpenFullBinder();
-        return;
-      }
       if (e.code === 'KeyQ') {
         e.preventDefault();
         spinPage(-1);
@@ -302,12 +297,71 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
         })}
       </div>
 
+      {/* Top Segmented Mode Tabs: Combat Dial (active) | Full Grimoire */}
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        style={{
+          position: 'fixed',
+          top: '16px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          pointerEvents: 'auto',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          padding: '4px',
+          borderRadius: '999px',
+          background: 'rgba(9, 13, 24, 0.9)',
+          border: '1px solid rgba(212, 175, 55, 0.38)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+          backdropFilter: 'blur(10px)',
+        }}
+      >
+        <button
+          type="button"
+          style={{
+            ...pillBtnStyle,
+            background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.32), rgba(14, 116, 144, 0.55))',
+            borderColor: 'rgba(56, 189, 248, 0.7)',
+            color: '#e0f2fe',
+            cursor: 'default',
+          }}
+        >
+          ✦ Combat Dial
+        </button>
+        <button
+          type="button"
+          onClick={onOpenFullBinder}
+          style={{
+            ...pillBtnStyle,
+            background: 'transparent',
+            borderColor: 'transparent',
+            color: '#cbd5e1',
+          }}
+        >
+          📖 Full Grimoire{' '}
+          <span
+            style={{
+              marginLeft: '4px',
+              padding: '1px 5px',
+              borderRadius: '4px',
+              background: 'rgba(255,255,255,0.08)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              fontSize: '9px',
+              color: '#fde68a',
+            }}
+          >
+            Tab
+          </span>
+        </button>
+      </div>
+
       {/* Top Hovered Card Compact Inspector Pill (never obscures character center) */}
       {hoveredDef && hoveredOwned && (
         <div
           style={{
             position: 'fixed',
-            top: '20px',
+            top: '64px',
             left: '50%',
             transform: 'translateX(-50%)',
             pointerEvents: 'none',
