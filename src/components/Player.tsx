@@ -11,13 +11,22 @@ import {
   DEFAULT_CHARACTER_MODEL_URL,
   getMissingStatesForClips,
 } from '../gameplay/character/CharacterStates';
-import { EnergySword } from './EnergySword';
+import { SummonedWeaponMesh } from './SummonedWeaponMesh';
+import {
+  evaluateTravelCurve,
+  SpellTravelEvent,
+  SpellWeaponType,
+} from '../domain/cards/spellTravel';
 import {
   CombatVFXHandle,
   createAnimeSlashMaterial,
   createCrescentArcGeometry,
 } from './CombatVFX';
-import { applyEnemyDamage, ENEMY_SPECS } from '../gameplay/combat/HealthSystem';
+import { applyEnemyDamage } from '../domain/enemies/ai';
+import { calculateMeleeDamage } from '../domain/combat/rules';
+import { Vec3 } from '../domain/math/vec3';
+import { MovementInputPayload } from '../network/SignalRClient';
+import { Nameplate } from './multiplayer/Nameplate';
 import { playSwordHitSound } from '../gameplay/combat/CombatAudio';
 import { CharacterAppearanceConfig } from '../core/characterConfig';
 import {
@@ -26,6 +35,18 @@ import {
   findCharacterBoneSockets,
   ModularCharacterAttachments,
 } from '../entities/ModularCharacter';
+
+export interface MeleeHitCheckParams {
+  attackId: number;
+  playerPos: Vec3;
+  bladeBase: Vec3;
+  bladeTip: Vec3;
+  damage: number;
+  reach: number;
+  isFinisher: boolean;
+  comboStep: ActiveComboStep;
+  color: string;
+}
 
 export interface FloatingDamageEvent {
   x: number;
@@ -45,7 +66,7 @@ export interface PlayerTouchBridge {
 export interface PlayerCombatBridge {
   triggerHitReaction: () => void;
   triggerDeath: () => void;
-  reviveAtStartingPlaza: () => void;
+  reviveAtStartingPlaza: (x?: number, z?: number) => void;
   isBlocking: () => boolean;
 }
 
@@ -53,16 +74,26 @@ interface PlayerProps {
   modelUrl?: string;
   appearanceConfig?: CharacterAppearanceConfig;
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
+  playerYawRef?: React.MutableRefObject<number>;
   enemiesRef: React.MutableRefObject<EnemyEntity[]>;
   isFlying: boolean;
   hasWeapon: boolean;
   isInvisible: boolean;
   isGrimoireOpen: boolean;
   isDead: boolean;
+  weaponType?: SpellWeaponType;
+  activeTravel?: SpellTravelEvent | null;
+  localPlayerId?: string;
+  flightSpeedMultiplier?: number;
+  weaponAttackBonus?: number;
+  initialSpawn?: { x: number; y: number; z: number; yaw: number } | null;
+  characterName?: string | null;
+  onLocalStateBroadcast?: (payload: MovementInputPayload) => void;
   combatBridgeRef?: React.MutableRefObject<PlayerCombatBridge | null>;
   touchBridgeRef?: React.MutableRefObject<PlayerTouchBridge | null>;
   vfxRef?: React.RefObject<CombatVFXHandle | null>;
   onDamageNumber?: (ev: FloatingDamageEvent) => void;
+  onMeleeHitCheck?: (params: MeleeHitCheckParams) => boolean;
   onComboHit?: (comboStep: number, attackName: string) => void;
   onPointerLockChange: (locked: boolean) => void;
 }
@@ -87,16 +118,26 @@ export function Player({
   modelUrl = DEFAULT_CHARACTER_MODEL_URL,
   appearanceConfig,
   playerPosRef,
+  playerYawRef,
   enemiesRef,
   isFlying,
   hasWeapon,
   isInvisible,
   isGrimoireOpen,
   isDead,
+  weaponType = 'Sword',
+  activeTravel = null,
+  localPlayerId = 'local-player',
+  flightSpeedMultiplier = 1,
+  weaponAttackBonus = 0,
+  initialSpawn = null,
+  characterName = null,
+  onLocalStateBroadcast,
   combatBridgeRef,
   touchBridgeRef,
   vfxRef,
   onDamageNumber,
+  onMeleeHitCheck,
   onComboHit,
   onPointerLockChange,
 }: PlayerProps) {
@@ -123,6 +164,21 @@ export function Player({
   }, [scene, animations]);
 
   const controllerRef = useRef<CharacterController>(new CharacterController(0, 0));
+  const appliedSpawnKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!initialSpawn) return;
+    const key = `${initialSpawn.x},${initialSpawn.y},${initialSpawn.z},${initialSpawn.yaw}`;
+    if (appliedSpawnKeyRef.current === key) return;
+    appliedSpawnKeyRef.current = key;
+    const ctrl = controllerRef.current;
+    ctrl.position.set(initialSpawn.x, initialSpawn.y, initialSpawn.z);
+    ctrl.velocity.set(0, 0, 0);
+    ctrl.yaw = initialSpawn.yaw;
+    ctrl.grounded = true;
+    playerPosRef.current.copy(ctrl.position);
+    if (playerYawRef) playerYawRef.current = ctrl.yaw;
+  }, [initialSpawn, playerPosRef]);
   const animControllerRef = useRef<CharacterAnimationController>(
     new CharacterAnimationController()
   );
@@ -187,8 +243,8 @@ export function Player({
         triggerDeath: () => {
           controllerRef.current.triggerDeath();
         },
-        reviveAtStartingPlaza: () => {
-          controllerRef.current.reviveAt(0, 0);
+        reviveAtStartingPlaza: (x = 0, z = 0) => {
+          controllerRef.current.reviveAt(x, z);
         },
         isBlocking: () => hasWeapon && controllerRef.current.getIsBlocking(),
       };
@@ -530,14 +586,15 @@ export function Player({
       : [Math.PI / 2, 0, 0];
 
     return (
-      <EnergySword
+      <SummonedWeaponMesh
         ref={weaponGroupRef}
+        weaponType={weaponType}
         scale={handInvScale}
         position={pos}
         rotation={rot}
       />
     );
-  }, [hasWeapon, handInvScale, rightHandBone]);
+  }, [hasWeapon, weaponType, handInvScale, rightHandBone]);
 
   useFrame(({ clock }, delta) => {
     const rawDt = Math.min(delta, 0.05);
@@ -548,17 +605,84 @@ export function Player({
     }
     const ctrl = controllerRef.current;
 
+    const travelIdx = activeTravel
+      ? activeTravel.participantPlayerIds.indexOf(localPlayerId)
+      : -1;
+    const isTravellingNow = Boolean(activeTravel && travelIdx >= 0);
+
+    if (isTravellingNow && activeTravel) {
+      const elapsed = performance.now() - (activeTravel.localStartPerfMs ?? performance.now());
+      const sample = evaluateTravelCurve(
+        activeTravel,
+        elapsed,
+        travelIdx,
+        activeTravel.participantPlayerIds.length
+      );
+      ctrl.position.set(sample.x, sample.y, sample.z);
+      ctrl.velocity.set(0, 0, 0);
+      ctrl.yaw = sample.yaw;
+      ctrl.clearInputs();
+      playerPosRef.current.copy(ctrl.position);
+      if (playerYawRef) playerYawRef.current = ctrl.yaw;
+      if (groupRef.current) {
+        groupRef.current.position.copy(ctrl.position);
+        groupRef.current.rotation.y = ctrl.yaw;
+      }
+      if (modelRef.current) {
+        modelRef.current.visible = !sample.isTransformedRay;
+      }
+
+      // Cinematic aerial follow camera
+      const flyDist = sample.phase === 'Flying' ? 11.5 : 6.8;
+      const desiredCamPos = new THREE.Vector3(
+        ctrl.position.x - Math.sin(sample.yaw) * flyDist,
+        ctrl.position.y + (sample.phase === 'Flying' ? 4.2 : 2.6),
+        ctrl.position.z - Math.cos(sample.yaw) * flyDist
+      );
+      camera.position.lerp(desiredCamPos, 1 - Math.exp(-6 * rawDt));
+      camera.lookAt(ctrl.position.x, ctrl.position.y + 1.0, ctrl.position.z);
+      if (camera instanceof THREE.PerspectiveCamera) {
+        const targetFov = sample.phase === 'Flying' ? 74 : 64;
+        if (Math.abs(camera.fov - targetFov) > 0.1) {
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5 * rawDt));
+          camera.updateProjectionMatrix();
+        }
+      }
+      return;
+    }
+
+    if (modelRef.current && !modelRef.current.visible) {
+      modelRef.current.visible = true;
+    }
+
     const step = ctrl.update(
       dt,
       camYawRef.current,
       camPitchRef.current,
       isFlying,
       hasWeapon,
-      isGrimoireOpen
+      isGrimoireOpen,
+      flightSpeedMultiplier
     );
 
     // Sync shared player position ref for Enemies & World
     playerPosRef.current.copy(ctrl.position);
+    if (playerYawRef) playerYawRef.current = ctrl.yaw;
+
+    if (onLocalStateBroadcast) {
+      onLocalStateBroadcast({
+        x: ctrl.position.x,
+        y: ctrl.position.y,
+        z: ctrl.position.z,
+        yaw: ctrl.yaw,
+        locomotionState: step.state,
+        horizSpeed: step.horizSpeed,
+        isFlying,
+        hasWeapon,
+        isInvisible,
+        comboStep: step.comboStep,
+      });
+    }
 
     // Update character root transform
     if (groupRef.current) {
@@ -779,11 +903,31 @@ export function Player({
         const pFwdZ = Math.cos(ctrl.yaw);
         const isFinisher = activeStep === 4;
 
+        if (onMeleeHitCheck) {
+          const hitBoss = onMeleeHitCheck({
+            attackId: step.attackId,
+            playerPos: { x: ctrl.position.x, y: ctrl.position.y, z: ctrl.position.z },
+            bladeBase: { x: bladeBaseRef.current.x, y: bladeBaseRef.current.y, z: bladeBaseRef.current.z },
+            bladeTip: { x: bladeTipRef.current.x, y: bladeTipRef.current.y, z: bladeTipRef.current.z },
+            damage: calculateMeleeDamage(spec.damage, weaponAttackBonus),
+            reach: spec.reach + 1.4,
+            isFinisher,
+            comboStep: activeStep,
+            color: trailColor,
+          });
+          if (hitBoss) {
+            hitStopTimerRef.current = Math.max(hitStopTimerRef.current, isFinisher ? 0.068 : 0.032);
+            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.22 : 0.09);
+            onComboHit?.(activeStep, spec.name);
+          }
+        }
+
         for (const enemy of enemiesRef.current) {
           if (!enemy.alive || enemy.hp <= 0 || hitEnemiesThisAttackRef.current.has(enemy.id)) {
             continue;
           }
-          const stats = ENEMY_SPECS[enemy.species];
+          const hitboxRadius = enemy.species === 'wolf' ? 0.78 : 0.85;
+          const hitboxHeight = enemy.species === 'wolf' ? 1.25 : 1.1;
           const dx = enemy.position.x - ctrl.position.x;
           const dz = enemy.position.z - ctrl.position.z;
           const dist = Math.hypot(dx, dz);
@@ -800,7 +944,7 @@ export function Player({
             hasPrevBladeRef.current ? prevBladeTipRef.current.y : bladeTipRef.current.y
           );
           const enemyMinY = enemy.position.y - 0.25;
-          const enemyMaxY = enemy.position.y + stats.hitboxHeight + 0.35;
+          const enemyMaxY = enemy.position.y + hitboxHeight + 0.35;
           if (bladeMaxY < enemyMinY || bladeMinY > enemyMaxY) continue;
 
           // Swept blade-to-hitbox distance in XZ (current blade segment + swept tip/base)
@@ -836,35 +980,25 @@ export function Player({
           // Match visual crescent arc & actual blade reach without invisible sphere fallback
           const dot = (dx * pFwdX + dz * pFwdZ) / (dist || 1);
           const inFrontArc = spec.isAoe360
-            ? dist < spec.reach + stats.hitboxRadius
-            : dist < spec.reach + stats.hitboxRadius && (dot > -0.15 || dist < 1.2);
-          const bladeTolerance = stats.hitboxRadius + (isFinisher ? 0.65 : 0.48);
+            ? dist < spec.reach + hitboxRadius
+            : dist < spec.reach + hitboxRadius && (dot > -0.15 || dist < 1.2);
+          const bladeTolerance = hitboxRadius + (isFinisher ? 0.65 : 0.48);
           const bladeHit = minBladeDist <= bladeTolerance;
 
           if (inFrontArc && bladeHit) {
-            const dmgResult = applyEnemyDamage(enemy, spec.damage);
-            if (dmgResult.wasIgnored) continue;
-
             hitEnemiesThisAttackRef.current.add(enemy.id);
             const invD = 1 / (dist || 1);
             const dirX = dx * invD;
             const dirZ = dz * invD;
-            const staggerDur = isFinisher ? stats.finisherStaggerDuration : stats.staggerDuration;
-
-            enemy.hitFlash = isFinisher ? 0.32 : 0.22;
-            enemy.hitDirX = dirX;
-            enemy.hitDirZ = dirZ;
-            enemy.lastHitWasFinisher = isFinisher;
-            enemy.staggerDuration = staggerDur;
-            enemy.staggerTimer = staggerDur;
-            enemy.attackCooldown = Math.max(enemy.attackCooldown, staggerDur + 0.35);
-            enemy.knockbackX = dirX * spec.knockback;
-            enemy.knockbackZ = dirZ * spec.knockback;
-
-            if (dmgResult.isFatal) {
-              enemy.chasing = false;
-              enemy.respawnTimer = stats.respawnCooldown;
-            }
+            const damage = calculateMeleeDamage(spec.damage, weaponAttackBonus);
+            applyEnemyDamage(
+              enemy,
+              damage,
+              dirX,
+              dirZ,
+              spec.knockback,
+              isFinisher ? 0.32 : 0.22
+            );
 
             // Combat feedback: hit-stop, subtle camera shake, sound, pooled sparks, floating damage number
             hitStopTimerRef.current = Math.max(hitStopTimerRef.current, isFinisher ? 0.068 : 0.03);
@@ -886,7 +1020,7 @@ export function Player({
                 onDamageNumber({
                   x: (projVecRef.current.x * 0.5 + 0.5) * 100,
                   y: (-projVecRef.current.y * 0.5 + 0.5) * 100,
-                  amount: dmgResult.appliedDamage,
+                  amount: damage,
                   isFinisher,
                   comboStep: activeStep,
                 });
@@ -980,6 +1114,7 @@ export function Player({
 
   return (
     <group ref={groupRef} position={[0, getGroundHeight(0, 0), 0]}>
+      {characterName && <Nameplate name={characterName} accentColor="#38bdf8" />}
       <group ref={tiltGroupRef}>
         <group
           ref={modelRef}

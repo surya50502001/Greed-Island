@@ -1,6 +1,13 @@
 import React from 'react';
-import { INVISIBILITY_DURATION, PLAYER_MAX_HP } from '../types/game';
+import { CARD_DEFINITIONS, INVISIBILITY_DURATION, PLAYER_MAX_HP } from '../types/game';
+import {
+  ActiveCardLoadout,
+  AnyCardId,
+  CardCooldownMap,
+  CardInventory,
+} from '../domain/cards/types';
 import { FloatingDamageEvent } from './Player';
+import { ConnectionStatus } from '../network/SignalRClient';
 
 export interface ActiveDamageNumber extends FloatingDamageEvent {
   id: number;
@@ -21,6 +28,11 @@ interface HUDProps {
   comboStep?: number;
   comboAttackName?: string;
   comboTimer?: number;
+  inventory?: CardInventory;
+  loadout?: ActiveCardLoadout;
+  cooldowns?: CardCooldownMap;
+  onActivateSlotCard?: (cardId: AnyCardId) => void;
+  multiplayerStatus?: ConnectionStatus | null;
   onRevive: () => void;
   onOpenSettings?: () => void;
 }
@@ -40,6 +52,10 @@ export const HUD: React.FC<HUDProps> = ({
   comboStep = 0,
   comboAttackName = '',
   comboTimer = 0,
+  loadout,
+  cooldowns = {},
+  onActivateSlotCard,
+  multiplayerStatus = null,
   onRevive,
   onOpenSettings,
 }) => {
@@ -58,7 +74,7 @@ export const HUD: React.FC<HUDProps> = ({
         flexDirection: 'column',
         justifyContent: 'space-between',
         alignItems: 'center',
-        padding: '18px 24px 24px',
+        padding: hideKeyboardHints ? '10px 12px 10px' : '18px 24px 24px',
         zIndex: 10,
       }}
     >
@@ -72,20 +88,24 @@ export const HUD: React.FC<HUDProps> = ({
           gap: '10px',
         }}
       >
-        {/* Top Row: Player Health Bar + Settings Button */}
-        <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        {/* Player Health Bar (beside MiniMap on mobile so joystick has full clearance; below MiniMap on desktop) */}
         <div
           style={{
+            position: hideKeyboardHints ? 'fixed' : 'static',
+            top: hideKeyboardHints ? 'calc(12px + env(safe-area-inset-top, 0px))' : undefined,
+            left: hideKeyboardHints ? 'calc(104px + env(safe-area-inset-left, 0px))' : undefined,
             alignSelf: 'flex-start',
-            width: '192px',
-            padding: '7px 12px',
-            borderRadius: '12px',
-            background: 'rgba(15, 23, 42, 0.78)',
-            border: '1px solid rgba(255, 255, 255, 0.16)',
+            marginTop: hideKeyboardHints ? undefined : '138px',
+            width: hideKeyboardHints ? '124px' : '156px',
+            padding: hideKeyboardHints ? '4px 8px' : '5px 9px',
+            borderRadius: '8px',
+            background: 'rgba(11, 14, 21, 0.84)',
+            border: '1px solid rgba(212, 175, 55, 0.42)',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
             backdropFilter: 'blur(8px)',
             display: 'flex',
             flexDirection: 'column',
-            gap: '5px',
+            gap: '3px',
           }}
         >
           <div
@@ -129,26 +149,53 @@ export const HUD: React.FC<HUDProps> = ({
             type="button"
             onClick={onOpenSettings}
             style={{
+              position: 'fixed',
+              top: '14px',
+              right: hideKeyboardHints ? '132px' : '18px',
+              zIndex: 22,
               pointerEvents: 'auto',
-              padding: '7px 12px',
+              padding: '6px 11px',
               borderRadius: '10px',
               background: 'rgba(15, 23, 42, 0.78)',
               border: '1px solid rgba(212, 176, 96, 0.4)',
               color: '#fde68a',
-              fontSize: '12px',
+              fontSize: '11px',
               fontWeight: 700,
               cursor: 'pointer',
               backdropFilter: 'blur(8px)',
-              marginRight: hideKeyboardHints ? '120px' : '0px',
             }}
           >
             ⚙ Customize
           </button>
         )}
-        </div>
 
-        {/* Active ability pills */}
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        {/* Active ability pills (only show connection alert if reconnecting/disconnected; no cluttering Online pill) */}
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+          {multiplayerStatus && multiplayerStatus !== 'connected' && (
+            <div
+              style={{
+                padding: '4px 10px',
+                borderRadius: '999px',
+                background: 'rgba(15, 23, 42, 0.78)',
+                border: `1px solid ${
+                  multiplayerStatus === 'reconnecting'
+                    ? 'rgba(250, 204, 21, 0.7)'
+                    : 'rgba(248, 113, 113, 0.7)'
+                }`,
+                color: '#f8fafc',
+                fontSize: '11px',
+                fontWeight: 600,
+                backdropFilter: 'blur(8px)',
+              }}
+            >
+              {multiplayerStatus === 'reconnecting'
+                ? '🟡 Reconnecting...'
+                : multiplayerStatus === 'connecting'
+                  ? '🟡 Connecting...'
+                  : '🔴 Disconnected'}
+            </div>
+          )}
+
           {isFlying && (
             <div
               style={{
@@ -393,47 +440,138 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
-      {/* Bottom-center airborne flight hints & Grimoire summon prompt (hidden when mobile touch pad is visible) */}
-      {!hideKeyboardHints && (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-          {isFlying && !isGrimoireOpen && !isDead && (
-            <div
-              style={{
-                padding: '6px 14px',
-                borderRadius: '999px',
-                background: 'rgba(10, 22, 40, 0.72)',
-                border: '1px solid rgba(56, 189, 248, 0.4)',
-                color: '#bae6fd',
-                fontSize: '12px',
-                fontWeight: 500,
-                backdropFilter: 'blur(8px)',
-              }}
-            >
-              WASD Fly &nbsp;•&nbsp; Space Ascend &nbsp;•&nbsp; C Descend &nbsp;•&nbsp; Shift Boost
-            </div>
-          )}
+      {/* Bottom-center Active Card Slots (PC & Mobile) + Keyboard Hints (Desktop only) */}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: '8px',
+          paddingBottom: hideKeyboardHints ? 'env(safe-area-inset-bottom, 0px)' : undefined,
+        }}
+      >
+        {!hideKeyboardHints && isFlying && !isGrimoireOpen && !isDead && (
+          <div
+            style={{
+              padding: '6px 14px',
+              borderRadius: '999px',
+              background: 'rgba(10, 22, 40, 0.72)',
+              border: '1px solid rgba(56, 189, 248, 0.4)',
+              color: '#bae6fd',
+              fontSize: '12px',
+              fontWeight: 500,
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            WASD Fly &nbsp;•&nbsp; Space Ascend &nbsp;•&nbsp; C Descend &nbsp;•&nbsp; Shift Boost
+          </div>
+        )}
 
-          {!isDead && (
-            <div
-              style={{
-                padding: '7px 16px',
-                borderRadius: '999px',
-                background: 'rgba(15, 23, 42, 0.68)',
-                border: '1px solid rgba(255, 255, 255, 0.16)',
-                color: '#cbd5e1',
-                fontSize: '12px',
-                fontWeight: 500,
-                letterSpacing: '0.03em',
-                backdropFilter: 'blur(8px)',
-              }}
-            >
-              {isGrimoireOpen
-                ? 'Click a card to cast  •  Press G or Esc to close'
-                : 'Press [G] to Summon Grimoire'}
-            </div>
-          )}
-        </div>
-      )}
+        {!isDead && loadout && (
+          <div
+            style={{
+              display: 'flex',
+              gap: hideKeyboardHints ? '6px' : '8px',
+              pointerEvents: 'auto',
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+            }}
+          >
+            {loadout.slots.map((cardId, idx) => {
+              const def = cardId
+                ? CARD_DEFINITIONS.find((c) => c.id === cardId)
+                : undefined;
+              const cd = cardId ? cooldowns[cardId] ?? 0 : 0;
+              const isCardActive =
+                (cardId === 'flight' && isFlying) ||
+                (cardId === 'weapon' && hasWeapon) ||
+                (cardId === 'invisibility' && isInvisible);
+              const label = def
+                ? def.name
+                : cardId
+                  ? cardId.replace(/_/g, ' ')
+                  : 'Empty';
+
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={!cardId || cd > 0}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onClick={() => cardId && cd <= 0 && onActivateSlotCard?.(cardId)}
+                  style={{
+                    minWidth: hideKeyboardHints ? '52px' : '78px',
+                    minHeight: hideKeyboardHints ? '40px' : '52px',
+                    padding: hideKeyboardHints ? '4px 6px' : '6px 10px',
+                    borderRadius: '8px',
+                    border: `1px solid ${
+                      isCardActive
+                        ? '#f59e0b'
+                        : cardId
+                          ? 'rgba(212, 175, 55, 0.45)'
+                          : 'rgba(148, 163, 184, 0.22)'
+                    }`,
+                    background: isCardActive
+                      ? 'rgba(120, 53, 15, 0.72)'
+                      : 'rgba(11, 14, 21, 0.76)',
+                    boxShadow: isCardActive ? '0 0 12px rgba(245, 158, 11, 0.35)' : '0 3px 10px rgba(0,0,0,0.4)',
+                    color: cardId ? '#fef3c7' : '#64748b',
+                    fontSize: hideKeyboardHints ? '9px' : '11px',
+                    fontWeight: 700,
+                    cursor: cardId && cd <= 0 ? 'pointer' : 'default',
+                    backdropFilter: 'blur(6px)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '1px',
+                    opacity: cd > 0 ? 0.65 : 1,
+                    touchAction: 'manipulation',
+                  }}
+                >
+                  <span style={{ fontSize: hideKeyboardHints ? '12px' : '15px', lineHeight: 1 }}>
+                    {cardId === 'weapon'
+                      ? '⚔️'
+                      : cardId === 'flight'
+                        ? '🪽'
+                        : cardId === 'invisibility'
+                          ? '👁️'
+                          : cardId
+                            ? '✦'
+                            : '+'}
+                  </span>
+                  <span style={{ textTransform: 'capitalize' }}>{label}</span>
+                  {cd > 0 && (
+                    <span style={{ fontSize: '9px', color: '#fde047' }}>
+                      {Math.ceil(cd)}s
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {!hideKeyboardHints && !isDead && (
+          <div
+            style={{
+              padding: '7px 16px',
+              borderRadius: '999px',
+              background: 'rgba(15, 23, 42, 0.68)',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              color: '#cbd5e1',
+              fontSize: '12px',
+              fontWeight: 500,
+              letterSpacing: '0.03em',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            {isGrimoireOpen
+              ? 'Click a card to cast  •  Press G or Esc to close'
+              : 'Press [G] Grimoire  •  [M] Island Map'}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
