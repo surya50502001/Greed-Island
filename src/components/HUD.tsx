@@ -207,7 +207,15 @@ export const HUD: React.FC<HUDProps> = ({
         )}
 
         {/* Active ability pills (only show connection alert if reconnecting/disconnected; no cluttering Online pill) */}
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <div
+          style={{
+            display: 'flex',
+            gap: '8px',
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+            marginTop: hideKeyboardHints ? '54px' : undefined,
+          }}
+        >
           {multiplayerStatus && multiplayerStatus !== 'connected' && (
             <div
               style={{
