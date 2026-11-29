@@ -100,14 +100,19 @@ export function retargetMixamoToVrm(
   sourceRoot.updateMatrixWorld(true);
   const sourceNodes = new Map<string, THREE.Object3D>();
   sourceRoot.traverse((obj) => {
-    if (obj.name && !sourceNodes.has(obj.name)) {
-      sourceNodes.set(obj.name, obj);
+    if (obj.name) {
+      const normalized = obj.name.replace(/:/g, '');
+      if (!sourceNodes.has(obj.name)) sourceNodes.set(obj.name, obj);
+      if (!sourceNodes.has(normalized)) sourceNodes.set(normalized, obj);
     }
   });
 
+  const getSourceNode = (name: string) =>
+    sourceNodes.get(name) ?? sourceNodes.get(name.replace(/:/g, ''));
+
   const sourceRestWorldQInv = new Map<string, THREE.Quaternion>();
   for (const entry of mappedBones) {
-    const src = sourceNodes.get(entry.mixamoName);
+    const src = getSourceNode(entry.mixamoName);
     if (src) {
       const q = new THREE.Quaternion();
       src.getWorldQuaternion(q).normalize().invert();
@@ -115,7 +120,7 @@ export function retargetMixamoToVrm(
     }
   }
 
-  const srcHips = sourceNodes.get('mixamorig:Hips');
+  const srcHips = getSourceNode('mixamorig:Hips');
   const srcHipsRestPos = new THREE.Vector3();
   if (srcHips) srcHips.getWorldPosition(srcHipsRestPos);
   const heightScale =
@@ -148,7 +153,7 @@ export function retargetMixamoToVrm(
     const times = new Float32Array(frameCount);
     const quatBuffers = new Map<string, Float32Array>();
     for (const entry of mappedBones) {
-      if (sourceNodes.has(entry.mixamoName)) {
+      if (getSourceNode(entry.mixamoName)) {
         quatBuffers.set(entry.targetBone.name, new Float32Array(frameCount * 4));
       }
     }
@@ -175,7 +180,7 @@ export function retargetMixamoToVrm(
       const computedWorldQ = new Map<THREE.Object3D, THREE.Quaternion>();
 
       for (const entry of mappedBones) {
-        const src = sourceNodes.get(entry.mixamoName);
+        const src = getSourceNode(entry.mixamoName);
         const srcRestInv = sourceRestWorldQInv.get(entry.mixamoName);
         const buf = quatBuffers.get(entry.targetBone.name);
         if (!src || !srcRestInv || !buf) continue;
@@ -217,7 +222,9 @@ export function retargetMixamoToVrm(
       tracks.push(new THREE.QuaternionKeyframeTrack(`${boneName}.quaternion`, times, buf));
     }
 
-    resultClips.push(new THREE.AnimationClip(outName, rawClip.duration, tracks));
+    if (tracks.length >= 10) {
+      resultClips.push(new THREE.AnimationClip(outName, rawClip.duration, tracks));
+    }
   }
 
   return resultClips;

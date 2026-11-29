@@ -7,12 +7,16 @@ interface SwordPoseKeyframe {
   time: number;
   hipsOffsetY: number;
   pose: PoseSpec;
-  /** Target right wrist position in character space [Right, Up, Forward] relative to Hips rest height, world scale. */
+  /** Target right wrist position in character space [Right, Up, Forward] relative to Hips rest foot base, meter units. */
   wristTarget: Vec3Tuple;
   /** Elbow pole hint in character space [Right, Up, Forward] (direction right elbow points toward). */
   elbowPole: Vec3Tuple;
   /** Desired sword blade direction in character space [Right, Up, Forward]. */
   bladeDir: Vec3Tuple;
+  /** Target left wrist position in character space [Right, Up, Forward]. */
+  leftWristTarget: Vec3Tuple;
+  /** Elbow pole hint in character space [Right, Up, Forward] (direction left elbow points toward). */
+  leftElbowPole: Vec3Tuple;
 }
 
 const _v1 = new THREE.Vector3();
@@ -60,10 +64,11 @@ function getBladeLocalDir(handBoneName: string): THREE.Vector3 {
 }
 
 /**
- * Solves right arm (UpperArm.R, LowerArm.R, Hand.R) with analytical 2-bone IK + blade alignment
- * on the currently posed skeleton, returning local quaternions ready for AnimationClip tracks.
+ * Solves either right ('R') or left ('L') arm with analytical 2-bone IK on the currently posed skeleton,
+ * plus optional blade-direction alignment for the weapon hand.
  */
-function solveRightArmFrame(
+function solveArmFrame(
+  side: 'R' | 'L',
   scene: THREE.Object3D,
   bindMap: Map<string, BoneBindInfo>,
   isVrm0: boolean,
@@ -71,16 +76,16 @@ function solveRightArmFrame(
   unitScale: number,
   wristTargetChar: Vec3Tuple,
   elbowPoleChar: Vec3Tuple,
-  bladeDirChar: Vec3Tuple,
-  bladeLocalDir: THREE.Vector3
+  bladeDirChar: Vec3Tuple | null,
+  bladeLocalDir: THREE.Vector3 | null
 ): {
   upperArmQ: [number, number, number, number];
   lowerArmQ: [number, number, number, number];
   handQ: [number, number, number, number];
 } | null {
-  const uInfo = bindMap.get('UpperArm.R');
-  const lInfo = bindMap.get('LowerArm.R');
-  const hInfo = bindMap.get('Hand.R');
+  const uInfo = bindMap.get(`UpperArm.${side}`);
+  const lInfo = bindMap.get(`LowerArm.${side}`);
+  const hInfo = bindMap.get(`Hand.${side}`);
   if (!uInfo || !lInfo || !hInfo) return null;
 
   const uBone = uInfo.bone;
@@ -126,7 +131,10 @@ function solveRightArmFrame(
   const minDist = Math.abs(L1 - L2) + 0.02 * unitScale;
   const maxDist = (L1 + L2) * 0.992;
   const d = THREE.MathUtils.clamp(rawDist, minDist, maxDist);
-  const uDir = rawDist > 1e-5 ? toWrist.normalize() : new THREE.Vector3(1, -0.5, 0).normalize();
+  const uDir =
+    rawDist > 1e-5
+      ? toWrist.normalize()
+      : new THREE.Vector3(side === 'R' ? 1 : -1, -0.5, 0).normalize();
 
   const cosA = THREE.MathUtils.clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
   const a = L1 * cosA;
@@ -145,17 +153,19 @@ function solveRightArmFrame(
 
   // Bind forearm flexion frame under current clavicle:
   // Flexing LowerArm forward moves wrist toward character Forward (`fwdBind`),
-  // so rest hinge axis = d1Cur x fwdBindPerp.
+  // so rest hinge axis = d1Cur x fwdBind (works uniformly for both R (+U) and L (-U)).
   const d1Cur = E0.clone().sub(S).normalize();
   const clavDeltaQ = uWorldBindCur.clone().multiply(uInfo.worldBindQuatInv);
-  const fwdBind = charVecToScene([0, 0, 1], isVrm0, new THREE.Vector3()).applyQuaternion(clavDeltaQ).normalize();
-  let zCur = new THREE.Vector3().crossVectors(d1Cur, fwdBind);
+  const fwdBind = charVecToScene([0, 0, 1], isVrm0, new THREE.Vector3())
+    .applyQuaternion(clavDeltaQ)
+    .normalize();
+  const zCur = new THREE.Vector3().crossVectors(d1Cur, fwdBind);
   if (zCur.lengthSq() < 1e-5) {
-    zCur.set(0, 1, 0).applyQuaternion(clavDeltaQ);
+    zCur.set(0, side === 'R' ? 1 : -1, 0).applyQuaternion(clavDeltaQ);
   }
   zCur.normalize();
 
-  // Target hinge axis (`bendDir x uDir` matches `d1Tgt x d2Tgt` when elbow bends anatomically forward)
+  // Target hinge axis (`bendDir x uDir` matches `d1Tgt x d2Tgt` for both R (+U) and L (-U))
   const zTgt = new THREE.Vector3().crossVectors(bendDir, uDir).normalize();
 
   buildOrthonormalBasis(d1Cur, zCur, _m1);
@@ -168,7 +178,7 @@ function solveRightArmFrame(
   uBone.quaternion.copy(uLocalQ);
   scene.updateMatrixWorld(true);
 
-  // Measure actual forearm direction after rotating UpperArm.R, then bend LowerArm.R onto d2Tgt
+  // Measure actual forearm direction after rotating UpperArm, then bend LowerArm onto d2Tgt
   const Ecur = new THREE.Vector3();
   const Wcur = new THREE.Vector3();
   lBone.getWorldPosition(Ecur);
@@ -184,15 +194,19 @@ function solveRightArmFrame(
   lBone.quaternion.copy(lLocalQ);
   scene.updateMatrixWorld(true);
 
-  // Orient Hand.R so held sword blade points directly along bladeDirChar
   const hNeutralWorldQ = new THREE.Quaternion();
   hBone.getWorldQuaternion(hNeutralWorldQ).normalize();
 
-  const curBladeWorld = bladeLocalDir.clone().applyQuaternion(hNeutralWorldQ).normalize();
-  const tgtBladeWorld = charVecToScene(bladeDirChar, isVrm0, _v4).normalize();
-  const qBladeAlign = new THREE.Quaternion().setFromUnitVectors(curBladeWorld, tgtBladeWorld);
-  const hTargetWorldQ = qBladeAlign.multiply(hNeutralWorldQ).normalize();
-  const hLocalQ = lTargetWorldQ.clone().invert().multiply(hTargetWorldQ).normalize();
+  let hLocalQ: THREE.Quaternion;
+  if (bladeDirChar && bladeLocalDir) {
+    const curBladeWorld = bladeLocalDir.clone().applyQuaternion(hNeutralWorldQ).normalize();
+    const tgtBladeWorld = charVecToScene(bladeDirChar, isVrm0, _v4).normalize();
+    const qBladeAlign = new THREE.Quaternion().setFromUnitVectors(curBladeWorld, tgtBladeWorld);
+    const hTargetWorldQ = qBladeAlign.multiply(hNeutralWorldQ).normalize();
+    hLocalQ = lTargetWorldQ.clone().invert().multiply(hTargetWorldQ).normalize();
+  } else {
+    hLocalQ = hInfo.bindLocalQuat.clone();
+  }
 
   return {
     upperArmQ: [uLocalQ.x, uLocalQ.y, uLocalQ.z, uLocalQ.w],
@@ -209,8 +223,9 @@ function buildIKSwordClip(
   bindMap: Map<string, BoneBindInfo>
 ): THREE.AnimationClip {
   const isVrm0 = bindMap.has('J_Bip_C_Hips');
-  const hInfo = bindMap.get('Hand.R');
-  const bladeLocalDir = getBladeLocalDir(hInfo?.bone.name ?? '');
+  const hInfoR = bindMap.get('Hand.R');
+  const hInfoL = bindMap.get('Hand.L');
+  const bladeLocalDir = getBladeLocalDir(hInfoR?.bone.name ?? '');
 
   // Save ALL bind transforms so posing `scene` during clip generation never leaves dirty state
   const saved = new Map<THREE.Bone, { pos: THREE.Vector3; quat: THREE.Quaternion }>();
@@ -235,7 +250,6 @@ function buildIKSwordClip(
     if (footBone) {
       const footWPos = new THREE.Vector3();
       footBone.getWorldPosition(footWPos);
-      // Estimate character leg+torso meter ratio from pelvis-to-ankle height (≈0.88m for 1.7m hunter)
       const pelvisHeight = Math.max(0.1, hipWPos.y - footWPos.y);
       rigUnitScale = pelvisHeight / 0.88;
       hipWorldBaseY = footWPos.y;
@@ -252,9 +266,12 @@ function buildIKSwordClip(
   const fkTrackValues = new Map<string, number[]>();
   fkBoneNames.forEach((b) => fkTrackValues.set(b, []));
 
-  const ikUpperArm: number[] = [];
-  const ikLowerArm: number[] = [];
-  const ikHand: number[] = [];
+  const ikUpperArmR: number[] = [];
+  const ikLowerArmR: number[] = [];
+  const ikHandR: number[] = [];
+  const ikUpperArmL: number[] = [];
+  const ikLowerArmL: number[] = [];
+  const ikHandL: number[] = [];
   const hipsPosValues: number[] = [];
 
   for (const kf of keyframes) {
@@ -286,7 +303,8 @@ function buildIKSwordClip(
 
     scene.updateMatrixWorld(true);
 
-    const ik = solveRightArmFrame(
+    const ikR = solveArmFrame(
+      'R',
       scene,
       bindMap,
       isVrm0,
@@ -297,10 +315,28 @@ function buildIKSwordClip(
       kf.bladeDir,
       bladeLocalDir
     );
-    if (ik) {
-      ikUpperArm.push(...ik.upperArmQ);
-      ikLowerArm.push(...ik.lowerArmQ);
-      ikHand.push(...ik.handQ);
+    if (ikR) {
+      ikUpperArmR.push(...ikR.upperArmQ);
+      ikLowerArmR.push(...ikR.lowerArmQ);
+      ikHandR.push(...ikR.handQ);
+    }
+
+    const ikL = solveArmFrame(
+      'L',
+      scene,
+      bindMap,
+      isVrm0,
+      hipWorldBaseY,
+      rigUnitScale,
+      kf.leftWristTarget,
+      kf.leftElbowPole,
+      null,
+      null
+    );
+    if (ikL) {
+      ikUpperArmL.push(...ikL.upperArmQ);
+      ikLowerArmL.push(...ikL.lowerArmQ);
+      ikHandL.push(...ikL.handQ);
     }
   }
 
@@ -320,17 +356,30 @@ function buildIKSwordClip(
     }
   }
 
-  const uInfo = bindMap.get('UpperArm.R');
-  const lInfo = bindMap.get('LowerArm.R');
-  if (uInfo && ikUpperArm.length === times.length * 4) {
-    tracks.push(new THREE.QuaternionKeyframeTrack(`${uInfo.bone.name}.quaternion`, times, ikUpperArm));
+  const uInfoR = bindMap.get('UpperArm.R');
+  const lInfoR = bindMap.get('LowerArm.R');
+  if (uInfoR && ikUpperArmR.length === times.length * 4) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${uInfoR.bone.name}.quaternion`, times, ikUpperArmR));
   }
-  if (lInfo && ikLowerArm.length === times.length * 4) {
-    tracks.push(new THREE.QuaternionKeyframeTrack(`${lInfo.bone.name}.quaternion`, times, ikLowerArm));
+  if (lInfoR && ikLowerArmR.length === times.length * 4) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${lInfoR.bone.name}.quaternion`, times, ikLowerArmR));
   }
-  if (hInfo && ikHand.length === times.length * 4) {
-    tracks.push(new THREE.QuaternionKeyframeTrack(`${hInfo.bone.name}.quaternion`, times, ikHand));
+  if (hInfoR && ikHandR.length === times.length * 4) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${hInfoR.bone.name}.quaternion`, times, ikHandR));
   }
+
+  const uInfoL = bindMap.get('UpperArm.L');
+  const lInfoL = bindMap.get('LowerArm.L');
+  if (uInfoL && ikUpperArmL.length === times.length * 4) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${uInfoL.bone.name}.quaternion`, times, ikUpperArmL));
+  }
+  if (lInfoL && ikLowerArmL.length === times.length * 4) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${lInfoL.bone.name}.quaternion`, times, ikLowerArmL));
+  }
+  if (hInfoL && ikHandL.length === times.length * 4) {
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${hInfoL.bone.name}.quaternion`, times, ikHandL));
+  }
+
   if (hipsInfo && hipsPosValues.length === times.length * 3) {
     tracks.push(new THREE.VectorKeyframeTrack(`${hipsInfo.bone.name}.position`, times, hipsPosValues));
   }
@@ -340,20 +389,24 @@ function buildIKSwordClip(
 
 /**
  * Builds the 5 sword-combat clips (`CombatIdle`, `Attack1`..`Attack4`, `Attack`)
- * using anatomical 2-bone right-arm IK so swings read crisply on VRM and Biped skeletons.
+ * using dual-arm anatomical 2-bone IK so both arms and the blade articulate naturally.
  */
 export function buildSwordComboClips(
   scene: THREE.Object3D,
   bindMap: Map<string, BoneBindInfo>,
-  armDown: number
+  _armDown: number
 ): THREE.AnimationClip[] {
-  // Forward-angled ready guard stance shared across recovery poses
+  void _armDown;
+
+  // Balanced athletic swordsman guard stance
   const readyStance = (breath = 0): SwordPoseKeyframe => ({
     time: 0,
     hipsOffsetY: -0.04 + breath * 0.015,
-    wristTarget: [0.28, 1.05 + breath * 0.02, 0.34],
+    wristTarget: [0.27, 1.04 + breath * 0.02, 0.34],
     elbowPole: [0.46, 0.88, -0.08],
     bladeDir: [0.16, 0.72, 0.68],
+    leftWristTarget: [-0.26, 1.04 + breath * 0.015, 0.28],
+    leftElbowPole: [-0.42, 0.88, -0.14],
     pose: {
       Hips: [0.05, -0.22, 0],
       Torso: [0.07 + breath * 0.02, 0.1, 0],
@@ -362,9 +415,6 @@ export function buildSwordComboClips(
       Head: [-0.04, -0.04, 0],
       'Clavicle.R': [0, 0.06, 0.04],
       'Clavicle.L': [0, -0.04, -0.04],
-      'UpperArm.L': [-0.32, 0.24, -(armDown - 0.22)],
-      'LowerArm.L': [-0.68, 0, 0],
-      'Hand.L': [0, 0.1, 0.1],
       'UpperLeg.L': [-0.26, 0.08, 0.06],
       'LowerLeg.L': [0.44, 0, 0],
       'Foot.L': [-0.16, 0, 0],
@@ -374,28 +424,26 @@ export function buildSwordComboClips(
     },
   });
 
-  const combatIdleStart = readyStance(0);
-  const combatIdleMid = { ...readyStance(1), time: 0.9 };
-  const combatIdleEnd = { ...readyStance(0), time: 1.8 };
-
   const combatIdleClip = buildIKSwordClip(
     'CombatIdle',
     1.8,
-    [combatIdleStart, combatIdleMid, combatIdleEnd],
+    [readyStance(0), { ...readyStance(1), time: 0.9 }, { ...readyStance(0), time: 1.8 }],
     scene,
     bindMap
   );
 
-  // ATTACK 1 — Quick Cross Slash (0.40s matches COMBO_SPECS[1].duration)
-  // High-right chamber -> whip through chest-front -> low-left follow-through -> recovery
+  // ATTACK 1 — Quick Cross Slash (0.40s)
+  // Shoulder-led high-right chamber -> forward torso whip -> crisp diagonal cut across chest -> recovery
   const attack1Keyframes: SwordPoseKeyframe[] = [
     readyStance(0),
     {
       time: 0.085,
       hipsOffsetY: -0.06,
-      wristTarget: [0.42, 1.44, 0.06],
+      wristTarget: [0.42, 1.44, 0.08],
       elbowPole: [0.58, 1.15, -0.24],
       bladeDir: [0.48, 0.72, -0.42],
+      leftWristTarget: [-0.22, 1.06, 0.34],
+      leftElbowPole: [-0.42, 0.88, -0.08],
       pose: {
         Hips: [0.08, -0.34, 0],
         Torso: [0.06, -0.22, 0],
@@ -403,8 +451,7 @@ export function buildSwordComboClips(
         Chest: [0.05, -0.18, 0],
         Head: [0.02, 0.34, 0],
         'Clavicle.R': [0, -0.14, 0.14],
-        'UpperArm.L': [-0.24, 0.22, -(armDown - 0.16)],
-        'LowerArm.L': [-0.56, 0, 0],
+        'Clavicle.L': [0, 0.06, -0.04],
         'UpperLeg.L': [-0.34, 0.08, 0.06],
         'LowerLeg.L': [0.54, 0, 0],
         'UpperLeg.R': [0.28, -0.16, -0.07],
@@ -417,6 +464,8 @@ export function buildSwordComboClips(
       wristTarget: [0.16, 1.24, 0.56],
       elbowPole: [0.46, 0.98, 0.05],
       bladeDir: [0.28, 0.28, 0.92],
+      leftWristTarget: [-0.32, 0.96, 0.04],
+      leftElbowPole: [-0.44, 0.88, -0.22],
       pose: {
         Hips: [0.11, 0.08, 0],
         Torso: [0.12, 0.08, 0],
@@ -424,8 +473,7 @@ export function buildSwordComboClips(
         Chest: [0.09, 0.02, 0],
         Head: [0.02, -0.04, 0],
         'Clavicle.R': [0, 0.06, 0.04],
-        'UpperArm.L': [0.14, -0.1, -(armDown - 0.12)],
-        'LowerArm.L': [-0.46, 0, 0],
+        'Clavicle.L': [0, -0.08, -0.04],
         'UpperLeg.L': [-0.48, 0.06, 0.06],
         'LowerLeg.L': [0.74, 0, 0],
         'Foot.L': [-0.2, 0, 0],
@@ -439,6 +487,8 @@ export function buildSwordComboClips(
       wristTarget: [-0.26, 0.96, 0.44],
       elbowPole: [0.18, 0.82, 0.12],
       bladeDir: [-0.74, -0.26, 0.62],
+      leftWristTarget: [-0.38, 0.92, -0.14],
+      leftElbowPole: [-0.46, 0.92, -0.28],
       pose: {
         Hips: [0.1, 0.3, 0],
         Torso: [0.12, 0.22, 0],
@@ -446,8 +496,7 @@ export function buildSwordComboClips(
         Chest: [0.12, 0.2, 0],
         Head: [0.02, -0.28, 0],
         'Clavicle.R': [0, 0.22, -0.04],
-        'UpperArm.L': [0.34, -0.24, -(armDown - 0.16)],
-        'LowerArm.L': [-0.44, 0, 0],
+        'Clavicle.L': [0, -0.14, -0.04],
         'UpperLeg.L': [-0.5, 0.06, 0.06],
         'LowerLeg.L': [0.76, 0, 0],
         'Foot.L': [-0.22, 0, 0],
@@ -462,8 +511,8 @@ export function buildSwordComboClips(
   const attackAliasClip = attack1Clip.clone();
   attackAliasClip.name = 'Attack';
 
-  // ATTACK 2 — Reverse Rising Slash (0.42s matches COMBO_SPECS[2].duration)
-  // Loads low-left -> whips diagonally upward across chest to high-right
+  // ATTACK 2 — Reverse Rising Slash (0.42s)
+  // Flows cleanly from Attack1 low-left -> explosive reverse diagonal upward slash
   const attack2Keyframes: SwordPoseKeyframe[] = [
     {
       time: 0,
@@ -471,6 +520,8 @@ export function buildSwordComboClips(
       wristTarget: [-0.26, 0.92, 0.4],
       elbowPole: [0.16, 0.78, 0.08],
       bladeDir: [-0.72, -0.35, 0.58],
+      leftWristTarget: [-0.34, 0.92, -0.1],
+      leftElbowPole: [-0.46, 0.92, -0.28],
       pose: {
         Hips: [0.1, 0.28, 0],
         Torso: [0.11, 0.2, 0],
@@ -478,8 +529,7 @@ export function buildSwordComboClips(
         Chest: [0.1, 0.18, 0],
         Head: [0.02, -0.26, 0],
         'Clavicle.R': [0, 0.2, -0.04],
-        'UpperArm.L': [-0.26, -0.18, -(armDown - 0.14)],
-        'LowerArm.L': [-0.56, 0, 0],
+        'Clavicle.L': [0, -0.1, -0.04],
         'UpperLeg.L': [-0.36, 0.06, 0.06],
         'LowerLeg.L': [0.56, 0, 0],
         'UpperLeg.R': [0.28, -0.14, -0.06],
@@ -492,6 +542,8 @@ export function buildSwordComboClips(
       wristTarget: [-0.32, 0.86, 0.34],
       elbowPole: [0.12, 0.74, -0.06],
       bladeDir: [-0.82, -0.42, 0.34],
+      leftWristTarget: [-0.36, 0.95, -0.12],
+      leftElbowPole: [-0.48, 0.94, -0.3],
       pose: {
         Hips: [0.1, 0.36, 0],
         Torso: [0.1, 0.24, 0],
@@ -499,8 +551,7 @@ export function buildSwordComboClips(
         Chest: [0.1, 0.22, 0],
         Head: [0.02, -0.32, 0],
         'Clavicle.R': [0, 0.22, -0.05],
-        'UpperArm.L': [-0.3, -0.16, -(armDown - 0.12)],
-        'LowerArm.L': [-0.52, 0, 0],
+        'Clavicle.L': [0, -0.12, -0.04],
         'UpperLeg.L': [0.16, 0.06, 0.06],
         'LowerLeg.L': [0.32, 0, 0],
         'UpperLeg.R': [-0.38, -0.14, -0.06],
@@ -513,6 +564,8 @@ export function buildSwordComboClips(
       wristTarget: [0.14, 1.18, 0.56],
       elbowPole: [0.42, 0.88, 0.08],
       bladeDir: [0.12, 0.18, 0.96],
+      leftWristTarget: [-0.28, 1.02, 0.18],
+      leftElbowPole: [-0.44, 0.9, -0.18],
       pose: {
         Hips: [0.08, -0.06, 0],
         Torso: [0.08, -0.08, 0],
@@ -520,8 +573,6 @@ export function buildSwordComboClips(
         Chest: [0.02, 0, 0],
         Head: [0.02, 0.04, 0],
         'Clavicle.R': [0, 0.04, 0.06],
-        'UpperArm.L': [-0.04, 0.1, -(armDown - 0.1)],
-        'LowerArm.L': [-0.46, 0, 0],
         'UpperLeg.L': [-0.3, 0.06, 0.06],
         'LowerLeg.L': [0.48, 0, 0],
         'UpperLeg.R': [0.18, -0.12, -0.06],
@@ -534,6 +585,8 @@ export function buildSwordComboClips(
       wristTarget: [0.42, 1.48, 0.36],
       elbowPole: [0.54, 1.06, -0.06],
       bladeDir: [0.58, 0.64, 0.42],
+      leftWristTarget: [-0.24, 1.08, 0.32],
+      leftElbowPole: [-0.42, 0.9, -0.1],
       pose: {
         Hips: [0.08, -0.3, 0],
         Torso: [0.03, -0.22, 0],
@@ -541,8 +594,6 @@ export function buildSwordComboClips(
         Chest: [-0.06, -0.18, 0],
         Head: [0.03, 0.32, 0],
         'Clavicle.R': [0, -0.16, 0.14],
-        'UpperArm.L': [0.24, 0.24, -armDown],
-        'LowerArm.L': [-0.42, 0, 0],
         'UpperLeg.L': [-0.38, 0.06, 0.06],
         'LowerLeg.L': [0.56, 0, 0],
         'UpperLeg.R': [0.3, -0.16, -0.06],
@@ -554,8 +605,8 @@ export function buildSwordComboClips(
 
   const attack2Clip = buildIKSwordClip('Attack2', 0.42, attack2Keyframes, scene, bindMap);
 
-  // ATTACK 3 — Spinning Crescent (0.54s matches COMBO_SPECS[3].duration)
-  // Low crouch windup -> extended horizontal outer-sweep during tiltGroup 360 spin -> plant & brake
+  // ATTACK 3 — Spinning Crescent (0.54s)
+  // Tucked left counterbalance + extended horizontal 360° sweep
   const attack3Keyframes: SwordPoseKeyframe[] = [
     {
       time: 0,
@@ -563,6 +614,8 @@ export function buildSwordComboClips(
       wristTarget: [0.44, 1.02, -0.08],
       elbowPole: [0.52, 0.88, -0.26],
       bladeDir: [0.65, 0.08, -0.74],
+      leftWristTarget: [-0.14, 1.06, 0.32],
+      leftElbowPole: [-0.38, 0.88, -0.1],
       pose: {
         Hips: [0.1, -0.26, 0],
         Torso: [0.1, -0.16, 0],
@@ -570,8 +623,6 @@ export function buildSwordComboClips(
         Chest: [0.07, -0.16, 0],
         Head: [0.02, 0.22, 0],
         'Clavicle.R': [0, -0.12, 0.06],
-        'UpperArm.L': [-0.42, 0.36, -(armDown - 0.22)],
-        'LowerArm.L': [-0.86, 0, 0],
         'UpperLeg.L': [-0.4, 0.06, 0.08],
         'LowerLeg.L': [0.66, 0, 0],
         'UpperLeg.R': [0.3, -0.12, -0.08],
@@ -584,6 +635,8 @@ export function buildSwordComboClips(
       wristTarget: [0.46, 1.12, 0.36],
       elbowPole: [0.48, 0.96, -0.12],
       bladeDir: [0.78, 0.04, 0.62],
+      leftWristTarget: [-0.18, 1.12, 0.28],
+      leftElbowPole: [-0.42, 0.94, -0.12],
       pose: {
         Hips: [0.11, 0.08, 0],
         Torso: [0.14, 0.16, -0.06],
@@ -591,8 +644,6 @@ export function buildSwordComboClips(
         Chest: [0.09, 0.16, 0],
         Head: [0.02, -0.1, 0],
         'Clavicle.R': [0, 0.06, 0.04],
-        'UpperArm.L': [-0.52, 0.52, -(armDown - 0.24)],
-        'LowerArm.L': [-1.05, 0, 0],
         'UpperLeg.L': [-0.36, 0.08, 0.08],
         'LowerLeg.L': [0.58, 0, 0],
         'UpperLeg.R': [0.14, -0.16, -0.1],
@@ -605,6 +656,8 @@ export function buildSwordComboClips(
       wristTarget: [0.22, 1.16, 0.54],
       elbowPole: [0.48, 1.0, 0.06],
       bladeDir: [0.34, 0.02, 0.94],
+      leftWristTarget: [-0.22, 1.14, 0.22],
+      leftElbowPole: [-0.44, 0.96, -0.16],
       pose: {
         Hips: [0.11, 0.22, 0],
         Torso: [0.14, 0.22, -0.06],
@@ -612,8 +665,6 @@ export function buildSwordComboClips(
         Chest: [0.09, 0.22, 0],
         Head: [0.02, -0.18, 0],
         'Clavicle.R': [0, 0.14, -0.02],
-        'UpperArm.L': [-0.48, 0.48, -(armDown - 0.22)],
-        'LowerArm.L': [-0.96, 0, 0],
         'UpperLeg.L': [-0.32, 0.1, 0.08],
         'LowerLeg.L': [0.52, 0, 0],
         'UpperLeg.R': [-0.12, -0.12, -0.1],
@@ -626,6 +677,8 @@ export function buildSwordComboClips(
       wristTarget: [-0.22, 1.12, 0.46],
       elbowPole: [0.24, 0.92, 0.08],
       bladeDir: [-0.74, -0.04, 0.67],
+      leftWristTarget: [-0.34, 1.0, -0.08],
+      leftElbowPole: [-0.46, 0.92, -0.24],
       pose: {
         Hips: [0.08, 0.26, 0],
         Torso: [0.1, 0.18, 0],
@@ -633,8 +686,6 @@ export function buildSwordComboClips(
         Chest: [0.08, 0.18, 0],
         Head: [0.02, -0.22, 0],
         'Clavicle.R': [0, 0.16, -0.04],
-        'UpperArm.L': [0.14, -0.2, -(armDown - 0.14)],
-        'LowerArm.L': [-0.62, 0, 0],
         'UpperLeg.L': [-0.34, 0.08, 0.08],
         'LowerLeg.L': [0.56, 0, 0],
         'UpperLeg.R': [0.28, -0.16, -0.08],
@@ -646,15 +697,17 @@ export function buildSwordComboClips(
 
   const attack3Clip = buildIKSwordClip('Attack3', 0.54, attack3Keyframes, scene, bindMap);
 
-  // ATTACK 4 — Arcane Breaker Finisher (0.72s matches COMBO_SPECS[4].duration)
-  // Compress -> high overhead raise -> deep forward lunge downward cleave -> hold -> recovery
+  // ATTACK 4 — Arcane Breaker Finisher (0.72s)
+  // Two-handed overhead gather -> committed forward lunge downward cleave -> impact hold -> recovery
   const attack4Keyframes: SwordPoseKeyframe[] = [
     {
       time: 0,
       hipsOffsetY: -0.075,
-      wristTarget: [0.24, 1.24, 0.3],
+      wristTarget: [0.22, 1.24, 0.3],
       elbowPole: [0.48, 0.98, -0.04],
       bladeDir: [0.15, 0.92, 0.36],
+      leftWristTarget: [0.04, 1.22, 0.3],
+      leftElbowPole: [-0.38, 0.96, 0.04],
       pose: {
         Hips: [0.08, -0.12, 0],
         Torso: [0.04, 0, 0],
@@ -662,8 +715,6 @@ export function buildSwordComboClips(
         Chest: [0, 0, 0],
         Head: [0, 0.04, 0],
         'Clavicle.R': [0, -0.02, 0.12],
-        'UpperArm.L': [-0.72, 0.26, -(armDown - 0.24)],
-        'LowerArm.L': [-0.78, 0, 0],
         'UpperLeg.L': [-0.38, 0.06, 0.06],
         'LowerLeg.L': [0.62, 0, 0],
         'UpperLeg.R': [0.28, -0.14, -0.06],
@@ -676,6 +727,8 @@ export function buildSwordComboClips(
       wristTarget: [0.14, 1.78, 0.1],
       elbowPole: [0.42, 1.44, 0.26],
       bladeDir: [0.04, 0.78, -0.62],
+      leftWristTarget: [-0.02, 1.72, 0.12],
+      leftElbowPole: [-0.38, 1.4, 0.26],
       pose: {
         Hips: [0.04, -0.08, 0],
         Torso: [-0.12, 0, 0],
@@ -684,8 +737,6 @@ export function buildSwordComboClips(
         Head: [0.14, 0, 0],
         'Clavicle.R': [0, -0.04, 0.26],
         'Clavicle.L': [0, 0.04, -0.22],
-        'UpperArm.L': [-2.12, 0.28, -(armDown - 0.5)],
-        'LowerArm.L': [-0.66, 0, 0],
         'UpperLeg.L': [-0.2, 0.06, 0.06],
         'LowerLeg.L': [0.32, 0, 0],
         'UpperLeg.R': [0.16, -0.14, -0.06],
@@ -698,6 +749,8 @@ export function buildSwordComboClips(
       wristTarget: [0.12, 1.24, 0.56],
       elbowPole: [0.42, 1.02, 0.14],
       bladeDir: [0.02, 0.34, 0.94],
+      leftWristTarget: [-0.14, 1.18, 0.42],
+      leftElbowPole: [-0.42, 0.98, 0.06],
       pose: {
         Hips: [0.15, 0.06, 0],
         Torso: [0.16, 0.06, 0],
@@ -705,8 +758,6 @@ export function buildSwordComboClips(
         Chest: [0.14, 0.04, 0],
         Head: [-0.08, -0.02, 0],
         'Clavicle.R': [0, 0.06, 0.1],
-        'UpperArm.L': [-0.32, 0.08, -(armDown - 0.15)],
-        'LowerArm.L': [-0.56, 0, 0],
         'UpperLeg.L': [-0.54, 0.06, 0.07],
         'LowerLeg.L': [0.84, 0, 0],
         'UpperLeg.R': [0.46, -0.12, -0.07],
@@ -719,6 +770,8 @@ export function buildSwordComboClips(
       wristTarget: [0.06, 0.78, 0.58],
       elbowPole: [0.36, 0.94, 0.1],
       bladeDir: [-0.06, -0.45, 0.89],
+      leftWristTarget: [-0.34, 0.86, -0.08],
+      leftElbowPole: [-0.48, 0.96, -0.26],
       pose: {
         Hips: [0.19, 0.12, 0],
         Torso: [0.24, 0.1, 0],
@@ -726,8 +779,7 @@ export function buildSwordComboClips(
         Chest: [0.2, 0.08, 0],
         Head: [-0.16, -0.06, 0],
         'Clavicle.R': [0, 0.16, -0.04],
-        'UpperArm.L': [0.36, -0.16, -armDown],
-        'LowerArm.L': [-0.42, 0, 0],
+        'Clavicle.L': [0, -0.1, -0.04],
         'UpperLeg.L': [-0.64, 0.06, 0.08],
         'LowerLeg.L': [0.96, 0, 0],
         'Foot.L': [-0.24, 0, 0],
@@ -741,6 +793,8 @@ export function buildSwordComboClips(
       wristTarget: [0.06, 0.76, 0.58],
       elbowPole: [0.36, 0.92, 0.1],
       bladeDir: [-0.06, -0.47, 0.88],
+      leftWristTarget: [-0.36, 0.86, -0.1],
+      leftElbowPole: [-0.48, 0.96, -0.26],
       pose: {
         Hips: [0.19, 0.14, 0],
         Torso: [0.25, 0.1, 0],
@@ -748,8 +802,7 @@ export function buildSwordComboClips(
         Chest: [0.2, 0.08, 0],
         Head: [-0.14, -0.06, 0],
         'Clavicle.R': [0, 0.16, -0.04],
-        'UpperArm.L': [0.38, -0.16, -armDown],
-        'LowerArm.L': [-0.42, 0, 0],
+        'Clavicle.L': [0, -0.1, -0.04],
         'UpperLeg.L': [-0.64, 0.06, 0.08],
         'LowerLeg.L': [0.98, 0, 0],
         'UpperLeg.R': [0.5, -0.12, -0.08],

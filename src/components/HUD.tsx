@@ -187,8 +187,8 @@ export const HUD: React.FC<HUDProps> = ({
             onClick={onOpenSettings}
             style={{
               position: 'fixed',
-              top: '14px',
-              right: hideKeyboardHints ? '132px' : '18px',
+              top: '56px',
+              right: '14px',
               zIndex: 22,
               pointerEvents: 'auto',
               padding: '6px 11px',

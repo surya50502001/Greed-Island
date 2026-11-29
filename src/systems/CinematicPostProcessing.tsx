@@ -22,7 +22,7 @@ interface CinematicPostProcessingProps {
 export function CinematicPostProcessing({
   bloomStrength = 0.42,
   bloomRadius = 0.36,
-  bloomThreshold = 0.86,
+  bloomThreshold = 1.08,
   enabled = true,
 }: CinematicPostProcessingProps) {
   const { gl, scene, camera, size } = useThree();

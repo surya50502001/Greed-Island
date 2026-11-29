@@ -129,7 +129,9 @@ export function applyAppearanceTints(
           typed.color.set(config.colors.clothing);
         }
       } else if (/Tops|Bottoms|CLOTH|Outfit_Top|Outfit_Bottom|Cloth|Coat|Suit|Shirt|Robe|Jacket|Pants|Outfit|Torso/i.test(combined)) {
-        typed.color.set(config.colors.clothing).multiplyScalar(outfitTintBoost);
+        // VRM unlit MeshBasicMaterial renders full-bright without lighting; gently tame pure-white multipliers so sweaters don't clip
+        const unlitBalance = isBasic ? 0.84 : 1.0;
+        typed.color.set(config.colors.clothing).multiplyScalar(outfitTintBoost * unlitBalance);
       }
       typed.needsUpdate = true;
     }

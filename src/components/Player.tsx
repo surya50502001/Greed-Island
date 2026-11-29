@@ -164,7 +164,9 @@ export function Player({
     const mocapClips = retargetMixamoToVrm(scene, mixamoGltf.scene, mixamoGltf.animations);
     const mergedMap = new Map<string, THREE.AnimationClip>();
     for (const c of baseClips) mergedMap.set(c.name, c);
-    for (const mc of mocapClips) mergedMap.set(mc.name, mc);
+    for (const mc of mocapClips) {
+      if (mc.tracks.length > 0) mergedMap.set(mc.name, mc);
+    }
     const clips = Array.from(mergedMap.values());
 
     const m = new THREE.AnimationMixer(scene);
@@ -199,6 +201,7 @@ export function Player({
   const footPosRef = useRef(new THREE.Vector3());
   const footClearanceRef = useRef<number>(0.06);
   const rightFingersRef = useRef<Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }>>([]);
+  const leftFingersRef = useRef<Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }>>([]);
 
   const [rightHandBone, setRightHandBone] = useState<THREE.Object3D | null>(null);
   const [boneSockets, setBoneSockets] = useState<CharacterBoneSockets | null>(null);
@@ -285,6 +288,7 @@ export function Player({
 
     scene.updateMatrixWorld(true);
     let hand: THREE.Object3D | null = null;
+    let leftHand: THREE.Object3D | null = null;
     let headBone: THREE.Object3D | null = null;
     const toeBones: THREE.Object3D[] = [];
     const ankleBones: THREE.Object3D[] = [];
@@ -318,6 +322,9 @@ export function Player({
       }
       if (!hand && /^(J_Bip_R_Hand|mixamorig:?RightHand|RightHand|Hand\.R|Bip001[\s_]+R[\s_]+Hand)(_\d+)?$/i.test(obj.name)) {
         hand = obj;
+      }
+      if (!leftHand && /^(J_Bip_L_Hand|mixamorig:?LeftHand|LeftHand|Hand\.L|Bip001[\s_]+L[\s_]+Hand)(_\d+)?$/i.test(obj.name)) {
+        leftHand = obj;
       }
       if (!headBone && /^(J_Bip_C_Head|mixamorig:?Head|Head|Bip001[\s_]+Head)(_\d+)?$/i.test(obj.name)) {
         headBone = obj;
@@ -389,6 +396,24 @@ export function Player({
         }
       });
       rightFingersRef.current = fingers;
+    }
+
+    if (leftHand) {
+      const fingersL: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }> = [];
+      (leftHand as THREE.Object3D).traverse((child) => {
+        if (child === leftHand) return;
+        if (
+          /^(J_Bip_L_(Thumb|Index|Middle|Ring|Little)\d+|.*L[\s_]*Finger\d+)$/i.test(child.name) &&
+          !/_end_/i.test(child.name)
+        ) {
+          fingersL.push({
+            bone: child,
+            restQuat: child.quaternion.clone(),
+            isThumb: /Thumb|Finger0/i.test(child.name),
+          });
+        }
+      });
+      leftFingersRef.current = fingersL;
     }
   }, [scene, generatedClips, modelUrl]);
 
@@ -705,7 +730,7 @@ export function Player({
     animControllerRef.current.update(step.state, step.horizSpeed, actions);
     mixer.update(dt);
 
-    // Curl right-hand finger bones gently around the sword handle when summoned
+    // Natural finger curl: relaxed open curve when empty-handed, firm grip around sword when summoned
     if (rightFingersRef.current.length > 0) {
       for (const f of rightFingersRef.current) {
         f.bone.quaternion.copy(f.restQuat);
@@ -716,6 +741,24 @@ export function Player({
           } else {
             f.bone.rotateZ(-0.78);
           }
+        } else {
+          if (f.isThumb) {
+            f.bone.rotateX(-0.18);
+            f.bone.rotateZ(-0.12);
+          } else {
+            f.bone.rotateZ(-0.34);
+          }
+        }
+      }
+    }
+    if (leftFingersRef.current.length > 0) {
+      for (const f of leftFingersRef.current) {
+        f.bone.quaternion.copy(f.restQuat);
+        if (f.isThumb) {
+          f.bone.rotateX(-0.18);
+          f.bone.rotateZ(0.14);
+        } else {
+          f.bone.rotateZ(0.36);
         }
       }
     }
