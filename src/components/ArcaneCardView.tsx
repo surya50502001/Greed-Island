@@ -87,6 +87,9 @@ export function resolveArtTheme(cardId: string, category: string): CardArtTheme 
   }
   if (
     cardId === 'astral_passage' ||
+    cardId === 'accompany' ||
+    cardId === 'return' ||
+    cardId === 'drift' ||
     cardId === 'gravity_snare' ||
     cardId === 'spell_nullifier' ||
     cardId === 'arcane_siphon' ||

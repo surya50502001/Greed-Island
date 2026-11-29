@@ -17,17 +17,17 @@ import {
 } from '../bosses/encounter';
 import { FENRIR_BOSS_CONFIG } from '../bosses/types';
 import { claimRaidRewards } from '../rewards/rules';
-import { LANDMARKS, WATER_LEVEL } from '../world/island';
+import { ISLAND_RADIUS, LANDMARKS, WATER_LEVEL } from '../world/island';
 
 const flatIslandHeight = (x: number, z: number) => {
-  if (Math.hypot(x, z) > 120) return WATER_LEVEL - 2;
+  if (Math.hypot(x, z) > ISLAND_RADIUS * 0.85) return WATER_LEVEL - 2;
   return 3.0;
 };
 
 describe('raid scheduling, boss encounter, and reward rules', () => {
   it('validates raid spawn locations away from water and landmark centers', () => {
     expect(validateRaidSpawnLocation(LANDMARKS[0].x, LANDMARKS[0].z, [], flatIslandHeight)).toBe(false);
-    expect(validateRaidSpawnLocation(125, 0, [], flatIslandHeight)).toBe(false);
+    expect(validateRaidSpawnLocation(ISLAND_RADIUS * 0.9, 0, [], flatIslandHeight)).toBe(false);
     const loc = selectRaidSpawnLocation(12345, [], flatIslandHeight);
     expect(loc).not.toBeNull();
     if (loc) {

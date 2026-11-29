@@ -14,6 +14,7 @@
 
 import { useState, useCallback, useEffect } from 'react';
 import {
+  MASTER_CARD_CATALOG,
   getMasterCard,
   getCopiesRequiredForNextLevel,
   MAX_CARD_LEVEL,
@@ -76,13 +77,15 @@ export interface PlayerDeckState {
  *   ignis_bolt    → Charge-based projectile (5 starting charges)
  *   aegis_barrier → Cooldown defense
  */
-const STARTER_CARD_IDS = [
-  'weapon',        // existing domain card — Energy Sword 4-hit combo
-  'gale_flight',   // new master card — maps to flight toggle
-  'phantom_cloak', // new master card — maps to invisTimer
-  'ignis_bolt',    // new master card — charge-based projectile
-  'aegis_barrier', // new master card — cooldown defense
-] as const;
+const STARTER_CARD_IDS: string[] = [
+  'weapon',         // Energy Sword 4-hit combo
+  'accompany',      // Sky-flight group fast travel
+  'return',         // Sky-flight solo recall
+  'drift',          // Dimensional sky arc
+  'magnetic_force', // Sky travel to met hunter
+  'summon_weapon',  // Conjure random arcane weapon
+  ...MASTER_CARD_CATALOG.map((c) => c.id),
+];
 
 /** Default 4-slot active deck for new players. */
 const DEFAULT_ACTIVE_DECK: PlayerDeckState['activeDeck'] = [

@@ -13,6 +13,7 @@ export interface CombatVFXHandle {
     isFinisher: boolean
   ) => void;
   spawnFinisherShockwave: (pos: Vec3) => void;
+  spawnShockwave: (pos: Vec3, colorHex?: string, maxRadius?: number) => void;
 }
 
 interface SparkSlot {
@@ -39,11 +40,13 @@ interface ShockwaveSlot {
   life: number;
   maxLife: number;
   pos: THREE.Vector3;
+  color: THREE.Color;
+  maxRadius: number;
 }
 
 const SPARK_POOL_SIZE = 32;
 const BURST_POOL_SIZE = 6;
-const SHOCKWAVE_POOL_SIZE = 2;
+const SHOCKWAVE_POOL_SIZE = 4;
 
 /**
  * Builds a tapered anime crescent blade-arc geometry with UVs (u = arc 0..1, v = inner 0..outer 1).
@@ -169,6 +172,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       life: 0,
       maxLife: 0.5,
       pos: new THREE.Vector3(),
+      color: new THREE.Color('#fde047'),
+      maxRadius: 4.2,
     }))
   );
 
@@ -243,6 +248,21 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
         sw.maxLife = 0.5;
         sw.life = sw.maxLife;
         sw.pos.set(pos.x, getGroundHeight(pos.x, pos.z) + 0.08, pos.z);
+        sw.color.set('#fde047');
+        sw.maxRadius = 4.2;
+        break;
+      }
+    },
+
+    spawnShockwave(pos, colorHex = '#fde047', maxRadius = 4.6) {
+      for (const sw of shockwavesRef.current) {
+        if (sw.active) continue;
+        sw.active = true;
+        sw.maxLife = 0.45;
+        sw.life = sw.maxLife;
+        sw.pos.set(pos.x, getGroundHeight(pos.x, pos.z) + 0.08, pos.z);
+        sw.color.set(colorHex);
+        sw.maxRadius = maxRadius;
         break;
       }
     },
@@ -331,14 +351,18 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       const pillarMesh = group.children[2] as THREE.Mesh | undefined;
 
       if (ringMesh) {
-        const s = 0.6 + p * 4.2;
+        const s = 0.6 + p * sw.maxRadius;
         ringMesh.scale.set(s, s, 1);
-        (ringMesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.92;
+        const rm = ringMesh.material as THREE.MeshBasicMaterial;
+        rm.color.copy(sw.color);
+        rm.opacity = (1 - p) * 0.92;
       }
       if (discMesh) {
-        const s = 0.4 + p * 3.1;
+        const s = 0.4 + p * (sw.maxRadius * 0.72);
         discMesh.scale.set(s, s, 1);
-        (discMesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.36;
+        const dm = discMesh.material as THREE.MeshBasicMaterial;
+        dm.color.copy(sw.color);
+        dm.opacity = (1 - p) * 0.34;
       }
       if (pillarMesh) {
         const ps = 1 - p * 0.65;
@@ -400,6 +424,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
           <mesh geometry={shockRingGeo} rotation={[-Math.PI / 2, 0, 0]}>
             <meshBasicMaterial
               color="#fde047"
+              toneMapped={false}
               transparent
               opacity={0.9}
               blending={THREE.AdditiveBlending}

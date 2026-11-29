@@ -97,7 +97,7 @@ export class SwordSlashRibbon {
           float streaks = 0.74 + 0.26 * sin(vClamp * 26.0 - uClamp * 12.0 + uTime * 20.0);
           float alpha = clamp(tailFade * leadSoft * innerFade * outerSoft * streaks * uOpacity, 0.0, 1.0);
 
-          vec3 col = mix(uColorEdge, uColorCore, edgeCore) * 2.25;
+          vec3 col = mix(uColorEdge, uColorCore, edgeCore) * 2.65;
           gl_FragColor = vec4(max(col, vec3(0.0)), alpha);
         }
       `,

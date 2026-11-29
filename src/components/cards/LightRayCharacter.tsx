@@ -16,25 +16,26 @@ interface LightRayCharacterProps {
 function getCardPalette(cardId: SpellTravelCardId): {
   core: string;
   aura: string;
-  ribbon: string;
 } {
   switch (cardId) {
     case 'magnetic_force':
-      return { core: '#f0f9ff', aura: '#38bdf8', ribbon: '#60a5fa' };
+      return { core: '#f0f9ff', aura: '#38bdf8' };
     case 'drift':
-      return { core: '#fdf4ff', aura: '#c084fc', ribbon: '#2dd4bf' };
+      return { core: '#fdf4ff', aura: '#c084fc' };
     case 'accompany':
     case 'return':
     default:
-      return { core: '#fefce8', aura: '#fbbf24', ribbon: '#f59e0b' };
+      return { core: '#fefce8', aura: '#fbbf24' };
   }
 }
 
-const TRAIL_SEGMENTS = 18;
+const TRAIL_SEGMENTS = 24;
+const MOTE_COUNT = 28;
 
 /**
- * Renders an anime-inspired humanoid silhouette of radiant light with
- * a trailing multi-segment light ribbon and pooled energy sparks.
+ * HDR arcane comet silhouette + ribbon streak + Points vortex used during
+ * `Accompany`, `Return`, `Magnetic Force`, and `Drift` sky-flight travel.
+ * Strictly zero primitive meshes and zero per-frame allocations in `useFrame`.
  */
 export function LightRayCharacter({
   event,
@@ -42,22 +43,81 @@ export function LightRayCharacter({
   totalParticipants,
 }: LightRayCharacterProps) {
   const groupRef = useRef<THREE.Group>(null);
-  const bodyRef = useRef<THREE.Group>(null);
-  const trailHistoryRef = useRef<THREE.Vector3[]>([]);
-  const trailMeshesRef = useRef<Array<THREE.Mesh | null>>([]);
+  const flareRef = useRef<THREE.Group>(null);
+  const motesRef = useRef<THREE.Points>(null);
+
   const palette = useMemo(() => getCardPalette(event.cardId), [event.cardId]);
 
-  const sparkOffsets = useMemo(
-    () =>
-      Array.from({ length: 10 }, (_, i) => ({
-        angle: (i / 10) * Math.PI * 2,
-        radius: 0.45 + (i % 3) * 0.22,
-        speed: 3.5 + (i % 4) * 1.1,
-        yOff: (i - 5) * 0.18,
-      })),
-    []
-  );
-  const sparkRefs = useRef<Array<THREE.Mesh | null>>([]);
+  // Pre-allocated ring history buffer (x, y, z)
+  const history = useMemo(() => new Float32Array(TRAIL_SEGMENTS * 3), []);
+  const histCountRef = useRef(0);
+
+  // Ribbon BufferGeometry (2 verts per sample)
+  const { ribbonGeo, ribbonMat, posAttr } = useMemo(() => {
+    const positions = new Float32Array(TRAIL_SEGMENTS * 2 * 3);
+    const uvs = new Float32Array(TRAIL_SEGMENTS * 2 * 2);
+    const indices: number[] = [];
+    for (let i = 0; i < TRAIL_SEGMENTS - 1; i++) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    const geo = new THREE.BufferGeometry();
+    const attr = new THREE.BufferAttribute(positions, 3);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', attr);
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.setDrawRange(0, 0);
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 600);
+
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uCore: { value: new THREE.Color(palette.core) },
+        uAura: { value: new THREE.Color(palette.aura) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uCore;
+        uniform vec3 uAura;
+        varying vec2 vUv;
+        void main() {
+          float headFade = 1.0 - vUv.x;
+          float edgeSoft = sin(vUv.y * 3.14159265);
+          float alpha = pow(max(headFade, 0.0), 1.4) * pow(max(edgeSoft, 0.0), 0.7) * 0.92;
+          vec3 col = mix(uAura, uCore, pow(edgeSoft, 2.0)) * 2.4;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+
+    return { ribbonGeo: geo, ribbonMat: mat, posAttr: attr };
+  }, [palette]);
+
+  // HDR Points vortex around comet head
+  const motesGeo = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(MOTE_COUNT * 3);
+    for (let i = 0; i < MOTE_COUNT; i++) {
+      const a = (i / MOTE_COUNT) * Math.PI * 2;
+      const r = 0.45 + (i % 4) * 0.28;
+      pos[i * 3] = Math.cos(a) * r;
+      pos[i * 3 + 1] = ((i % 7) - 3) * 0.25;
+      pos[i * 3 + 2] = Math.sin(a) * r;
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    return geo;
+  }, []);
 
   useFrame(({ clock }) => {
     const startMs = event.localStartPerfMs ?? performance.now();
@@ -69,131 +129,118 @@ export function LightRayCharacter({
       groupRef.current.position.set(sample.x, sample.y + 0.95, sample.z);
     }
 
-    if (bodyRef.current) {
-      bodyRef.current.rotation.set(sample.pitch, sample.yaw, 0);
-      const pulse = 1 + Math.sin(clock.getElapsedTime() * 14) * 0.06;
-      bodyRef.current.scale.set(pulse, 1.05, pulse);
+    const t = clock.getElapsedTime();
+    if (flareRef.current) {
+      flareRef.current.rotation.set(sample.pitch, sample.yaw, t * 4.2);
+      const pulse = 1 + Math.sin(t * 14) * 0.1;
+      flareRef.current.scale.setScalar(pulse);
+    }
+    if (motesRef.current) {
+      motesRef.current.rotation.y = t * 5.2;
+      motesRef.current.rotation.z = t * 2.1;
     }
 
-    // Update trailing light ribbon history
-    if (sample.isTransformedRay) {
-      const hist = trailHistoryRef.current;
-      hist.unshift(new THREE.Vector3(sample.x, sample.y + 0.95, sample.z));
-      if (hist.length > TRAIL_SEGMENTS) hist.pop();
-
-      for (let i = 0; i < TRAIL_SEGMENTS; i++) {
-        const mesh = trailMeshesRef.current[i];
-        const pt = hist[i];
-        if (!mesh || !pt) {
-          if (mesh) mesh.visible = false;
-          continue;
-        }
-        mesh.visible = true;
-        mesh.position.copy(pt);
-        const fade = 1 - i / TRAIL_SEGMENTS;
-        mesh.scale.setScalar(0.28 + fade * 0.52);
-      }
-
-      const t = clock.getElapsedTime();
-      for (let i = 0; i < sparkOffsets.length; i++) {
-        const sm = sparkRefs.current[i];
-        if (!sm) continue;
-        const cfg = sparkOffsets[i];
-        const a = cfg.angle + t * cfg.speed;
-        sm.position.set(
-          Math.cos(a) * cfg.radius,
-          cfg.yOff + Math.sin(t * 6 + i) * 0.18,
-          Math.sin(a) * cfg.radius
-        );
-      }
+    if (!sample.isTransformedRay) {
+      histCountRef.current = 0;
+      ribbonGeo.setDrawRange(0, 0);
+      return;
     }
+
+    // Shift history buffer back and prepend current world point
+    for (let i = Math.min(histCountRef.current, TRAIL_SEGMENTS - 1); i > 0; i--) {
+      history[i * 3] = history[(i - 1) * 3];
+      history[i * 3 + 1] = history[(i - 1) * 3 + 1];
+      history[i * 3 + 2] = history[(i - 1) * 3 + 2];
+    }
+    history[0] = sample.x;
+    history[1] = sample.y + 0.95;
+    history[2] = sample.z;
+    histCountRef.current = Math.min(TRAIL_SEGMENTS, histCountRef.current + 1);
+
+    const n = histCountRef.current;
+    if (n < 2) {
+      ribbonGeo.setDrawRange(0, 0);
+      return;
+    }
+
+    const posArr = posAttr.array as Float32Array;
+    const uvArr = (ribbonGeo.attributes.uv as THREE.BufferAttribute).array as Float32Array;
+    const sideX = Math.cos(sample.yaw);
+    const sideZ = -Math.sin(sample.yaw);
+
+    for (let i = 0; i < n; i++) {
+      const frac = i / (n - 1);
+      const halfW = (1 - frac) * 0.72 + 0.08;
+      const hx = history[i * 3];
+      const hy = history[i * 3 + 1];
+      const hz = history[i * 3 + 2];
+
+      const v0 = i * 6;
+      posArr[v0] = hx - sideX * halfW;
+      posArr[v0 + 1] = hy;
+      posArr[v0 + 2] = hz - sideZ * halfW;
+      posArr[v0 + 3] = hx + sideX * halfW;
+      posArr[v0 + 4] = hy;
+      posArr[v0 + 5] = hz + sideZ * halfW;
+
+      const u0 = i * 4;
+      uvArr[u0] = frac;
+      uvArr[u0 + 1] = 0;
+      uvArr[u0 + 2] = frac;
+      uvArr[u0 + 3] = 1;
+    }
+
+    posAttr.needsUpdate = true;
+    (ribbonGeo.attributes.uv as THREE.BufferAttribute).needsUpdate = true;
+    ribbonGeo.setDrawRange(0, (n - 1) * 6);
   });
 
   return (
     <>
       <group ref={groupRef} visible={false}>
-        <group ref={bodyRef}>
-          {/* Humanoid Head */}
-          <mesh position={[0, 0.72, 0]}>
-            <sphereGeometry args={[0.17, 12, 12]} />
-            <meshBasicMaterial color={palette.core} />
-          </mesh>
-          {/* Radiant Torso */}
-          <mesh position={[0, 0.25, 0]}>
-            <capsuleGeometry args={[0.2, 0.48, 6, 12]} />
-            <meshBasicMaterial color={palette.core} />
-          </mesh>
-          {/* Swept-back Energy Arms */}
-          <mesh position={[-0.32, 0.22, -0.16]} rotation={[0.6, 0, 0.45]}>
-            <capsuleGeometry args={[0.075, 0.46, 4, 8]} />
-            <meshBasicMaterial color={palette.aura} transparent opacity={0.9} />
-          </mesh>
-          <mesh position={[0.32, 0.22, -0.16]} rotation={[0.6, 0, -0.45]}>
-            <capsuleGeometry args={[0.075, 0.46, 4, 8]} />
-            <meshBasicMaterial color={palette.aura} transparent opacity={0.9} />
-          </mesh>
-          {/* Trailing Energy Legs */}
-          <mesh position={[-0.12, -0.36, -0.1]} rotation={[0.35, 0, 0.08]}>
-            <capsuleGeometry args={[0.085, 0.56, 4, 8]} />
-            <meshBasicMaterial color={palette.aura} transparent opacity={0.9} />
-          </mesh>
-          <mesh position={[0.12, -0.36, -0.1]} rotation={[0.35, 0, -0.08]}>
-            <capsuleGeometry args={[0.085, 0.56, 4, 8]} />
-            <meshBasicMaterial color={palette.aura} transparent opacity={0.9} />
-          </mesh>
-
-          {/* Outer Additive Humanoid Aura */}
-          <mesh position={[0, 0.18, 0]}>
-            <capsuleGeometry args={[0.42, 0.95, 6, 12]} />
+        <group ref={flareRef}>
+          {/* Crossed HDR comet flare planes */}
+          <mesh>
+            <planeGeometry args={[1.35, 3.2]} />
             <meshBasicMaterial
-              color={palette.aura}
+              color={palette.core}
+              toneMapped={false}
               transparent
-              opacity={0.34}
+              opacity={0.88}
               blending={THREE.AdditiveBlending}
               depthWrite={false}
+              side={THREE.DoubleSide}
             />
           </mesh>
-
-          {/* Orbiting Energy Sparks */}
-          {sparkOffsets.map((_, i) => (
-            <mesh
-              key={i}
-              ref={(el) => {
-                sparkRefs.current[i] = el;
-              }}
-            >
-              <octahedronGeometry args={[0.08, 0]} />
-              <meshBasicMaterial
-                color={palette.ribbon}
-                transparent
-                opacity={0.85}
-                blending={THREE.AdditiveBlending}
-                depthWrite={false}
-              />
-            </mesh>
-          ))}
+          <mesh rotation={[0, Math.PI / 2, 0]}>
+            <planeGeometry args={[1.35, 3.2]} />
+            <meshBasicMaterial
+              color={palette.aura}
+              toneMapped={false}
+              transparent
+              opacity={0.82}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
         </group>
-      </group>
 
-      {/* Trailing Light Ribbon Segments */}
-      {Array.from({ length: TRAIL_SEGMENTS }, (_, i) => (
-        <mesh
-          key={i}
-          visible={false}
-          ref={(el) => {
-            trailMeshesRef.current[i] = el;
-          }}
-        >
-          <sphereGeometry args={[0.38, 8, 8]} />
-          <meshBasicMaterial
-            color={i % 2 === 0 ? palette.ribbon : palette.aura}
+        <points ref={motesRef} geometry={motesGeo}>
+          <pointsMaterial
+            color={palette.core}
+            size={0.22}
+            toneMapped={false}
             transparent
-            opacity={Math.max(0.08, 0.58 * (1 - i / TRAIL_SEGMENTS))}
+            opacity={0.9}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
           />
-        </mesh>
-      ))}
+        </points>
+      </group>
+
+      {/* World-space HDR Comet Ribbon */}
+      <mesh geometry={ribbonGeo} material={ribbonMat} frustumCulled={false} />
     </>
   );
 }

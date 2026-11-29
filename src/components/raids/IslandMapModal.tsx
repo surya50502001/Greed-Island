@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ISLAND_RADIUS, LANDMARKS } from '../../domain/world/island';
+import { BiomeId, ISLAND_RADIUS } from '../../domain/world/island';
 import {
   computeCardinalDirection,
   computeDistanceMeters,
@@ -10,6 +10,7 @@ import {
 import { Vec3 } from '../../domain/math/vec3';
 import { RaidEvent } from '../../domain/raids/types';
 import { RemotePlayerSnapshot } from '../../network/SignalRClient';
+import { getAllTravelLandmarks, TravelLandmark } from '../../systems/travelSpellSystem';
 import { getIslandTopographicDataUrl } from '../../utils/terrainMapTexture';
 
 interface IslandMapModalProps {
@@ -21,11 +22,23 @@ interface IslandMapModalProps {
   nowSec: number;
   selectedRaidId: string | null;
   trackedRaidId: string | null;
+  travelMode?: 'accompany' | 'return' | null;
+  travelLandmarks?: TravelLandmark[];
+  onSelectTravelDestination?: (landmark: TravelLandmark, cardId: 'accompany' | 'return') => void;
+  onCancelTravelMode?: () => void;
   onSelectRaid: (raidId: string | null) => void;
   onTrackRaid: (raidId: string | null) => void;
   onSpawnPrototypeRaid: () => void;
   onClose: () => void;
 }
+
+const BIOME_COLOR: Record<BiomeId, string> = {
+  meadow: '#eab338',
+  ruins: '#c084fc',
+  volcanic: '#fb923c',
+  forest: '#4ade80',
+  coastal: '#38bdf8',
+};
 
 const MAP_SIZE = 340;
 
@@ -53,19 +66,34 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
   nowSec,
   selectedRaidId,
   trackedRaidId,
+  travelMode = null,
+  travelLandmarks,
+  onSelectTravelDestination,
+  onCancelTravelMode,
   onSelectRaid,
   onTrackRaid,
   onSpawnPrototypeRaid,
   onClose,
 }) => {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
   const [cursorCoords, setCursorCoords] = useState<{ x: number; z: number } | null>(null);
   const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
   const topoMapUrl = useMemo(() => getIslandTopographicDataUrl(512), []);
+  const landmarks = useMemo(
+    () => travelLandmarks ?? getAllTravelLandmarks(),
+    [travelLandmarks]
+  );
 
   if (!isOpen) return null;
+
+  const activeLandmark =
+    landmarks.find((l) => l.id === selectedLandmarkId) ??
+    landmarks[1] ??
+    landmarks[0] ??
+    null;
 
   const visibleRaids = raids.filter(
     (r) =>
@@ -173,15 +201,37 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
           }}
         >
           <div>
-            <div style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '0.04em', color: '#f3e8c8' }}>
-              GREED ISLAND · WORLD MAP
+            <div style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '0.04em', color: travelMode ? '#f7c948' : '#f3e8c8' }}>
+              {travelMode
+                ? `✦ ${travelMode.toUpperCase()} — SELECT SKY-TRAVEL LANDMARK`
+                : 'GREED ISLAND · MULTI-BIOME WORLD MAP'}
             </div>
-            <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-              Drag to pan · Pinch or use zoom controls · Tap a raid marker to inspect
+            <div style={{ fontSize: '11px', color: travelMode ? '#fde68a' : '#94a3b8' }}>
+              {travelMode
+                ? 'Click any landmark pin to launch vertically into the sky across the island'
+                : 'Drag to pan · Click any landmark pin for Return / Accompany sky-travel · Tap raids to inspect'}
             </div>
           </div>
 
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {travelMode && onCancelTravelMode && (
+              <button
+                type="button"
+                onClick={onCancelTravelMode}
+                style={{
+                  padding: '6px 11px',
+                  borderRadius: '7px',
+                  border: '1px solid rgba(148, 163, 184, 0.4)',
+                  background: '#1a1b23',
+                  color: '#cbd5e1',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel Cast
+              </button>
+            )}
             <button
               type="button"
               onClick={onSpawnPrototypeRaid}
@@ -293,19 +343,70 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                     );
                   })()}
 
-                {/* Permanent Landmarks */}
-                {LANDMARKS.map((lm) => {
+                {/* Fast-Travel Trajectory Arc Preview */}
+                {activeLandmark &&
+                  (() => {
+                    const dst = worldToMapPoint(
+                      activeLandmark.x,
+                      activeLandmark.z,
+                      MAP_SIZE,
+                      zoom,
+                      pan.x,
+                      pan.z
+                    );
+                    const mx = (playerPt.x + dst.x) * 0.5;
+                    const my = (playerPt.y + dst.y) * 0.5 - Math.hypot(dst.x - playerPt.x, dst.y - playerPt.y) * 0.22;
+                    return (
+                      <path
+                        d={`M ${playerPt.x} ${playerPt.y} Q ${mx} ${my} ${dst.x} ${dst.y}`}
+                        fill="none"
+                        stroke={travelMode ? '#f7c948' : '#38bdf8'}
+                        strokeWidth={travelMode ? 2.2 : 1.5}
+                        strokeDasharray="5 4"
+                        opacity={0.85}
+                      />
+                    );
+                  })()}
+
+                {/* Interactive Multi-Biome Fast-Travel Landmarks (All Unlocked) */}
+                {landmarks.map((lm) => {
                   const pt = worldToMapPoint(lm.x, lm.z, MAP_SIZE, zoom, pan.x, pan.z);
+                  const isSel = activeLandmark?.id === lm.id;
+                  const pinCol = BIOME_COLOR[lm.biome] ?? '#eab338';
                   return (
-                    <g key={lm.name}>
-                      <circle cx={pt.x} cy={pt.y} r={3.5} fill="#cbd5e1" opacity={0.9} />
+                    <g
+                      key={lm.id}
+                      style={{ cursor: 'pointer' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedLandmarkId(lm.id);
+                        if (travelMode && onSelectTravelDestination) {
+                          onSelectTravelDestination(lm, travelMode);
+                        }
+                      }}
+                    >
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={isSel ? 11 : 7.5}
+                        fill={pinCol}
+                        fillOpacity={isSel ? 0.28 : 0.14}
+                        stroke={pinCol}
+                        strokeWidth={isSel ? 2 : 1.1}
+                      />
+                      <polygon
+                        points={`${pt.x},${pt.y - 4.5} ${pt.x + 4.5},${pt.y} ${pt.x},${pt.y + 4.5} ${pt.x - 4.5},${pt.y}`}
+                        fill={pinCol}
+                        stroke="#0f172a"
+                        strokeWidth={1}
+                      />
                       <text
                         x={pt.x}
-                        y={pt.y - 7}
+                        y={pt.y - 10}
                         textAnchor="middle"
-                        fontSize={9}
-                        fontWeight="600"
-                        fill="#cbd5e1"
+                        fontSize={9.5}
+                        fontWeight="700"
+                        fill={isSel ? '#fef08a' : '#f1f5f9'}
                       >
                         {lm.name}
                       </text>
@@ -508,15 +609,127 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Selected Raid + Legend */}
+          {/* Right Column: Fast-Travel Selector + Selected Raid + Legend */}
           <div
             style={{
               flex: '1 1 250px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '12px',
+              gap: '10px',
             }}
           >
+            {/* Fast-Travel Landmark Card */}
+            {activeLandmark && onSelectTravelDestination && (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  background: '#121319',
+                  border: `1.5px solid ${travelMode ? '#eab338' : 'rgba(150, 124, 75, 0.45)'}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '14px', fontWeight: 800, color: '#f5efe2' }}>
+                      {activeLandmark.name}
+                    </div>
+                    <div style={{ fontSize: '11px', color: BIOME_COLOR[activeLandmark.biome] }}>
+                      {activeLandmark.subtitle}
+                    </div>
+                  </div>
+                  <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#cbd5e1' }}>
+                    {computeDistanceMeters(playerPos.x, playerPos.z, activeLandmark.x, activeLandmark.z)}m{' '}
+                    {computeCardinalDirection(playerPos.x, playerPos.z, activeLandmark.x, activeLandmark.z)}
+                  </span>
+                </div>
+
+                {/* Quick landmark chips */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                  {landmarks.map((lm) => {
+                    const active = lm.id === activeLandmark.id;
+                    return (
+                      <button
+                        key={lm.id}
+                        type="button"
+                        onClick={() => setSelectedLandmarkId(lm.id)}
+                        style={{
+                          padding: '3px 7px',
+                          borderRadius: '999px',
+                          border: `1px solid ${active ? '#eab338' : 'rgba(150, 124, 75, 0.3)'}`,
+                          background: active ? '#eab338' : '#1a1b23',
+                          color: active ? '#141210' : '#cbd5e1',
+                          fontSize: '9.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {lm.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {travelMode ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectTravelDestination(activeLandmark, travelMode)}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '6px',
+                      border: '1px solid #f7c948',
+                      background: '#eab338',
+                      color: '#141210',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ✦ Launch {travelMode === 'accompany' ? 'Accompany' : 'Return'} to {activeLandmark.name}
+                  </button>
+                ) : (
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectTravelDestination(activeLandmark, 'return')}
+                      style={{
+                        flex: 1,
+                        padding: '6px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid #f7c948',
+                        background: '#eab338',
+                        color: '#141210',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ✦ Return
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectTravelDestination(activeLandmark, 'accompany')}
+                      style={{
+                        flex: 1,
+                        padding: '6px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid #967c4b',
+                        background: '#1a1b23',
+                        color: '#f5efe2',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ✦ Accompany
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Raid Details Card */}
             <div
               style={{

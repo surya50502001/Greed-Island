@@ -236,6 +236,10 @@ export function Player({
   const hasPrevBladeRef = useRef(false);
   const impactPointRef = useRef(new THREE.Vector3());
   const projVecRef = useRef(new THREE.Vector3());
+  const camLagRef = useRef(new THREE.Vector3());
+  const travelCamDesiredRef = useRef(new THREE.Vector3());
+  const lastTravelArrivalIdRef = useRef<string | null>(null);
+  const prevStateRef = useRef<string>('Idle');
 
   const slashRibbon = useMemo(() => new SwordSlashRibbon(), []);
 
@@ -679,19 +683,25 @@ export function Player({
         modelRef.current.visible = !sample.isTransformedRay;
       }
 
-      // Cinematic aerial follow camera
-      const flyDist = sample.phase === 'Flying' ? 11.5 : 6.8;
-      const desiredCamPos = new THREE.Vector3(
+      // Zero-allocation cinematic aerial follow camera + arrival shockwave trigger
+      if (sample.phase === 'Arriving' && lastTravelArrivalIdRef.current !== activeTravel.eventId) {
+        lastTravelArrivalIdRef.current = activeTravel.eventId;
+        shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.18);
+        vfxRef?.current?.spawnShockwave(ctrl.position, '#fbbf24', 5.8);
+      }
+
+      const flyDist = sample.phase === 'Flying' ? 12.5 : 6.8;
+      travelCamDesiredRef.current.set(
         ctrl.position.x - Math.sin(sample.yaw) * flyDist,
-        ctrl.position.y + (sample.phase === 'Flying' ? 4.2 : 2.6),
+        ctrl.position.y + (sample.phase === 'Flying' ? 4.4 : 2.6),
         ctrl.position.z - Math.cos(sample.yaw) * flyDist
       );
-      camera.position.lerp(desiredCamPos, 1 - Math.exp(-6 * rawDt));
+      camera.position.lerp(travelCamDesiredRef.current, 1 - Math.exp(-7 * rawDt));
       camera.lookAt(ctrl.position.x, ctrl.position.y + 1.0, ctrl.position.z);
       if (camera instanceof THREE.PerspectiveCamera) {
-        const targetFov = sample.phase === 'Flying' ? 74 : 64;
+        const targetFov = sample.phase === 'Flying' ? 76 : 64;
         if (Math.abs(camera.fov - targetFov) > 0.1) {
-          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5 * rawDt));
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5.5 * rawDt));
           camera.updateProjectionMatrix();
         }
       }
@@ -833,8 +843,13 @@ export function Player({
       );
     }
 
-    // Subtle posture layer for flight tilt, landing squash, and hit stagger
+    // Subtle posture layer for flight tilt, dash lean, landing squash, and hit stagger
     // (All 4 sword cuts are driven 100% by the skeletal hierarchy for grounded swordsmanship)
+    if (step.state === 'Dodge' && prevStateRef.current !== 'Dodge') {
+      vfxRef?.current?.spawnShockwave(ctrl.position, '#7dd3fc', 2.6);
+    }
+    prevStateRef.current = step.state;
+
     if (tiltGroupRef.current) {
       let targetTiltX = step.flightTiltX;
       const targetTwistY = 0;
@@ -844,8 +859,10 @@ export function Player({
         targetTiltX = -0.28 * Math.sin(step.hitReactionProgress * Math.PI);
       } else if (step.state === 'Land') {
         targetTiltX = 0.14;
+      } else if (step.state === 'Dodge') {
+        targetTiltX = 0.22;
       } else if (step.state === 'Sprint') {
-        targetTiltX = 0.03;
+        targetTiltX = 0.05;
       }
 
       const postureLerp = 1 - Math.exp(-14 * dt);
@@ -1099,23 +1116,28 @@ export function Player({
       }
     }
 
-    // Over-the-shoulder third-person follow camera (with dynamic sprint FOV & pull-back)
+    // Over-the-shoulder third-person follow camera with smooth velocity follow lag & sprint FOV
     const yaw = camYawRef.current;
     const pitch = camPitchRef.current;
     const isSprintingNow = step.state === 'Sprint' && step.horizSpeed > 8.0;
+    const isDashingNow = step.state === 'Dodge';
     const camDist =
       isFlying && step.horizSpeed > 18
-        ? 4.6
-        : isSprintingNow
-          ? 4.15
-          : 3.7;
+        ? 4.7
+        : isDashingNow
+          ? 4.35
+          : isSprintingNow
+            ? 4.15
+            : 3.7;
     if (camera instanceof THREE.PerspectiveCamera) {
       const targetFov =
         isFlying && step.horizSpeed > 18
-          ? 70
-          : isSprintingNow
-            ? 68
-            : 60;
+          ? 72
+          : isDashingNow
+            ? 71
+            : isSprintingNow
+              ? 68
+              : 60;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8 * rawDt));
         camera.updateProjectionMatrix();
@@ -1125,23 +1147,30 @@ export function Player({
     const rightZ = -Math.sin(yaw);
     const shoulderOffset = 0.58;
 
-    const lookAtY = ctrl.position.y + 1.45;
+    const lagLerp = 1 - Math.exp(-9.5 * rawDt);
+    camLagRef.current.lerp(ctrl.position, lagLerp);
+    // Clamp max follow lag offset so rapid motion never loses character framing
+    const lagDx = THREE.MathUtils.clamp(camLagRef.current.x - ctrl.position.x, -0.55, 0.55);
+    const lagDy = THREE.MathUtils.clamp(camLagRef.current.y - ctrl.position.y, -0.35, 0.35);
+    const lagDz = THREE.MathUtils.clamp(camLagRef.current.z - ctrl.position.z, -0.55, 0.55);
+
+    const lookAtY = ctrl.position.y + 1.45 + lagDy * 0.45;
     camTargetRef.current.set(
-      ctrl.position.x + rightX * (shoulderOffset * 0.65),
+      ctrl.position.x + lagDx * 0.35 + rightX * (shoulderOffset * 0.65),
       lookAtY,
-      ctrl.position.z + rightZ * (shoulderOffset * 0.65)
+      ctrl.position.z + lagDz * 0.35 + rightZ * (shoulderOffset * 0.65)
     );
 
     const horizDist = camDist * Math.cos(pitch);
-    const camX = ctrl.position.x + Math.sin(yaw) * horizDist + rightX * shoulderOffset;
-    const camZ = ctrl.position.z + Math.cos(yaw) * horizDist + rightZ * shoulderOffset;
+    const camX = ctrl.position.x + lagDx * 0.65 + Math.sin(yaw) * horizDist + rightX * shoulderOffset;
+    const camZ = ctrl.position.z + lagDz * 0.65 + Math.cos(yaw) * horizDist + rightZ * shoulderOffset;
     let camY = lookAtY + camDist * Math.sin(pitch);
 
     const terrainUnderCam = getGroundHeight(camX, camZ) + 0.6;
     if (camY < terrainUnderCam) camY = terrainUnderCam;
 
     camPosRef.current.set(camX, camY, camZ);
-    camera.position.lerp(camPosRef.current, 1 - Math.exp(-18 * rawDt));
+    camera.position.lerp(camPosRef.current, 1 - Math.exp(-15 * rawDt));
     if (shakeIntensityRef.current > 0.002) {
       const s = shakeIntensityRef.current;
       camera.position.x += (Math.random() - 0.5) * s;

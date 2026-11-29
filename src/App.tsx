@@ -1,8 +1,13 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
-import { Environment, Lightformer, Sky } from '@react-three/drei';
+import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
-import { CARD_DEFINITIONS, INVISIBILITY_DURATION } from './types/game';
+import { CARD_DEFINITIONS, INVISIBILITY_DURATION, LANDMARKS } from './types/game';
+import {
+  createSkyTravelEvent,
+  getAllTravelLandmarks,
+  TravelLandmark,
+} from './systems/travelSpellSystem';
 import {
   ActiveCardLoadout,
   ActiveCardSlotIndex,
@@ -60,6 +65,7 @@ import {
 } from './core/characterConfig';
 import { CharacterCustomizerModal } from './components/CharacterCustomizerModal';
 import { CinematicPostProcessing } from './systems/CinematicPostProcessing';
+import { WorldAtmosphere } from './systems/WorldAtmosphere';
 import { GatherSpellVFX } from './vfx/GatherSpellVFX';
 import {
   DEFAULT_RAID_SCHEDULER_CONFIG,
@@ -147,6 +153,8 @@ export function App() {
   const isAnyGrimoireOpen = grimoireMode !== 'closed';
   const [spellCastCounter, setSpellCastCounter] = useState(0);
   const [isMapOpen, setIsMapOpen] = useState(false);
+  const [mapTravelMode, setMapTravelMode] = useState<'accompany' | 'return' | null>(null);
+  const allTravelLandmarks = useMemo(() => getAllTravelLandmarks(), []);
   const [isTouchVisible, setIsTouchVisible] = useState(false);
   const [, setPointerLocked] = useState(false);
   const [characterConfig, setCharacterConfig] = useState<CharacterAppearanceConfig>(() =>
@@ -240,7 +248,9 @@ export function App() {
   const [acceptedCompanions, setAcceptedCompanions] = useState<
     Array<{ playerId: string; characterName: string }>
   >([]);
-  const offlineVisitedTownsRef = useRef<Set<string>>(new Set(['starting_plaza']));
+  const offlineVisitedTownsRef = useRef<Set<string>>(
+    new Set(LANDMARKS.map((l) => l.id))
+  );
   const [cardCooldowns, setCardCooldowns] = useState<CardCooldownMap>({});
   const [, setCardMaterials] = useState<Record<string, number>>({});
 
@@ -566,6 +576,50 @@ export function App() {
     []
   );
 
+  const handleSelectMapTravel = useCallback(
+    (landmark: TravelLandmark, cardId: 'accompany' | 'return') => {
+      const def = CARD_DEFINITIONS.find((c) => c.id === cardId);
+      const entry = cardInventory.cards[cardId];
+      const cd = getEffectiveCardCooldown(def, entry?.level ?? 1);
+      setMapTravelMode(null);
+      setIsMapOpen(false);
+      setGrimoireMode('closed');
+
+      if (isMultiplayerActive && signalRRef.current) {
+        void signalRRef.current
+          .activateSpellTravel({
+            cardId,
+            destinationType: 'town',
+            targetId: landmark.id,
+            companionPlayerIds: acceptedCompanions.map((c) => c.playerId),
+          })
+          .then((res) => {
+            if (res.success && cd > 0) {
+              setCardCooldowns((prev) => ({ ...prev, [cardId]: cd }));
+            }
+          });
+      } else {
+        const ev = createSkyTravelEvent(
+          cardId,
+          LOCAL_PLAYER_ID,
+          {
+            x: playerPosRef.current.x,
+            y: playerPosRef.current.y,
+            z: playerPosRef.current.z,
+          },
+          landmark
+        );
+        startOfflineTravel(ev);
+        showCastBanner(`✦ ${cardId === 'accompany' ? 'Accompany' : 'Return'} → ${landmark.name}`);
+        if (cd > 0) {
+          setCardCooldowns((prev) => ({ ...prev, [cardId]: cd }));
+        }
+      }
+      recordUsage(cardId);
+    },
+    [cardInventory, isMultiplayerActive, acceptedCompanions, startOfflineTravel, showCastBanner, recordUsage]
+  );
+
   const handleConfirmSpellTravel = useCallback(
     async (params: {
       cardId: SpellTravelCardId;
@@ -675,7 +729,13 @@ export function App() {
             ? `✦ ${masterDef.name} (Lv.${level} · Power ${power})`
             : `✦ ${masterDef.name} (Lv.${level})`
         );
-      } else if (id === 'accompany' || id === 'magnetic_force' || id === 'return') {
+      } else if (id === 'accompany' || id === 'return') {
+        setGrimoireMode('closed');
+        setMapTravelMode(id === 'accompany' ? 'accompany' : 'return');
+        setIsMapOpen(true);
+        recordUsage(id);
+        return true;
+      } else if (id === 'magnetic_force') {
         setSpellModalError(null);
         setAcceptedCompanions([]);
         setSpellModalCard(id as SpellTravelCardId);
@@ -1146,16 +1206,10 @@ export function App() {
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 0.95,
         }}
-        camera={{ fov: 60, near: 0.1, far: 600, position: [0, 6, 10] }}
+        camera={{ fov: 60, near: 0.1, far: 1800, position: [0, 6, 10] }}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <Sky
-          distance={450000}
-          sunPosition={[95, 36, -50]}
-          inclination={0.46}
-          azimuth={0.25}
-        />
-        <fogExp2 attach="fog" args={['#d9bfa9', 0.0042]} />
+        <WorldAtmosphere playerPosRef={playerPosRef} />
 
         <Environment resolution={256}>
           <Lightformer
@@ -1190,25 +1244,6 @@ export function App() {
             scale={[24, 24, 1]}
           />
         </Environment>
-
-        <ambientLight intensity={0.44} color="#fff1dc" />
-        <hemisphereLight args={['#ffe4c4', '#4d6b47', 0.65]} />
-        <directionalLight
-          castShadow
-          position={[85, 58, 45]}
-          color="#ffd29d"
-          intensity={1.75}
-          shadow-bias={-0.0003}
-          shadow-normalBias={0.03}
-          shadow-mapSize-width={2048}
-          shadow-mapSize-height={2048}
-          shadow-camera-near={10}
-          shadow-camera-far={260}
-          shadow-camera-left={-120}
-          shadow-camera-right={120}
-          shadow-camera-top={120}
-          shadow-camera-bottom={-120}
-        />
 
         <Suspense fallback={null}>
           <World />
@@ -1442,10 +1477,17 @@ export function App() {
         nowSec={raidUiTick}
         selectedRaidId={selectedMapRaidId}
         trackedRaidId={trackedRaidId}
+        travelMode={mapTravelMode}
+        travelLandmarks={allTravelLandmarks}
+        onSelectTravelDestination={handleSelectMapTravel}
+        onCancelTravelMode={() => setMapTravelMode(null)}
         onSelectRaid={setSelectedMapRaidId}
         onTrackRaid={setTrackedRaidId}
         onSpawnPrototypeRaid={() => spawnPrototypeRaid(true)}
-        onClose={() => setIsMapOpen(false)}
+        onClose={() => {
+          setMapTravelMode(null);
+          setIsMapOpen(false);
+        }}
       />
       <RaidRewardModal
         grant={claimedRewardGrant}

@@ -20,10 +20,13 @@ function getRingColor(cardId: SpellTravelEvent['cardId']): string {
   return '#fbbf24';
 }
 
+const SHAFT_ANGLES = [0, 1, 2, 3, 4, 5];
+
 function TravelEventVisual({ event }: { event: SpellTravelEvent }) {
   const launchCircleRef = useRef<THREE.Group>(null);
   const arrivalCircleRef = useRef<THREE.Group>(null);
-  const pillarRef = useRef<THREE.Mesh>(null);
+  const shockwaveRef = useRef<THREE.Mesh>(null);
+  const beamGroupRef = useRef<THREE.Group>(null);
   const color = useMemo(() => getRingColor(event.cardId), [event.cardId]);
 
   useFrame(({ clock }) => {
@@ -33,26 +36,42 @@ function TravelEventVisual({ event }: { event: SpellTravelEvent }) {
     const t = clock.getElapsedTime();
 
     if (launchCircleRef.current) {
-      const showLaunch = phase === 'Preparing' || phase === 'Launching' || phase === 'Transforming';
+      const showLaunch =
+        phase === 'Preparing' || phase === 'Launching' || phase === 'Transforming';
       launchCircleRef.current.visible = showLaunch;
-      launchCircleRef.current.rotation.y = t * 1.8;
-      const s = showLaunch ? 1 + Math.sin(t * 8) * 0.06 : 1;
+      launchCircleRef.current.rotation.y = t * 2.2;
+      const s = showLaunch ? 1 + Math.sin(t * 9) * 0.08 : 1;
       launchCircleRef.current.scale.setScalar(s);
     }
 
     if (arrivalCircleRef.current) {
       const showArrival = phase === 'Descending' || phase === 'Arriving';
       arrivalCircleRef.current.visible = showArrival;
-      arrivalCircleRef.current.rotation.y = -t * 2.2;
+      arrivalCircleRef.current.rotation.y = -t * 2.6;
     }
 
-    if (pillarRef.current) {
-      pillarRef.current.visible = phase === 'Launching' || phase === 'Arriving';
-      pillarRef.current.position.set(
-        phase === 'Arriving' ? event.destinationX : event.originX,
-        (phase === 'Arriving' ? event.destinationY : event.originY) + 8,
-        phase === 'Arriving' ? event.destinationZ : event.originZ
-      );
+    if (shockwaveRef.current) {
+      const showShock = phase === 'Arriving';
+      shockwaveRef.current.visible = showShock;
+      if (showShock) {
+        const descTotal = 320;
+        const p = Math.max(0, Math.min(1, (elapsed - (event.totalDurationMs - descTotal)) / descTotal));
+        const radiusScale = 1 + p * 7.5;
+        shockwaveRef.current.scale.setScalar(radiusScale);
+        const mat = shockwaveRef.current.material as THREE.MeshBasicMaterial;
+        mat.opacity = (1 - p) * 0.92;
+      }
+    }
+
+    if (beamGroupRef.current) {
+      const isLaunch = phase === 'Launching' || phase === 'Transforming';
+      const isArrive = phase === 'Arriving';
+      beamGroupRef.current.visible = isLaunch || isArrive;
+      const baseX = isArrive ? event.destinationX : event.originX;
+      const baseY = isArrive ? event.destinationY : event.originY;
+      const baseZ = isArrive ? event.destinationZ : event.originZ;
+      beamGroupRef.current.position.set(baseX, baseY, baseZ);
+      beamGroupRef.current.rotation.y = t * 1.4;
     }
   });
 
@@ -60,30 +79,36 @@ function TravelEventVisual({ event }: { event: SpellTravelEvent }) {
 
   return (
     <group>
-      {/* Departure Magical Circle */}
+      {/* Departure Magical Rune Circles (matches reference artwork golden rings + rising shafts) */}
       <group
         ref={launchCircleRef}
-        position={[event.originX, event.originY + 0.08, event.originZ]}
+        position={[event.originX, event.originY + 0.1, event.originZ]}
         scale={groupScale}
       >
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[1.6, 1.9, 40]} />
-          <meshBasicMaterial
+          <ringGeometry args={[1.65, 1.98, 48]} />
+          <meshStandardMaterial
             color={color}
+            emissive={color}
+            emissiveIntensity={2.8}
+            toneMapped={false}
             side={THREE.DoubleSide}
             transparent
-            opacity={0.85}
+            opacity={0.94}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
           />
         </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.9, 1.05, 6]} />
-          <meshBasicMaterial
-            color="#ffffff"
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.2, 0]}>
+          <ringGeometry args={[1.15, 1.28, 6]} />
+          <meshStandardMaterial
+            color="#fef9c3"
+            emissive="#fde047"
+            emissiveIntensity={2.6}
+            toneMapped={false}
             side={THREE.DoubleSide}
             transparent
-            opacity={0.75}
+            opacity={0.86}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
           />
@@ -94,36 +119,98 @@ function TravelEventVisual({ event }: { event: SpellTravelEvent }) {
       <group
         ref={arrivalCircleRef}
         visible={false}
-        position={[event.destinationX, event.destinationY + 0.08, event.destinationZ]}
+        position={[event.destinationX, event.destinationY + 0.1, event.destinationZ]}
         scale={groupScale}
       >
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[1.5, 2.0, 40]} />
-          <meshBasicMaterial
+          <ringGeometry args={[1.55, 2.08, 48]} />
+          <meshStandardMaterial
             color={color}
+            emissive={color}
+            emissiveIntensity={2.8}
+            toneMapped={false}
             side={THREE.DoubleSide}
             transparent
-            opacity={0.9}
+            opacity={0.92}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
           />
         </mesh>
       </group>
 
-      {/* Vertical Launch/Arrival Light Pillar */}
-      <mesh ref={pillarRef} visible={false}>
-        <cylinderGeometry args={[0.85, 1.35, 16, 16, 1, true]} />
+      {/* Expanding Landing Ground Shockwave Ring */}
+      <mesh
+        ref={shockwaveRef}
+        visible={false}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[event.destinationX, event.destinationY + 0.14, event.destinationZ]}
+      >
+        <ringGeometry args={[0.8, 1.25, 48]} />
         <meshBasicMaterial
           color={color}
-          transparent
-          opacity={0.28}
+          toneMapped={false}
           side={THREE.DoubleSide}
+          transparent
+          opacity={0.9}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
         />
       </mesh>
 
-      {/* Individual Humanoid Light Rays for every travelling participant */}
+      {/* Sky-Piercing HDR Vertical Beam & 6 Rising Light Shafts */}
+      <group ref={beamGroupRef} visible={false}>
+        <mesh position={[0, 18, 0]}>
+          <planeGeometry args={[1.6, 36]} />
+          <meshStandardMaterial
+            color={color}
+            emissive={color}
+            emissiveIntensity={2.8}
+            toneMapped={false}
+            transparent
+            opacity={0.48}
+            side={THREE.DoubleSide}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </mesh>
+        <mesh position={[0, 18, 0]} rotation={[0, Math.PI / 2, 0]}>
+          <planeGeometry args={[1.6, 36]} />
+          <meshStandardMaterial
+            color="#fef9c3"
+            emissive={color}
+            emissiveIntensity={2.8}
+            toneMapped={false}
+            transparent
+            opacity={0.42}
+            side={THREE.DoubleSide}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </mesh>
+        {SHAFT_ANGLES.map((idx) => {
+          const a = (idx / SHAFT_ANGLES.length) * Math.PI * 2;
+          return (
+            <mesh
+              key={idx}
+              position={[Math.cos(a) * 1.45, 5.5, Math.sin(a) * 1.45]}
+              rotation={[0, -a, 0]}
+            >
+              <planeGeometry args={[0.16, 11]} />
+              <meshBasicMaterial
+                color="#fef9c3"
+                toneMapped={false}
+                transparent
+                opacity={0.82}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          );
+        })}
+      </group>
+
+      {/* Individual HDR Comet Streaks for every travelling participant */}
       {event.participantPlayerIds.map((pid, idx) => (
         <LightRayCharacter
           key={`${event.eventId}-${pid}`}
@@ -170,34 +257,28 @@ function WeaponSummonVisual({
 
   return (
     <group ref={groupRef}>
-      <mesh ref={ring1Ref}>
-        <torusGeometry args={[0.62, 0.025, 8, 32]} />
+      <mesh ref={ring1Ref} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.56, 0.66, 36]} />
         <meshBasicMaterial
           color="#fbbf24"
+          toneMapped={false}
           transparent
-          opacity={0.9}
+          opacity={0.92}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
+          side={THREE.DoubleSide}
         />
       </mesh>
       <mesh ref={ring2Ref}>
-        <torusGeometry args={[0.45, 0.02, 8, 28]} />
+        <ringGeometry args={[0.4, 0.48, 32]} />
         <meshBasicMaterial
           color="#38bdf8"
+          toneMapped={false}
           transparent
-          opacity={0.85}
+          opacity={0.88}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
-        />
-      </mesh>
-      <mesh>
-        <octahedronGeometry args={[0.24, 0]} />
-        <meshBasicMaterial
-          color="#fef08a"
-          transparent
-          opacity={0.75}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
+          side={THREE.DoubleSide}
         />
       </mesh>
     </group>

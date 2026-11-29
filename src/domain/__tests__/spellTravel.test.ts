@@ -7,6 +7,12 @@ import {
 } from '../cards/spellTravel';
 import { CARD_DEFINITIONS } from '../cards/types';
 import { createStarterInventory } from '../cards/rules';
+import {
+  createSkyTravelEvent,
+  getAllTravelLandmarks,
+  getDiscoveredLandmarkIds,
+} from '../../systems/travelSpellSystem';
+import { getGroundHeight } from '../../world/terrain';
 
 describe('Greed Island spell travel & summoning cards', () => {
   it('registers all five spell cards in CARD_DEFINITIONS and gives 1 copy of every card in starter inventory', () => {
@@ -62,5 +68,31 @@ describe('Greed Island spell travel & summoning cards', () => {
     expect(arrived.x).toBeCloseTo(-54);
     expect(arrived.y).toBeCloseTo(2.0);
     expect(arrived.z).toBeCloseTo(-46);
+  });
+
+  it('unlocks all multi-biome landmarks and creates cloud-height Accompany/Return sky travel aligned to terrain', () => {
+    const landmarks = getAllTravelLandmarks();
+    const discovered = getDiscoveredLandmarkIds();
+    expect(landmarks.length).toBeGreaterThanOrEqual(6);
+    expect(discovered.length).toBe(landmarks.length);
+
+    const crystalPeak = landmarks.find((l) => l.id === 'crystal_peak')!;
+    expect(crystalPeak).toBeDefined();
+
+    const ev = createSkyTravelEvent(
+      'accompany',
+      'p1',
+      { x: 0, y: getGroundHeight(0, 0), z: 0 },
+      crystalPeak
+    );
+
+    const mid = evaluateTravelCurve(ev, ev.launchDurationMs + ev.flightDurationMs * 0.5, 0, 1);
+    expect(mid.y).toBeGreaterThan(50);
+    expect(mid.isTransformedRay).toBe(true);
+
+    const end = evaluateTravelCurve(ev, ev.totalDurationMs, 0, 1);
+    expect(end.x).toBeCloseTo(crystalPeak.x);
+    expect(end.z).toBeCloseTo(crystalPeak.z);
+    expect(end.y).toBeCloseTo(getGroundHeight(crystalPeak.x, crystalPeak.z) + 0.08);
   });
 });

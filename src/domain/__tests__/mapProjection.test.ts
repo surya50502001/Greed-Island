@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   computeCardinalDirection,
   computeDistanceMeters,
+  WORLD_MAP_SPAN,
   worldToMapPoint,
   yawToMapRotationDeg,
 } from '../world/mapProjection';
+import { ISLAND_RADIUS, LANDMARKS } from '../world/island';
 
 describe('world map & mini-map projection helpers', () => {
-  it('projects world origin to map center and offsets zoomed coordinates accurately', () => {
+  it('projects world origin to map center and offsets zoomed coordinates accurately across 2.5x island', () => {
+    expect(ISLAND_RADIUS).toBe(340);
+    expect(WORLD_MAP_SPAN).toBeCloseTo(340 * 2.15);
+
     const center = worldToMapPoint(0, 0, 200, 1, 0, 0);
     expect(center).toEqual({ x: 100, y: 100 });
 
@@ -17,6 +22,16 @@ describe('world map & mini-map projection helpers', () => {
     expect(east.y).toBe(100);
     expect(north.x).toBe(100);
     expect(north.y).toBeLessThan(100);
+
+    // Every landmark projects inside the unzoomed world map bounds
+    expect(LANDMARKS.length).toBeGreaterThanOrEqual(6);
+    for (const lm of LANDMARKS) {
+      const pt = worldToMapPoint(lm.x, lm.z, 340, 1, 0, 0);
+      expect(pt.x).toBeGreaterThan(0);
+      expect(pt.x).toBeLessThan(340);
+      expect(pt.y).toBeGreaterThan(0);
+      expect(pt.y).toBeLessThan(340);
+    }
   });
 
   it('converts Three.js character yaw into compass-aligned SVG rotation degrees', () => {

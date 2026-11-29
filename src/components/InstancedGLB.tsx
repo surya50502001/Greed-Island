@@ -8,6 +8,14 @@ export interface InstanceTransform {
   scale?: number | [number, number, number];
 }
 
+export interface WindSwayConfig {
+  amplitude: number;
+  speed?: number;
+}
+
+/** Shared GPU wind/wave clock uniform updated once per frame in WorldAtmosphere (zero allocs). */
+export const sharedWindUniform = { value: 0 };
+
 interface InstancedGLBProps {
   url: string;
   instances: InstanceTransform[];
@@ -15,12 +23,50 @@ interface InstancedGLBProps {
   receiveShadow?: boolean;
   /** Shift geometry base so its bounding box min.y sits at y=0 before instancing */
   groundAtZero?: boolean;
+  /** Optional GPU vertex wind-sway (trees, grass, flowers, bushes) */
+  windSway?: WindSwayConfig;
 }
 
 interface ExtractedPart {
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
   localMatrix: THREE.Matrix4;
+  ownsClonedMaterial: boolean;
+}
+
+function applyWindSwayToMaterial(
+  baseMat: THREE.Material,
+  wind: WindSwayConfig
+): THREE.Material {
+  const cloned = baseMat.clone();
+  const amp = wind.amplitude.toFixed(4);
+  const spd = (wind.speed ?? 1.8).toFixed(2);
+  const spdZ = ((wind.speed ?? 1.8) * 0.85).toFixed(2);
+  const ampZ = (wind.amplitude * 0.65).toFixed(4);
+
+  cloned.customProgramCacheKey = () => `wind_sway_${amp}_${spd}`;
+  cloned.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = sharedWindUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nuniform float uWindTime;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          float swayPhase = instanceMatrix[3][0] * 0.27 + instanceMatrix[3][2] * 0.23;
+        #else
+          float swayPhase = 0.0;
+        #endif
+        float heightFactor = max(0.0, transformed.y);
+        transformed.x += sin(uWindTime * ${spd} + swayPhase) * ${amp} * heightFactor;
+        transformed.z += cos(uWindTime * ${spdZ} + swayPhase * 1.15) * ${ampZ} * heightFactor;`
+      );
+  };
+  cloned.needsUpdate = true;
+  return cloned;
 }
 
 /**
@@ -33,9 +79,12 @@ export function InstancedGLB({
   castShadow = true,
   receiveShadow = true,
   groundAtZero = true,
+  windSway,
 }: InstancedGLBProps) {
   const { scene } = useGLTF(url);
   const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const windAmp = windSway?.amplitude ?? 0;
+  const windSpeed = windSway?.speed ?? 1.8;
 
   const { parts, baseOffsetY } = useMemo(() => {
     const result: ExtractedPart[] = [];
@@ -50,16 +99,31 @@ export function InstancedGLB({
         const localMatrix = new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld);
         const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
         if (mat) {
+          const finalMat =
+            windAmp > 0
+              ? applyWindSwayToMaterial(mat, { amplitude: windAmp, speed: windSpeed })
+              : mat;
           result.push({
             geometry: mesh.geometry,
-            material: mat,
+            material: finalMat,
             localMatrix,
+            ownsClonedMaterial: windAmp > 0,
           });
         }
       }
     });
     return { parts: result, baseOffsetY: offsetY };
-  }, [scene, groundAtZero]);
+  }, [scene, groundAtZero, windAmp, windSpeed]);
+
+  useEffect(() => {
+    return () => {
+      for (const p of parts) {
+        if (p.ownsClonedMaterial) {
+          p.material.dispose();
+        }
+      }
+    };
+  }, [parts]);
 
   useEffect(() => {
     if (instances.length === 0) return;

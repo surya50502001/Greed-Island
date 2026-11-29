@@ -460,7 +460,8 @@ export class CharacterController {
 
       let targetSpeed = 0;
       if (this.dodgeTimer > 0) {
-        targetSpeed = 12.5;
+        const dodgeProgress = 1 - this.dodgeTimer / this.dodgeDuration;
+        targetSpeed = 14.5 - dodgeProgress * 4.0;
       } else if (this.attackTimer > 0) {
         // Reduce translational velocity during sword swing so swings feel grounded
         targetSpeed = hasMoveInput ? 1.8 : 0;
@@ -485,7 +486,13 @@ export class CharacterController {
 
       const targetVx = dodgeDirX * targetSpeed;
       const targetVz = dodgeDirZ * targetSpeed;
-      const accelRate = this.grounded ? (hasMoveInput ? (input.sprint ? 12.5 : 10.5) : 8.5) : 3.5;
+      const accelRate = this.grounded
+        ? this.dodgeTimer > 0
+          ? 20.0
+          : hasMoveInput
+            ? (input.sprint ? 14.5 : 11.5)
+            : 9.2
+        : 3.8;
 
       this.velocity.x = THREE.MathUtils.lerp(
         this.velocity.x,
