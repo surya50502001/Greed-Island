@@ -17,6 +17,15 @@ import {
   createAnimeSlashMaterial,
   createCrescentArcGeometry,
 } from './CombatVFX';
+import { applyEnemyDamage, ENEMY_SPECS } from '../gameplay/combat/HealthSystem';
+import { playSwordHitSound } from '../gameplay/combat/CombatAudio';
+import { CharacterAppearanceConfig } from '../core/characterConfig';
+import {
+  applyAppearanceTints,
+  CharacterBoneSockets,
+  findCharacterBoneSockets,
+  ModularCharacterAttachments,
+} from '../entities/ModularCharacter';
 
 export interface FloatingDamageEvent {
   x: number;
@@ -42,6 +51,7 @@ export interface PlayerCombatBridge {
 
 interface PlayerProps {
   modelUrl?: string;
+  appearanceConfig?: CharacterAppearanceConfig;
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
   enemiesRef: React.MutableRefObject<EnemyEntity[]>;
   isFlying: boolean;
@@ -75,6 +85,7 @@ function pointToSegmentDistXZ(
 
 export function Player({
   modelUrl = DEFAULT_CHARACTER_MODEL_URL,
+  appearanceConfig,
   playerPosRef,
   enemiesRef,
   isFlying,
@@ -121,6 +132,7 @@ export function Player({
   const rightFingersRef = useRef<Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }>>([]);
 
   const [rightHandBone, setRightHandBone] = useState<THREE.Object3D | null>(null);
+  const [boneSockets, setBoneSockets] = useState<CharacterBoneSockets | null>(null);
   const [handInvScale, setHandInvScale] = useState<number>(1);
   const [modelNormScale, setModelNormScale] = useState<number>(1);
   const [modelOffsetY, setModelOffsetY] = useState<number>(0);
@@ -316,6 +328,7 @@ export function Player({
       const relScale = (worldScale.x || 1) / (modelWorldScale.x || 1);
       setHandInvScale(1 / ((relScale || 1) * normScale));
       setRightHandBone(hand);
+    setBoneSockets(findCharacterBoneSockets(scene));
 
       // Collect right-hand finger bones for natural weapon grip curling
       const fingers: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }> = [];
@@ -767,14 +780,30 @@ export function Player({
         const isFinisher = activeStep === 4;
 
         for (const enemy of enemiesRef.current) {
-          if (!enemy.alive || hitEnemiesThisAttackRef.current.has(enemy.id)) continue;
+          if (!enemy.alive || enemy.hp <= 0 || hitEnemiesThisAttackRef.current.has(enemy.id)) {
+            continue;
+          }
+          const stats = ENEMY_SPECS[enemy.species];
           const dx = enemy.position.x - ctrl.position.x;
-          const dy = enemy.position.y - ctrl.position.y;
           const dz = enemy.position.z - ctrl.position.z;
           const dist = Math.hypot(dx, dz);
-          if (Math.abs(dy) >= 3.5) continue;
 
-          // Swept blade collision distance in XZ
+          // Check vertical overlap between swept blade and enemy hitbox height
+          const bladeMinY = Math.min(
+            bladeBaseRef.current.y,
+            bladeTipRef.current.y,
+            hasPrevBladeRef.current ? prevBladeTipRef.current.y : bladeTipRef.current.y
+          );
+          const bladeMaxY = Math.max(
+            bladeBaseRef.current.y,
+            bladeTipRef.current.y,
+            hasPrevBladeRef.current ? prevBladeTipRef.current.y : bladeTipRef.current.y
+          );
+          const enemyMinY = enemy.position.y - 0.25;
+          const enemyMaxY = enemy.position.y + stats.hitboxHeight + 0.35;
+          if (bladeMaxY < enemyMinY || bladeMinY > enemyMaxY) continue;
+
+          // Swept blade-to-hitbox distance in XZ (current blade segment + swept tip/base)
           const currBladeDist = pointToSegmentDistXZ(
             enemy.position.x,
             enemy.position.z,
@@ -793,34 +822,58 @@ export function Player({
               bladeTipRef.current.x,
               bladeTipRef.current.z
             );
-            minBladeDist = Math.min(minBladeDist, sweptTipDist);
+            const sweptMidDist = pointToSegmentDistXZ(
+              enemy.position.x,
+              enemy.position.z,
+              (prevBladeBaseRef.current.x + prevBladeTipRef.current.x) * 0.5,
+              (prevBladeBaseRef.current.z + prevBladeTipRef.current.z) * 0.5,
+              (bladeBaseRef.current.x + bladeTipRef.current.x) * 0.5,
+              (bladeBaseRef.current.z + bladeTipRef.current.z) * 0.5
+            );
+            minBladeDist = Math.min(minBladeDist, sweptTipDist, sweptMidDist);
           }
 
-          // Match visual crescent arc & actual blade reach while preventing hits behind player (except 360° Attack 3)
+          // Match visual crescent arc & actual blade reach without invisible sphere fallback
           const dot = (dx * pFwdX + dz * pFwdZ) / (dist || 1);
-          const inFrontArc = spec.isAoe360 ? dist < spec.reach : (dist < spec.reach && (dot > -0.12 || dist < 1.35));
-          const bladeHit = minBladeDist < (isFinisher ? 2.15 : 1.75);
+          const inFrontArc = spec.isAoe360
+            ? dist < spec.reach + stats.hitboxRadius
+            : dist < spec.reach + stats.hitboxRadius && (dot > -0.15 || dist < 1.2);
+          const bladeTolerance = stats.hitboxRadius + (isFinisher ? 0.65 : 0.48);
+          const bladeHit = minBladeDist <= bladeTolerance;
 
-          if (inFrontArc && (bladeHit || dist < spec.reach * 0.72)) {
+          if (inFrontArc && bladeHit) {
+            const dmgResult = applyEnemyDamage(enemy, spec.damage);
+            if (dmgResult.wasIgnored) continue;
+
             hitEnemiesThisAttackRef.current.add(enemy.id);
-            enemy.hitFlash = isFinisher ? 0.3 : 0.22;
-            enemy.hp = Math.max(0, enemy.hp - spec.damage);
             const invD = 1 / (dist || 1);
-            enemy.knockbackX = dx * invD * spec.knockback;
-            enemy.knockbackZ = dz * invD * spec.knockback;
-            if (enemy.hp <= 0) {
-              enemy.alive = false;
+            const dirX = dx * invD;
+            const dirZ = dz * invD;
+            const staggerDur = isFinisher ? stats.finisherStaggerDuration : stats.staggerDuration;
+
+            enemy.hitFlash = isFinisher ? 0.32 : 0.22;
+            enemy.hitDirX = dirX;
+            enemy.hitDirZ = dirZ;
+            enemy.lastHitWasFinisher = isFinisher;
+            enemy.staggerDuration = staggerDur;
+            enemy.staggerTimer = staggerDur;
+            enemy.attackCooldown = Math.max(enemy.attackCooldown, staggerDur + 0.35);
+            enemy.knockbackX = dirX * spec.knockback;
+            enemy.knockbackZ = dirZ * spec.knockback;
+
+            if (dmgResult.isFatal) {
               enemy.chasing = false;
-              enemy.respawnTimer = 14;
+              enemy.respawnTimer = stats.respawnCooldown;
             }
 
-            // Combat feedback: brief hit-stop, camera shake, pooled sparks, floating damage number
+            // Combat feedback: hit-stop, subtle camera shake, sound, pooled sparks, floating damage number
             hitStopTimerRef.current = Math.max(hitStopTimerRef.current, isFinisher ? 0.068 : 0.03);
-            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.22 : 0.085);
+            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.2 : 0.075);
+            playSwordHitSound(isFinisher);
             vfxRef?.current?.spawnHitImpact(
               enemy.position,
-              dx * invD,
-              dz * invD,
+              dirX,
+              dirZ,
               trailColor,
               isFinisher
             );
@@ -833,7 +886,7 @@ export function Player({
                 onDamageNumber({
                   x: (projVecRef.current.x * 0.5 + 0.5) * 100,
                   y: (-projVecRef.current.y * 0.5 + 0.5) * 100,
-                  amount: spec.damage,
+                  amount: dmgResult.appliedDamage,
                   isFinisher,
                   comboStep: activeStep,
                 });
@@ -917,6 +970,12 @@ export function Player({
     camera.lookAt(camTargetRef.current);
   });
 
+  useEffect(() => {
+    if (appearanceConfig) {
+      applyAppearanceTints(scene, appearanceConfig);
+    }
+  }, [scene, appearanceConfig]);
+
   const isSoldierModel = modelUrl.includes('Soldier.glb');
 
   return (
@@ -933,6 +992,14 @@ export function Player({
       </group>
 
       {rightHandBone && weaponElement && createPortal(weaponElement, rightHandBone)}
+      {boneSockets && appearanceConfig && (
+        <ModularCharacterAttachments
+          sockets={boneSockets}
+          config={appearanceConfig}
+          handInvScale={handInvScale}
+          showStaff={!hasWeapon}
+        />
+      )}
 
       {/* Anime Crescent Melee Slash Trail (GLSL core + additive energy wake) */}
       <mesh

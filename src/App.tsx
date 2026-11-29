@@ -21,6 +21,15 @@ import {
   applyPlayerDamage,
   PLAYER_DAMAGE_COOLDOWN,
 } from './gameplay/combat/HealthSystem';
+import {
+  BASE_MODEL_URLS,
+  CharacterAppearanceConfig,
+  loadCharacterConfig,
+  saveCharacterConfig,
+} from './core/characterConfig';
+import { CharacterCustomizerModal } from './components/CharacterCustomizerModal';
+import { CinematicPostProcessing } from './systems/CinematicPostProcessing';
+import { GatherSpellVFX } from './vfx/GatherSpellVFX';
 
 export function App() {
   const [playerHp, setPlayerHp] = useState(PLAYER_MAX_HP);
@@ -30,6 +39,26 @@ export function App() {
   const [isGrimoireOpen, setIsGrimoireOpen] = useState(false);
   const [isTouchVisible, setIsTouchVisible] = useState(false);
   const [, setPointerLocked] = useState(false);
+  const [characterConfig, setCharacterConfig] = useState<CharacterAppearanceConfig>(() =>
+    loadCharacterConfig()
+  );
+  const [isCustomizerOpen, setIsCustomizerOpen] = useState(true);
+  const [isStartScreen, setIsStartScreen] = useState(true);
+
+  const handleUpdateCharacterConfig = useCallback((next: CharacterAppearanceConfig) => {
+    setCharacterConfig(next);
+    saveCharacterConfig(next);
+  }, []);
+
+  const handleConfirmCustomizer = useCallback(() => {
+    setCharacterConfig((prev) => {
+      const normalized = { ...prev, playerName: prev.playerName.trim() || 'Hunter' };
+      saveCharacterConfig(normalized);
+      return normalized;
+    });
+    setIsCustomizerOpen(false);
+    setIsStartScreen(false);
+  }, []);
 
   
 
@@ -129,6 +158,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (isCustomizerOpen) return;
       if (isDead) {
         if (e.code === 'KeyR') {
           handleRevive();
@@ -143,7 +173,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDead, handleRevive]);
+  }, [isDead, isCustomizerOpen, handleRevive]);
 
   // Invisibility countdown timer
   useEffect(() => {
@@ -174,11 +204,11 @@ export function App() {
       >
         <Sky
           distance={450000}
-          sunPosition={[80, 60, -40]}
-          inclination={0.48}
+          sunPosition={[95, 36, -50]}
+          inclination={0.46}
           azimuth={0.25}
         />
-        <fog attach="fog" args={['#b8ddf2', 95, 310]} />
+        <fogExp2 attach="fog" args={['#d9bfa9', 0.0042]} />
 
         <Environment resolution={256}>
           <Lightformer
@@ -214,12 +244,13 @@ export function App() {
           />
         </Environment>
 
-        <ambientLight intensity={0.46} />
-        <hemisphereLight args={['#d8f3ff', '#6b8e63', 0.68]} />
+        <ambientLight intensity={0.44} color="#fff1dc" />
+        <hemisphereLight args={['#ffe4c4', '#4d6b47', 0.65]} />
         <directionalLight
           castShadow
-          position={[70, 95, 40]}
-          intensity={1.55}
+          position={[85, 58, 45]}
+          color="#ffd29d"
+          intensity={1.75}
           shadow-bias={-0.0003}
           shadow-normalBias={0.03}
           shadow-mapSize-width={2048}
@@ -244,12 +275,14 @@ export function App() {
           />
           <CombatVFX ref={vfxRef} />
           <Player
+            modelUrl={BASE_MODEL_URLS[characterConfig.baseModelId]}
+            appearanceConfig={characterConfig}
             playerPosRef={playerPosRef}
             enemiesRef={enemiesRef}
             isFlying={isFlying}
             hasWeapon={hasWeapon}
             isInvisible={isInvisible}
-            isGrimoireOpen={isGrimoireOpen}
+            isGrimoireOpen={isGrimoireOpen || isCustomizerOpen}
             isDead={isDead}
             combatBridgeRef={combatBridgeRef}
             touchBridgeRef={touchBridgeRef}
@@ -262,6 +295,12 @@ export function App() {
         <Grimoire
           isOpen={isGrimoireOpen && !isDead}
         />
+        <GatherSpellVFX
+          active={isGrimoireOpen && !isDead}
+          originRef={playerPosRef}
+          accentColor={characterConfig.colors.staffOrb}
+        />
+        <CinematicPostProcessing />
       </Canvas>
 
       {isGrimoireOpen && !isDead && (
@@ -275,6 +314,7 @@ export function App() {
         />
       )}
       <HUD
+        playerName={characterConfig.playerName}
         hp={playerHp}
         maxHp={PLAYER_MAX_HP}
         isDead={isDead}
@@ -289,6 +329,17 @@ export function App() {
         comboAttackName={comboState.attackName}
         comboTimer={comboState.timer}
         onRevive={handleRevive}
+        onOpenSettings={() => {
+          setIsStartScreen(false);
+          setIsCustomizerOpen(true);
+        }}
+      />
+      <CharacterCustomizerModal
+        isOpen={isCustomizerOpen}
+        isStartScreen={isStartScreen}
+        config={characterConfig}
+        onChange={handleUpdateCharacterConfig}
+        onConfirm={handleConfirmCustomizer}
       />
       <MobileControls
         touchBridgeRef={touchBridgeRef}

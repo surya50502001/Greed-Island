@@ -7,6 +7,7 @@ export interface ActiveDamageNumber extends FloatingDamageEvent {
 }
 
 interface HUDProps {
+  playerName?: string;
   hp: number;
   maxHp?: number;
   isDead: boolean;
@@ -21,9 +22,11 @@ interface HUDProps {
   comboAttackName?: string;
   comboTimer?: number;
   onRevive: () => void;
+  onOpenSettings?: () => void;
 }
 
 export const HUD: React.FC<HUDProps> = ({
+  playerName = 'Hunter',
   hp,
   maxHp = PLAYER_MAX_HP,
   isDead,
@@ -38,6 +41,7 @@ export const HUD: React.FC<HUDProps> = ({
   comboAttackName = '',
   comboTimer = 0,
   onRevive,
+  onOpenSettings,
 }) => {
   const isInvisible = invisTimer > 0;
   const invisPct = Math.max(0, Math.min(100, (invisTimer / INVISIBILITY_DURATION) * 100));
@@ -68,11 +72,12 @@ export const HUD: React.FC<HUDProps> = ({
           gap: '10px',
         }}
       >
-        {/* Player Health Bar */}
+        {/* Top Row: Player Health Bar + Settings Button */}
+        <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div
           style={{
             alignSelf: 'flex-start',
-            width: '176px',
+            width: '192px',
             padding: '7px 12px',
             borderRadius: '12px',
             background: 'rgba(15, 23, 42, 0.78)',
@@ -93,7 +98,9 @@ export const HUD: React.FC<HUDProps> = ({
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            <span>HP</span>
+            <span style={{ color: '#fde68a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '105px' }}>
+              {playerName}
+            </span>
             <span>
               {hp} / {maxHp}
             </span>
@@ -116,6 +123,28 @@ export const HUD: React.FC<HUDProps> = ({
               }}
             />
           </div>
+        </div>
+        {onOpenSettings && !isDead && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            style={{
+              pointerEvents: 'auto',
+              padding: '7px 12px',
+              borderRadius: '10px',
+              background: 'rgba(15, 23, 42, 0.78)',
+              border: '1px solid rgba(212, 176, 96, 0.4)',
+              color: '#fde68a',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              backdropFilter: 'blur(8px)',
+              marginRight: hideKeyboardHints ? '120px' : '0px',
+            }}
+          >
+            ⚙ Customize
+          </button>
+        )}
         </div>
 
         {/* Active ability pills */}
