@@ -782,13 +782,17 @@ export function Player({
       }
     }
     if (leftFingersRef.current.length > 0) {
+      const b = bookHoldBlendRef.current;
+      const thumbRx = THREE.MathUtils.lerp(-0.18, -0.08, b);
+      const thumbRz = THREE.MathUtils.lerp(0.14, 0.06, b);
+      const fingerRz = THREE.MathUtils.lerp(0.36, 0.12, b);
       for (const f of leftFingersRef.current) {
         f.bone.quaternion.copy(f.restQuat);
         if (f.isThumb) {
-          f.bone.rotateX(-0.18);
-          f.bone.rotateZ(0.14);
+          f.bone.rotateX(thumbRx);
+          f.bone.rotateZ(thumbRz);
         } else {
-          f.bone.rotateZ(0.36);
+          f.bone.rotateZ(fingerRz);
         }
       }
     }
@@ -1179,8 +1183,8 @@ export function Player({
         createPortal(
           <HeldGrimoireBook
             scale={handInvScale * 0.78}
-            position={[-0.065 * handInvScale, -0.026 * handInvScale, 0]}
-            rotation={[Math.PI, 0.22, 0]}
+            position={[-0.048 * handInvScale, -0.024 * handInvScale, 0]}
+            rotation={[Math.PI, Math.PI / 2 - 0.12, 0]}
           />,
           leftHandBone
         )}

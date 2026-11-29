@@ -893,7 +893,17 @@ export function solveLeftArmBookHold(
       scene.updateMatrixWorld(true);
     }
 
-    // Comfortable front-left chest reading position so open Grimoire is cleanly visible
+    // Gently slope left clavicle down & slightly forward before solving 2-bone IK
+    // so the shoulder looks naturally relaxed rather than boxy/T-posed.
+    const relaxedShoulderQ = cInfo
+      ? charDeltaQuaternion(cInfo, 0, 0.06, -0.14)
+      : undefined;
+    if (cInfo && relaxedShoulderQ) {
+      cInfo.bone.quaternion.copy(relaxedShoulderQ);
+      scene.updateMatrixWorld(true);
+    }
+
+    // Natural ~90deg tucked-elbow reading posture at front-left solar plexus / chest
     const ik = solveArmFrame(
       'L',
       scene,
@@ -901,8 +911,8 @@ export function solveLeftArmBookHold(
       isVrm0,
       hipWorldBaseY,
       rigUnitScale,
-      [-0.26, 1.06, 0.34],
-      [-0.38, 0.84, 0.04],
+      [-0.15, 1.08, 0.26],
+      [-0.24, 0.82, -0.06],
       null,
       null
     );
@@ -923,14 +933,14 @@ export function solveLeftArmBookHold(
       hInfo.bone.getWorldQuaternion(handWorldQ).normalize();
 
       const curPalmWorld = new THREE.Vector3(0, -1, 0).applyQuaternion(handWorldQ).normalize();
-      const tgtPalmWorld = charVecToScene([0.12, 0.92, -0.36], isVrm0, new THREE.Vector3()).normalize();
+      const tgtPalmWorld = charVecToScene([0.16, 0.88, -0.44], isVrm0, new THREE.Vector3()).normalize();
       const qAlign = new THREE.Quaternion().setFromUnitVectors(curPalmWorld, tgtPalmWorld);
       const desiredHandWorldQ = qAlign.multiply(handWorldQ).normalize();
       const handQuat = lowerWorldQ.clone().invert().multiply(desiredHandWorldQ).normalize();
 
       result = {
         shoulderBone: cInfo?.bone,
-        shoulderQuat: cInfo?.bindLocalQuat.clone(),
+        shoulderQuat: relaxedShoulderQ,
         upperArmBone: uInfo.bone,
         lowerArmBone: lInfo.bone,
         handBone: hInfo.bone,

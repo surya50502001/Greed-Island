@@ -167,6 +167,12 @@ describe('VRM animation & dual-arm IK verification', () => {
     expect(pElbowL.z).toBeGreaterThan(pHandL.z + 0.05); // left elbow behind left wrist
     expect(pElbowR.z).toBeGreaterThan(pHandR.z + 0.05); // right elbow behind right wrist
 
+    // Record T-pose shoulder height to verify the book-hold pose relaxes (slopes down) the shoulder
+    mixer.stopAllAction();
+    vrm.scene.updateMatrixWorld(true);
+    const tPoseShoulderLocal = new THREE.Vector3();
+    shoulderL.getWorldPosition(tPoseShoulderLocal);
+
     // Also verify [G] left-hand open-Grimoire hold pose WHILE mounted under a Math.PI-rotated,
     // translated & scaled parent (mirroring Player.tsx modelRef + groupRef) AND Mixamo Idle active
     const parentGroup = new THREE.Group();
@@ -206,11 +212,42 @@ describe('VRM animation & dual-arm IK verification', () => {
       vrm.scene.worldToLocal(bookShoulderLocal);
       vrm.scene.worldToLocal(bookElbowLocal);
       vrm.scene.worldToLocal(bookHandLocal);
-      expect(bookHandLocal.x).toBeLessThan(-0.14); // strictly on character's LEFT side, never crossed to right
-      expect(bookHandLocal.y).toBeGreaterThan(0.95);
-      expect(bookHandLocal.y).toBeLessThan(1.22); // chest/solar-plexus height, never cheek/ear!
-      expect(bookHandLocal.z).toBeLessThan(-0.2); // in front of torso (VRM -Z forward)
-      expect(bookElbowLocal.y).toBeLessThan(bookShoulderLocal.y - 0.12);
+
+      // 1. Left shoulder slopes slightly down vs T-pose (no raised boxy shrug)
+      expect(bookShoulderLocal.y).toBeLessThan(tPoseShoulderLocal.y);
+      // 2. Left elbow tucks naturally beside the ribcage
+      expect(bookElbowLocal.x).toBeGreaterThan(-0.30);
+      expect(bookElbowLocal.x).toBeLessThan(-0.14);
+      expect(bookElbowLocal.y).toBeLessThan(bookShoulderLocal.y - 0.18);
+      // 3. Natural elbow flexion angle (~55°–120° between upper arm and forearm)
+      const upperVec = bookShoulderLocal.clone().sub(bookElbowLocal).normalize();
+      const forearmVec = bookHandLocal.clone().sub(bookElbowLocal).normalize();
+      const elbowBendDeg = THREE.MathUtils.radToDeg(upperVec.angleTo(forearmVec));
+      expect(elbowBendDeg).toBeGreaterThan(55);
+      expect(elbowBendDeg).toBeLessThan(120);
+      // 4. Hand sits in front-left chest/solar-plexus region
+      expect(bookHandLocal.x).toBeGreaterThan(-0.22);
+      expect(bookHandLocal.x).toBeLessThan(-0.08);
+      expect(bookHandLocal.y).toBeGreaterThan(0.98);
+      expect(bookHandLocal.y).toBeLessThan(1.18);
+      expect(bookHandLocal.z).toBeLessThan(-0.18);
+
+      // 5. Book open pages (+Y local) tilt UP & back toward character (+Z in VRM -Z-forward),
+      //    and spine (+Z local) aligns front-to-back rather than 90° sideways
+      const handWorldQ = new THREE.Quaternion();
+      const sceneWorldQ = new THREE.Quaternion();
+      bookPose.handBone.getWorldQuaternion(handWorldQ);
+      vrm.scene.getWorldQuaternion(sceneWorldQ);
+      const handInModelQ = sceneWorldQ.invert().multiply(handWorldQ);
+      const bookOffsetQ = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(Math.PI, Math.PI / 2 - 0.12, 0)
+      );
+      const bookInModelQ = handInModelQ.multiply(bookOffsetQ);
+      const pagesNormal = new THREE.Vector3(0, 1, 0).applyQuaternion(bookInModelQ).normalize();
+      const spineDir = new THREE.Vector3(0, 0, 1).applyQuaternion(bookInModelQ).normalize();
+      expect(pagesNormal.y).toBeGreaterThan(0.7);
+      expect(pagesNormal.z).toBeGreaterThan(0.15);
+      expect(Math.abs(spineDir.z)).toBeGreaterThan(0.55);
     }
     parentGroup.remove(vrm.scene);
   });
