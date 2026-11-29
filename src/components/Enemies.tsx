@@ -5,11 +5,11 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ISLAND_RADIUS } from '../types/game';
 import { getGroundHeight, getTerrainHeight } from '../world/terrain';
-import { ENEMY_ATTACK_DAMAGE, ENEMY_MAX_HP } from '../gameplay/combat/HealthSystem';
+import { ENEMY_SPECS, EnemySpecies } from '../gameplay/combat/HealthSystem';
 
 export interface EnemyEntity {
   id: string;
-  species: 'wolf' | 'spider';
+  species: EnemySpecies;
   home: THREE.Vector3;
   position: THREE.Vector3;
   patrolTarget: THREE.Vector3;
@@ -20,6 +20,12 @@ export interface EnemyEntity {
   respawnTimer: number;
   chasing: boolean;
   hitFlash: number;
+  hitInvulnTimer: number;
+  staggerTimer: number;
+  staggerDuration: number;
+  hitDirX: number;
+  hitDirZ: number;
+  lastHitWasFinisher: boolean;
   yaw: number;
   attackCooldown: number;
   knockbackX: number;
@@ -27,7 +33,7 @@ export interface EnemyEntity {
 }
 
 export function createInitialEnemies(): EnemyEntity[] {
-  const spawns: Array<[number, number, number, 'wolf' | 'spider']> = [
+  const spawns: Array<[number, number, number, EnemySpecies]> = [
     [-38, -32, 12, 'spider'],
     [-64, -36, 10, 'wolf'],
     [-46, -60, 11, 'spider'],
@@ -41,6 +47,7 @@ export function createInitialEnemies(): EnemyEntity[] {
   return spawns.map(([x, z, radius, species], idx) => {
     const y = getTerrainHeight(x, z);
     const home = new THREE.Vector3(x, y, z);
+    const stats = ENEMY_SPECS[species];
     return {
       id: `enemy-${idx}`,
       species,
@@ -48,12 +55,18 @@ export function createInitialEnemies(): EnemyEntity[] {
       position: home.clone(),
       patrolTarget: new THREE.Vector3(x + radius * 0.6, y, z + radius * 0.4),
       patrolRadius: radius,
-      hp: ENEMY_MAX_HP,
-      maxHp: ENEMY_MAX_HP,
+      hp: stats.maxHp,
+      maxHp: stats.maxHp,
       alive: true,
       respawnTimer: 0,
       chasing: false,
       hitFlash: 0,
+      hitInvulnTimer: 0,
+      staggerTimer: 0,
+      staggerDuration: 0.4,
+      hitDirX: 0,
+      hitDirZ: 1,
+      lastHitWasFinisher: false,
       yaw: 0,
       attackCooldown: 0,
       knockbackX: 0,
@@ -145,7 +158,7 @@ function EnemyCreature({ enemy }: { enemy: EnemyEntity }) {
     prevAttackCooldownRef.current = enemy.attackCooldown;
 
     if (enemy.hp < prevHpRef.current && enemy.alive) {
-      hitAnimTimerRef.current = 0.35;
+      hitAnimTimerRef.current = enemy.staggerDuration || 0.4;
     }
     prevHpRef.current = enemy.hp;
 
@@ -173,14 +186,40 @@ function EnemyCreature({ enemy }: { enemy: EnemyEntity }) {
     smoothYawRef.current += diff * Math.min(1, 10 * dt);
     g.rotation.y = smoothYawRef.current;
     if (modelWrapRef.current) {
-      const recoil =
-        enemy.species === 'spider' && hitAnimTimerRef.current > 0
-          ? -0.34 * Math.sin((hitAnimTimerRef.current / 0.35) * Math.PI)
-          : 0;
+      // Directional stagger recoil relative to the enemy's facing yaw
+      let recoilPitch = 0;
+      let recoilRoll = 0;
+      let squashY = 1;
+      if (enemy.staggerTimer > 0 && enemy.staggerDuration > 0 && enemy.alive) {
+        const p = 1 - enemy.staggerTimer / enemy.staggerDuration;
+        // Sharp snap back, smooth recovery
+        const wave = Math.sin(Math.pow(p, 0.65) * Math.PI);
+        const amp = enemy.lastHitWasFinisher ? 0.56 : 0.34;
+        const fwdX = Math.sin(smoothYawRef.current);
+        const fwdZ = Math.cos(smoothYawRef.current);
+        const rightX = Math.cos(smoothYawRef.current);
+        const rightZ = -Math.sin(smoothYawRef.current);
+        const hitFwd = enemy.hitDirX * fwdX + enemy.hitDirZ * fwdZ;
+        const hitRight = enemy.hitDirX * rightX + enemy.hitDirZ * rightZ;
+        recoilPitch = hitFwd * amp * wave;
+        recoilRoll = -hitRight * amp * 0.85 * wave;
+        squashY = 1 - (enemy.lastHitWasFinisher ? 0.16 : 0.08) * wave;
+      }
+      const lerpAmt = 1 - Math.exp(-18 * dt);
       modelWrapRef.current.rotation.x = THREE.MathUtils.lerp(
         modelWrapRef.current.rotation.x,
-        recoil,
-        1 - Math.exp(-16 * dt)
+        recoilPitch,
+        lerpAmt
+      );
+      modelWrapRef.current.rotation.z = THREE.MathUtils.lerp(
+        modelWrapRef.current.rotation.z,
+        recoilRoll,
+        lerpAmt
+      );
+      modelWrapRef.current.scale.y = THREE.MathUtils.lerp(
+        modelWrapRef.current.scale.y,
+        normScale * squashY,
+        lerpAmt
       );
     }
 
@@ -310,6 +349,10 @@ export function Enemies({
           enemy.hp = enemy.maxHp;
           enemy.chasing = false;
           enemy.hitFlash = 0;
+          enemy.hitInvulnTimer = 0;
+          enemy.staggerTimer = 0;
+          enemy.attackCooldown = 0;
+          enemy.lastHitWasFinisher = false;
           enemy.knockbackX = 0;
           enemy.knockbackZ = 0;
           enemy.position.copy(enemy.home);
@@ -317,8 +360,16 @@ export function Enemies({
         continue;
       }
 
+      const stats = ENEMY_SPECS[enemy.species];
+
       if (enemy.hitFlash > 0) {
         enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
+      }
+      if (enemy.hitInvulnTimer > 0) {
+        enemy.hitInvulnTimer = Math.max(0, enemy.hitInvulnTimer - dt);
+      }
+      if (enemy.staggerTimer > 0) {
+        enemy.staggerTimer = Math.max(0, enemy.staggerTimer - dt);
       }
 
       // Apply & decay knockback impulse, clamped within island bounds
@@ -343,7 +394,7 @@ export function Enemies({
       );
       const verticalDiff = Math.abs(playerPos.y - enemy.position.y);
 
-      const aggroRange = 17;
+      const aggroRange = stats.aggroRange;
       const maxAggroHeight = isFlying ? 2.4 : 4.5;
       if (!isPlayerDead && !isInvisible && distToPlayer < aggroRange && verticalDiff < maxAggroHeight) {
         enemy.chasing = true;
@@ -363,10 +414,13 @@ export function Enemies({
       const meleeHitRange = 1.35;
       const maxMeleeHeight = 1.65;
 
-      if (enemy.chasing) {
+      // Staggered enemies cannot chase or attack until stagger recovers
+      if (enemy.staggerTimer > 0) {
+        // AI paused during stagger
+      } else if (enemy.chasing) {
         if (distToTarget > meleeStopRange) {
           tempVec.current.normalize();
-          const speed = 5.4;
+          const speed = stats.moveSpeed;
           enemy.position.x += tempVec.current.x * speed * dt;
           enemy.position.z += tempVec.current.z * speed * dt;
           enemy.yaw = Math.atan2(tempVec.current.x, tempVec.current.z);
@@ -377,7 +431,7 @@ export function Enemies({
           !isPlayerDead
         ) {
           enemy.attackCooldown = 1.4;
-          onPlayerHit?.(ENEMY_ATTACK_DAMAGE, enemy.id);
+          onPlayerHit?.(stats.attackDamage, enemy.id);
         }
       } else {
         if (distToTarget < 1.2) {
