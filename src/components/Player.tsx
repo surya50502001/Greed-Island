@@ -6,7 +6,12 @@ import { getGroundHeight } from '../world/terrain';
 import { EnemyEntity } from './Enemies';
 import { CharacterController, COMBO_SPECS, ActiveComboStep } from '../gameplay/character/CharacterController';
 import { CharacterAnimationController } from '../gameplay/character/CharacterAnimationController';
-import { buildAdventurerAnimationClips } from '../gameplay/character/HumanAnimationClips';
+import {
+  buildAdventurerAnimationClips,
+  computeLeftArmBookHoldPose,
+  LeftArmBookHoldPose,
+} from '../gameplay/character/HumanAnimationClips';
+import { HeldGrimoireBook } from '../entities/HeldGrimoireBook';
 import { retargetMixamoToVrm } from '../gameplay/character/VrmMixamoRetargeter';
 import {
   DEFAULT_CHARACTER_MODEL_URL,
@@ -202,8 +207,11 @@ export function Player({
   const footClearanceRef = useRef<number>(0.06);
   const rightFingersRef = useRef<Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }>>([]);
   const leftFingersRef = useRef<Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }>>([]);
+  const leftArmBookPoseRef = useRef<LeftArmBookHoldPose | null>(null);
+  const bookHoldBlendRef = useRef(0);
 
   const [rightHandBone, setRightHandBone] = useState<THREE.Object3D | null>(null);
+  const [leftHandBone, setLeftHandBone] = useState<THREE.Object3D | null>(null);
   const [boneSockets, setBoneSockets] = useState<CharacterBoneSockets | null>(null);
   const [handInvScale, setHandInvScale] = useState<number>(1);
   const [modelNormScale, setModelNormScale] = useState<number>(1);
@@ -399,6 +407,8 @@ export function Player({
     }
 
     if (leftHand) {
+      setLeftHandBone(leftHand);
+      leftArmBookPoseRef.current = computeLeftArmBookHoldPose(scene);
       const fingersL: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }> = [];
       (leftHand as THREE.Object3D).traverse((child) => {
         if (child === leftHand) return;
@@ -730,6 +740,22 @@ export function Player({
     animControllerRef.current.update(step.state, step.horizSpeed, actions);
     mixer.update(dt);
 
+    // Smoothly raise left hand holding open 3D Grimoire whenever [G] dock/book is open
+    const wantsBookHold = (isRadialOpen || isGrimoireOpen) && step.comboStep === 0;
+    const bookTarget = wantsBookHold ? 1 : 0;
+    bookHoldBlendRef.current = THREE.MathUtils.lerp(
+      bookHoldBlendRef.current,
+      bookTarget,
+      1 - Math.exp(-14 * rawDt)
+    );
+    const bookPose = leftArmBookPoseRef.current;
+    if (bookPose && bookHoldBlendRef.current > 0.01) {
+      const b = bookHoldBlendRef.current;
+      bookPose.upperArmBone.quaternion.slerp(bookPose.upperQuat, b);
+      bookPose.lowerArmBone.quaternion.slerp(bookPose.lowerQuat, b);
+      bookPose.handBone.quaternion.slerp(bookPose.handQuat, b);
+    }
+
     // Natural finger curl: relaxed open curve when empty-handed, firm grip around sword when summoned
     if (rightFingersRef.current.length > 0) {
       for (const f of rightFingersRef.current) {
@@ -799,20 +825,14 @@ export function Player({
       );
     }
 
-    // Subtle posture layer for flight tilt, landing squash, hit stagger, & Attack 3 world-yaw spin
-    // (Attack 1, 2, 4 body mechanics are driven 100% by the skeletal hierarchy to avoid rigid puppet twisting)
+    // Subtle posture layer for flight tilt, landing squash, and hit stagger
+    // (All 4 sword cuts are driven 100% by the skeletal hierarchy for grounded swordsmanship)
     if (tiltGroupRef.current) {
       let targetTiltX = step.flightTiltX;
-      let targetTwistY = 0;
-      let targetRollZ = step.flightRollZ;
-      let instantSpinY: number | null = null;
+      const targetTwistY = 0;
+      const targetRollZ = step.flightRollZ;
 
-      if (step.comboStep === 3) {
-        const p = step.attackProgress;
-        const spinP = Math.max(0, Math.min(1, (p - 0.14) / 0.56));
-        const eased = spinP < 0.5 ? 2 * spinP * spinP : 1 - Math.pow(-2 * spinP + 2, 2) / 2;
-        instantSpinY = eased * Math.PI * 2;
-      } else if (step.state === 'HitReaction') {
+      if (step.state === 'HitReaction') {
         targetTiltX = -0.28 * Math.sin(step.hitReactionProgress * Math.PI);
       } else if (step.state === 'Land') {
         targetTiltX = 0.14;
@@ -826,10 +846,11 @@ export function Player({
         targetTiltX,
         postureLerp
       );
-      tiltGroupRef.current.rotation.y =
-        instantSpinY !== null
-          ? instantSpinY
-          : THREE.MathUtils.lerp(tiltGroupRef.current.rotation.y, targetTwistY, postureLerp);
+      tiltGroupRef.current.rotation.y = THREE.MathUtils.lerp(
+        tiltGroupRef.current.rotation.y,
+        targetTwistY,
+        postureLerp
+      );
       tiltGroupRef.current.rotation.z = THREE.MathUtils.lerp(
         tiltGroupRef.current.rotation.z,
         targetRollZ,
@@ -1150,6 +1171,15 @@ export function Player({
       </group>
 
       {rightHandBone && weaponElement && createPortal(weaponElement, rightHandBone)}
+      {leftHandBone && (isRadialOpen || isGrimoireOpen) &&
+        createPortal(
+          <HeldGrimoireBook
+            scale={handInvScale}
+            position={[-0.065 * handInvScale, -0.042 * handInvScale, -0.01 * handInvScale]}
+            rotation={[Math.PI, 0, 0]}
+          />,
+          leftHandBone
+        )}
       {boneSockets && appearanceConfig && (
         <ModularCharacterAttachments
           sockets={boneSockets}

@@ -1123,7 +1123,7 @@ export function GrimoireOverlay({
                 }}
                 onClick={onSwitchToDial}
               >
-                ✦ Combat Dial{' '}
+                ✦ Quick Dock{' '}
                 <span
                   style={{
                     marginLeft: '4px',

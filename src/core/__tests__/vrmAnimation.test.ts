@@ -5,7 +5,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as THREE from 'three';
 import { retargetMixamoToVrm } from '../../gameplay/character/VrmMixamoRetargeter';
-import { buildAdventurerAnimationClips } from '../../gameplay/character/HumanAnimationClips';
+import {
+  buildAdventurerAnimationClips,
+  computeLeftArmBookHoldPose,
+} from '../../gameplay/character/HumanAnimationClips';
 
 const getCwd = (): string =>
   (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
@@ -163,5 +166,20 @@ describe('VRM animation & dual-arm IK verification', () => {
     expect(pHandL.y).toBeLessThan(pShoulderL.y);
     expect(pElbowL.z).toBeGreaterThan(pHandL.z + 0.05); // left elbow behind left wrist
     expect(pElbowR.z).toBeGreaterThan(pHandR.z + 0.05); // right elbow behind right wrist
+
+    // Also verify [G] left-hand open-Grimoire hold pose raises palm to chest-front
+    mixer.stopAllAction();
+    const bookPose = computeLeftArmBookHoldPose(vrm.scene);
+    expect(bookPose).not.toBeNull();
+    if (bookPose) {
+      bookPose.upperArmBone.quaternion.copy(bookPose.upperQuat);
+      bookPose.lowerArmBone.quaternion.copy(bookPose.lowerQuat);
+      bookPose.handBone.quaternion.copy(bookPose.handQuat);
+      vrm.scene.updateMatrixWorld(true);
+      const bookHandPos = new THREE.Vector3();
+      bookPose.handBone.getWorldPosition(bookHandPos);
+      expect(bookHandPos.y).toBeGreaterThan(0.95);
+      expect(bookHandPos.z).toBeLessThan(-0.15); // in front of torso (VRM -Z forward)
+    }
   });
 });

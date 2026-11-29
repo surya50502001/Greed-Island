@@ -398,20 +398,20 @@ export function buildSwordComboClips(
 ): THREE.AnimationClip[] {
   void _armDown;
 
-  // Balanced athletic swordsman guard stance
+  // Balanced realistic middle guard (Chudan-no-kamae inspired)
   const readyStance = (breath = 0): SwordPoseKeyframe => ({
     time: 0,
-    hipsOffsetY: -0.04 + breath * 0.015,
-    wristTarget: [0.27, 1.04 + breath * 0.02, 0.34],
-    elbowPole: [0.46, 0.88, -0.08],
-    bladeDir: [0.16, 0.72, 0.68],
-    leftWristTarget: [-0.26, 1.04 + breath * 0.015, 0.28],
-    leftElbowPole: [-0.42, 0.88, -0.14],
+    hipsOffsetY: -0.04 + breath * 0.014,
+    wristTarget: [0.16, 1.02 + breath * 0.018, 0.42],
+    elbowPole: [0.38, 0.86, -0.08],
+    bladeDir: [-0.14, 0.56, 0.82],
+    leftWristTarget: [-0.18, 1.02 + breath * 0.015, 0.34],
+    leftElbowPole: [-0.38, 0.86, -0.14],
     pose: {
-      Hips: [0.05, -0.22, 0],
-      Torso: [0.07 + breath * 0.02, 0.1, 0],
-      MidTorso: [0.04, 0.08, 0],
-      Chest: [0.04, 0.1, 0],
+      Hips: [0.05, -0.18, 0],
+      Torso: [0.07 + breath * 0.02, 0.08, 0],
+      MidTorso: [0.04, 0.06, 0],
+      Chest: [0.04, 0.08, 0],
       Head: [-0.04, -0.04, 0],
       'Clavicle.R': [0, 0.06, 0.04],
       'Clavicle.L': [0, -0.04, -0.04],
@@ -605,91 +605,91 @@ export function buildSwordComboClips(
 
   const attack2Clip = buildIKSwordClip('Attack2', 0.42, attack2Keyframes, scene, bindMap);
 
-  // ATTACK 3 — Spinning Crescent (0.54s)
-  // Tucked left counterbalance + extended horizontal 360° sweep
+  // ATTACK 3 — Do-giri (Grounded Horizontal Rib/Waist Cleave, 0.54s)
+  // Wide right chamber -> grounded stepping hip/torso torque horizontal slash across front -> crisp brake recovery
   const attack3Keyframes: SwordPoseKeyframe[] = [
     {
       time: 0,
-      hipsOffsetY: -0.075,
-      wristTarget: [0.44, 1.02, -0.08],
-      elbowPole: [0.52, 0.88, -0.26],
-      bladeDir: [0.65, 0.08, -0.74],
-      leftWristTarget: [-0.14, 1.06, 0.32],
-      leftElbowPole: [-0.38, 0.88, -0.1],
-      pose: {
-        Hips: [0.1, -0.26, 0],
-        Torso: [0.1, -0.16, 0],
-        MidTorso: [0.07, -0.14, 0],
-        Chest: [0.07, -0.16, 0],
-        Head: [0.02, 0.22, 0],
-        'Clavicle.R': [0, -0.12, 0.06],
-        'UpperLeg.L': [-0.4, 0.06, 0.08],
-        'LowerLeg.L': [0.66, 0, 0],
-        'UpperLeg.R': [0.3, -0.12, -0.08],
-        'LowerLeg.R': [0.48, 0, 0],
-      },
-    },
-    {
-      time: 0.13,
-      hipsOffsetY: -0.085,
-      wristTarget: [0.46, 1.12, 0.36],
-      elbowPole: [0.48, 0.96, -0.12],
-      bladeDir: [0.78, 0.04, 0.62],
-      leftWristTarget: [-0.18, 1.12, 0.28],
-      leftElbowPole: [-0.42, 0.94, -0.12],
-      pose: {
-        Hips: [0.11, 0.08, 0],
-        Torso: [0.14, 0.16, -0.06],
-        MidTorso: [0.09, 0.12, 0],
-        Chest: [0.09, 0.16, 0],
-        Head: [0.02, -0.1, 0],
-        'Clavicle.R': [0, 0.06, 0.04],
-        'UpperLeg.L': [-0.36, 0.08, 0.08],
-        'LowerLeg.L': [0.58, 0, 0],
-        'UpperLeg.R': [0.14, -0.16, -0.1],
-        'LowerLeg.R': [0.76, 0, 0],
-      },
-    },
-    {
-      time: 0.29,
       hipsOffsetY: -0.065,
-      wristTarget: [0.22, 1.16, 0.54],
-      elbowPole: [0.48, 1.0, 0.06],
-      bladeDir: [0.34, 0.02, 0.94],
-      leftWristTarget: [-0.22, 1.14, 0.22],
-      leftElbowPole: [-0.44, 0.96, -0.16],
+      wristTarget: [0.48, 1.06, 0.02],
+      elbowPole: [0.56, 0.9, -0.24],
+      bladeDir: [0.84, 0.06, -0.54],
+      leftWristTarget: [-0.12, 1.04, 0.34],
+      leftElbowPole: [-0.36, 0.86, -0.1],
       pose: {
-        Hips: [0.11, 0.22, 0],
-        Torso: [0.14, 0.22, -0.06],
+        Hips: [0.08, -0.44, 0],
+        Torso: [0.08, -0.26, 0],
+        MidTorso: [0.06, -0.2, 0],
+        Chest: [0.06, -0.22, 0],
+        Head: [0.02, 0.38, 0],
+        'Clavicle.R': [0, -0.16, 0.08],
+        'UpperLeg.L': [-0.38, 0.08, 0.08],
+        'LowerLeg.L': [0.62, 0, 0],
+        'UpperLeg.R': [0.3, -0.14, -0.08],
+        'LowerLeg.R': [0.44, 0, 0],
+      },
+    },
+    {
+      time: 0.14,
+      hipsOffsetY: -0.085,
+      wristTarget: [0.4, 1.06, 0.44],
+      elbowPole: [0.52, 0.9, -0.08],
+      bladeDir: [0.64, 0.02, 0.77],
+      leftWristTarget: [-0.26, 1.02, 0.22],
+      leftElbowPole: [-0.44, 0.9, -0.18],
+      pose: {
+        Hips: [0.1, 0.04, 0],
+        Torso: [0.12, 0.08, -0.04],
+        MidTorso: [0.08, 0.06, 0],
+        Chest: [0.08, 0.08, 0],
+        Head: [0.02, -0.06, 0],
+        'Clavicle.R': [0, 0.08, 0.04],
+        'UpperLeg.L': [-0.46, 0.06, 0.08],
+        'LowerLeg.L': [0.72, 0, 0],
+        'UpperLeg.R': [0.36, -0.14, -0.08],
+        'LowerLeg.R': [0.34, 0, 0],
+      },
+    },
+    {
+      time: 0.28,
+      hipsOffsetY: -0.075,
+      wristTarget: [0.06, 1.05, 0.58],
+      elbowPole: [0.42, 0.9, 0.12],
+      bladeDir: [-0.14, 0.02, 0.99],
+      leftWristTarget: [-0.36, 0.98, -0.06],
+      leftElbowPole: [-0.46, 0.92, -0.26],
+      pose: {
+        Hips: [0.1, 0.28, 0],
+        Torso: [0.12, 0.22, -0.04],
         MidTorso: [0.09, 0.18, 0],
         Chest: [0.09, 0.22, 0],
-        Head: [0.02, -0.18, 0],
-        'Clavicle.R': [0, 0.14, -0.02],
-        'UpperLeg.L': [-0.32, 0.1, 0.08],
-        'LowerLeg.L': [0.52, 0, 0],
-        'UpperLeg.R': [-0.12, -0.12, -0.1],
-        'LowerLeg.R': [0.82, 0, 0],
+        Head: [0.02, -0.26, 0],
+        'Clavicle.R': [0, 0.18, -0.02],
+        'UpperLeg.L': [-0.5, 0.06, 0.08],
+        'LowerLeg.L': [0.78, 0, 0],
+        'UpperLeg.R': [0.4, -0.14, -0.08],
+        'LowerLeg.R': [0.3, 0, 0],
       },
     },
     {
-      time: 0.41,
+      time: 0.39,
       hipsOffsetY: -0.07,
-      wristTarget: [-0.22, 1.12, 0.46],
-      elbowPole: [0.24, 0.92, 0.08],
-      bladeDir: [-0.74, -0.04, 0.67],
-      leftWristTarget: [-0.34, 1.0, -0.08],
-      leftElbowPole: [-0.46, 0.92, -0.24],
+      wristTarget: [-0.32, 1.04, 0.42],
+      elbowPole: [0.18, 0.88, 0.14],
+      bladeDir: [-0.88, 0.04, 0.47],
+      leftWristTarget: [-0.4, 0.94, -0.18],
+      leftElbowPole: [-0.48, 0.92, -0.32],
       pose: {
-        Hips: [0.08, 0.26, 0],
-        Torso: [0.1, 0.18, 0],
-        MidTorso: [0.08, 0.16, 0],
-        Chest: [0.08, 0.18, 0],
-        Head: [0.02, -0.22, 0],
-        'Clavicle.R': [0, 0.16, -0.04],
-        'UpperLeg.L': [-0.34, 0.08, 0.08],
-        'LowerLeg.L': [0.56, 0, 0],
-        'UpperLeg.R': [0.28, -0.16, -0.08],
-        'LowerLeg.R': [0.4, 0, 0],
+        Hips: [0.09, 0.44, 0],
+        Torso: [0.1, 0.28, 0],
+        MidTorso: [0.08, 0.22, 0],
+        Chest: [0.08, 0.24, 0],
+        Head: [0.02, -0.34, 0],
+        'Clavicle.R': [0, 0.24, -0.04],
+        'UpperLeg.L': [-0.46, 0.06, 0.08],
+        'LowerLeg.L': [0.7, 0, 0],
+        'UpperLeg.R': [0.36, -0.14, -0.08],
+        'LowerLeg.R': [0.34, 0, 0],
       },
     },
     { ...readyStance(0), time: 0.54 },
@@ -815,4 +815,116 @@ export function buildSwordComboClips(
   const attack4Clip = buildIKSwordClip('Attack4', 0.72, attack4Keyframes, scene, bindMap);
 
   return [combatIdleClip, attack1Clip, attack2Clip, attack3Clip, attack4Clip, attackAliasClip];
+}
+
+export interface LeftArmBookHoldPose {
+  upperArmBone: THREE.Bone;
+  lowerArmBone: THREE.Bone;
+  handBone: THREE.Bone;
+  upperQuat: THREE.Quaternion;
+  lowerQuat: THREE.Quaternion;
+  handQuat: THREE.Quaternion;
+}
+
+/**
+ * Computes anatomical 2-bone IK local quaternions so the character's left hand holds
+ * an open Grimoire at chest height with palm tilted toward the character & camera.
+ * Restores all bind transforms before returning.
+ */
+export function solveLeftArmBookHold(
+  scene: THREE.Object3D,
+  bindMap: Map<string, BoneBindInfo>
+): LeftArmBookHoldPose | null {
+  const uInfo = bindMap.get('UpperArm.L');
+  const lInfo = bindMap.get('LowerArm.L');
+  const hInfo = bindMap.get('Hand.L');
+  if (!uInfo || !lInfo || !hInfo) return null;
+
+  const saved = new Map<THREE.Bone, { pos: THREE.Vector3; quat: THREE.Quaternion }>();
+  for (const info of bindMap.values()) {
+    if (!saved.has(info.bone)) {
+      saved.set(info.bone, {
+        pos: info.bone.position.clone(),
+        quat: info.bone.quaternion.clone(),
+      });
+    }
+    info.bone.quaternion.copy(info.bindLocalQuat);
+  }
+
+  const isVrm0 = Boolean(uInfo.isVrm0);
+  const hipsInfo = bindMap.get('Hips');
+  let hipWorldBaseY = 0.98;
+  let rigUnitScale = 1;
+  if (hipsInfo) {
+    hipsInfo.bone.position.copy(hipsInfo.hipsRestPos);
+    scene.updateMatrixWorld(true);
+    const hipWPos = new THREE.Vector3();
+    hipsInfo.bone.getWorldPosition(hipWPos);
+    const footBone = bindMap.get('Foot.L')?.bone ?? bindMap.get('Foot.R')?.bone;
+    if (footBone) {
+      const footWPos = new THREE.Vector3();
+      footBone.getWorldPosition(footWPos);
+      rigUnitScale = Math.max(0.1, hipWPos.y - footWPos.y) / 0.88;
+      hipWorldBaseY = footWPos.y;
+    } else {
+      rigUnitScale = 1 / hipsInfo.hipsUnitScale;
+      hipWorldBaseY = 0;
+    }
+  } else {
+    scene.updateMatrixWorld(true);
+  }
+
+  // Slight natural torso counter-pose while checking the open book
+  const ik = solveArmFrame(
+    'L',
+    scene,
+    bindMap,
+    isVrm0,
+    hipWorldBaseY,
+    rigUnitScale,
+    [-0.25, 1.16, 0.35],
+    [-0.44, 0.88, -0.10],
+    null,
+    null
+  );
+
+  let result: LeftArmBookHoldPose | null = null;
+  if (ik) {
+    const upperQuat = new THREE.Quaternion(...ik.upperArmQ);
+    const lowerQuat = new THREE.Quaternion(...ik.lowerArmQ);
+
+    // Rotate Hand.L so palm (local -Y) points Up-and-slightly-Back toward Hunter & camera
+    uInfo.bone.quaternion.copy(upperQuat);
+    lInfo.bone.quaternion.copy(lowerQuat);
+    hInfo.bone.quaternion.copy(hInfo.bindLocalQuat);
+    scene.updateMatrixWorld(true);
+
+    const lowerWorldQ = new THREE.Quaternion();
+    lInfo.bone.getWorldQuaternion(lowerWorldQ).normalize();
+    const handWorldQ = new THREE.Quaternion();
+    hInfo.bone.getWorldQuaternion(handWorldQ).normalize();
+
+    const curPalmWorld = new THREE.Vector3(0, -1, 0).applyQuaternion(handWorldQ).normalize();
+    const tgtPalmWorld = charVecToScene([0.12, 0.88, -0.46], isVrm0, new THREE.Vector3()).normalize();
+    const qAlign = new THREE.Quaternion().setFromUnitVectors(curPalmWorld, tgtPalmWorld);
+    const desiredHandWorldQ = qAlign.multiply(handWorldQ).normalize();
+    const handQuat = lowerWorldQ.clone().invert().multiply(desiredHandWorldQ).normalize();
+
+    result = {
+      upperArmBone: uInfo.bone,
+      lowerArmBone: lInfo.bone,
+      handBone: hInfo.bone,
+      upperQuat,
+      lowerQuat,
+      handQuat,
+    };
+  }
+
+  for (const [bone, orig] of saved.entries()) {
+    bone.position.copy(orig.pos);
+    bone.quaternion.copy(orig.quat);
+  }
+  scene.updateMatrixWorld(true);
+
+  return result;
 }

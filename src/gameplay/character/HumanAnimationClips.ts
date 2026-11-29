@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { BoneBindInfo, PoseSpec, charDeltaQuat } from './poseMath';
-import { buildSwordComboClips } from './SwordComboClips';
+import {
+  buildSwordComboClips,
+  LeftArmBookHoldPose,
+  solveLeftArmBookHold,
+} from './SwordComboClips';
+
+export type { LeftArmBookHoldPose };
 
 function makePoseClip(
   name: string,
@@ -42,79 +48,74 @@ function makePoseClip(
   return new THREE.AnimationClip(name, duration, tracks);
 }
 
-/**
- * Builds complete, keyframed THREE.AnimationClips bound directly to the
- * loaded humanoid skeleton (supports Quaternius and Biped/Mixamo rigs).
- */
-export function buildAdventurerAnimationClips(scene: THREE.Object3D): THREE.AnimationClip[] {
+const BIPED_ALIASES: Array<[RegExp, string]> = [
+  [/^Bip001[\s_]+Pelvis(_\d+)?$/i, 'Hips'],
+  [/^Bip001[\s_]+Spine(_\d+)?$/i, 'Torso'],
+  [/^Bip001[\s_]+Spine1(_\d+)?$/i, 'MidTorso'],
+  [/^Bip001[\s_]+Spine2(_\d+)?$/i, 'Chest'],
+  [/^Bip001[\s_]+Head(_\d+)?$/i, 'Head'],
+  [/^Bip001[\s_]+L[\s_]+Clavicle(_\d+)?$/i, 'Clavicle.L'],
+  [/^Bip001[\s_]+L[\s_]+UpperArm(_\d+)?$/i, 'UpperArm.L'],
+  [/^Bip001[\s_]+L[\s_]+Forearm(_\d+)?$/i, 'LowerArm.L'],
+  [/^Bip001[\s_]+L[\s_]+Hand(_\d+)?$/i, 'Hand.L'],
+  [/^Bip001[\s_]+R[\s_]+Clavicle(_\d+)?$/i, 'Clavicle.R'],
+  [/^Bip001[\s_]+R[\s_]+UpperArm(_\d+)?$/i, 'UpperArm.R'],
+  [/^Bip001[\s_]+R[\s_]+Forearm(_\d+)?$/i, 'LowerArm.R'],
+  [/^Bip001[\s_]+R[\s_]+Hand(_\d+)?$/i, 'Hand.R'],
+  [/^Bip001[\s_]+L[\s_]+Thigh(_\d+)?$/i, 'UpperLeg.L'],
+  [/^Bip001[\s_]+L[\s_]+Calf(_\d+)?$/i, 'LowerLeg.L'],
+  [/^Bip001[\s_]+L[\s_]+Foot(_\d+)?$/i, 'Foot.L'],
+  [/^Bip001[\s_]+R[\s_]+Thigh(_\d+)?$/i, 'UpperLeg.R'],
+  [/^Bip001[\s_]+R[\s_]+Calf(_\d+)?$/i, 'LowerLeg.R'],
+  [/^Bip001[\s_]+R[\s_]+Foot(_\d+)?$/i, 'Foot.R'],
+  [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R02[\s_]+001(_\d+)?$/i, 'CoatSide.R'],
+  [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R02[\s_]+001Opp(_\d+)?$/i, 'CoatSide.L'],
+  [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R03[\s_]+001(_\d+)?$/i, 'CoatBack.R'],
+  [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R03[\s_]+001Opp(_\d+)?$/i, 'CoatBack.L'],
+  // Ready Player Me / standard Mixamo humanoid skeleton aliases
+  [/^(mixamorig:)?Hips$/i, 'Hips'],
+  [/^(mixamorig:)?Spine$/i, 'Torso'],
+  [/^(mixamorig:)?Spine1$/i, 'MidTorso'],
+  [/^(mixamorig:)?Spine2$/i, 'Chest'],
+  [/^(mixamorig:)?Head$/i, 'Head'],
+  [/^(mixamorig:)?LeftShoulder$/i, 'Clavicle.L'],
+  [/^(mixamorig:)?LeftArm$/i, 'UpperArm.L'],
+  [/^(mixamorig:)?LeftForeArm$/i, 'LowerArm.L'],
+  [/^(mixamorig:)?LeftHand$/i, 'Hand.L'],
+  [/^(mixamorig:)?RightShoulder$/i, 'Clavicle.R'],
+  [/^(mixamorig:)?RightArm$/i, 'UpperArm.R'],
+  [/^(mixamorig:)?RightForeArm$/i, 'LowerArm.R'],
+  [/^(mixamorig:)?RightHand$/i, 'Hand.R'],
+  [/^(mixamorig:)?LeftUpLeg$/i, 'UpperLeg.L'],
+  [/^(mixamorig:)?LeftLeg$/i, 'LowerLeg.L'],
+  [/^(mixamorig:)?LeftFoot$/i, 'Foot.L'],
+  [/^(mixamorig:)?RightUpLeg$/i, 'UpperLeg.R'],
+  [/^(mixamorig:)?RightLeg$/i, 'LowerLeg.R'],
+  [/^(mixamorig:)?RightFoot$/i, 'Foot.R'],
+  // VRoid (VRM 0.0) J_Bip_* skeleton aliases
+  [/^J_Bip_C_Hips$/i, 'Hips'],
+  [/^J_Bip_C_Spine$/i, 'Torso'],
+  [/^J_Bip_C_Chest$/i, 'MidTorso'],
+  [/^J_Bip_C_UpperChest$/i, 'Chest'],
+  [/^J_Bip_C_Head$/i, 'Head'],
+  [/^J_Bip_L_Shoulder$/i, 'Clavicle.L'],
+  [/^J_Bip_L_UpperArm$/i, 'UpperArm.L'],
+  [/^J_Bip_L_LowerArm$/i, 'LowerArm.L'],
+  [/^J_Bip_L_Hand$/i, 'Hand.L'],
+  [/^J_Bip_R_Shoulder$/i, 'Clavicle.R'],
+  [/^J_Bip_R_UpperArm$/i, 'UpperArm.R'],
+  [/^J_Bip_R_LowerArm$/i, 'LowerArm.R'],
+  [/^J_Bip_R_Hand$/i, 'Hand.R'],
+  [/^J_Bip_L_UpperLeg$/i, 'UpperLeg.L'],
+  [/^J_Bip_L_LowerLeg$/i, 'LowerLeg.L'],
+  [/^J_Bip_L_Foot$/i, 'Foot.L'],
+  [/^J_Bip_R_UpperLeg$/i, 'UpperLeg.R'],
+  [/^J_Bip_R_LowerLeg$/i, 'LowerLeg.R'],
+  [/^J_Bip_R_Foot$/i, 'Foot.R'],
+];
+
+function collectBoneBindMap(scene: THREE.Object3D): Map<string, BoneBindInfo> {
   scene.updateMatrixWorld(true);
-
-  const BIPED_ALIASES: Array<[RegExp, string]> = [
-    [/^Bip001[\s_]+Pelvis(_\d+)?$/i, 'Hips'],
-    [/^Bip001[\s_]+Spine(_\d+)?$/i, 'Torso'],
-    [/^Bip001[\s_]+Spine1(_\d+)?$/i, 'MidTorso'],
-    [/^Bip001[\s_]+Spine2(_\d+)?$/i, 'Chest'],
-    [/^Bip001[\s_]+Head(_\d+)?$/i, 'Head'],
-    [/^Bip001[\s_]+L[\s_]+Clavicle(_\d+)?$/i, 'Clavicle.L'],
-    [/^Bip001[\s_]+L[\s_]+UpperArm(_\d+)?$/i, 'UpperArm.L'],
-    [/^Bip001[\s_]+L[\s_]+Forearm(_\d+)?$/i, 'LowerArm.L'],
-    [/^Bip001[\s_]+L[\s_]+Hand(_\d+)?$/i, 'Hand.L'],
-    [/^Bip001[\s_]+R[\s_]+Clavicle(_\d+)?$/i, 'Clavicle.R'],
-    [/^Bip001[\s_]+R[\s_]+UpperArm(_\d+)?$/i, 'UpperArm.R'],
-    [/^Bip001[\s_]+R[\s_]+Forearm(_\d+)?$/i, 'LowerArm.R'],
-    [/^Bip001[\s_]+R[\s_]+Hand(_\d+)?$/i, 'Hand.R'],
-    [/^Bip001[\s_]+L[\s_]+Thigh(_\d+)?$/i, 'UpperLeg.L'],
-    [/^Bip001[\s_]+L[\s_]+Calf(_\d+)?$/i, 'LowerLeg.L'],
-    [/^Bip001[\s_]+L[\s_]+Foot(_\d+)?$/i, 'Foot.L'],
-    [/^Bip001[\s_]+R[\s_]+Thigh(_\d+)?$/i, 'UpperLeg.R'],
-    [/^Bip001[\s_]+R[\s_]+Calf(_\d+)?$/i, 'LowerLeg.R'],
-    [/^Bip001[\s_]+R[\s_]+Foot(_\d+)?$/i, 'Foot.R'],
-    [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R02[\s_]+001(_\d+)?$/i, 'CoatSide.R'],
-    [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R02[\s_]+001Opp(_\d+)?$/i, 'CoatSide.L'],
-    [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R03[\s_]+001(_\d+)?$/i, 'CoatBack.R'],
-    [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R03[\s_]+001Opp(_\d+)?$/i, 'CoatBack.L'],
-    // Ready Player Me / standard Mixamo humanoid skeleton aliases
-    [/^(mixamorig:)?Hips$/i, 'Hips'],
-    [/^(mixamorig:)?Spine$/i, 'Torso'],
-    [/^(mixamorig:)?Spine1$/i, 'MidTorso'],
-    [/^(mixamorig:)?Spine2$/i, 'Chest'],
-    [/^(mixamorig:)?Head$/i, 'Head'],
-    [/^(mixamorig:)?LeftShoulder$/i, 'Clavicle.L'],
-    [/^(mixamorig:)?LeftArm$/i, 'UpperArm.L'],
-    [/^(mixamorig:)?LeftForeArm$/i, 'LowerArm.L'],
-    [/^(mixamorig:)?LeftHand$/i, 'Hand.L'],
-    [/^(mixamorig:)?RightShoulder$/i, 'Clavicle.R'],
-    [/^(mixamorig:)?RightArm$/i, 'UpperArm.R'],
-    [/^(mixamorig:)?RightForeArm$/i, 'LowerArm.R'],
-    [/^(mixamorig:)?RightHand$/i, 'Hand.R'],
-    [/^(mixamorig:)?LeftUpLeg$/i, 'UpperLeg.L'],
-    [/^(mixamorig:)?LeftLeg$/i, 'LowerLeg.L'],
-    [/^(mixamorig:)?LeftFoot$/i, 'Foot.L'],
-    [/^(mixamorig:)?RightUpLeg$/i, 'UpperLeg.R'],
-    [/^(mixamorig:)?RightLeg$/i, 'LowerLeg.R'],
-    [/^(mixamorig:)?RightFoot$/i, 'Foot.R'],
-    // VRoid (VRM 0.0) J_Bip_* skeleton aliases
-    [/^J_Bip_C_Hips$/i, 'Hips'],
-    [/^J_Bip_C_Spine$/i, 'Torso'],
-    [/^J_Bip_C_Chest$/i, 'MidTorso'],
-    [/^J_Bip_C_UpperChest$/i, 'Chest'],
-    [/^J_Bip_C_Head$/i, 'Head'],
-    [/^J_Bip_L_Shoulder$/i, 'Clavicle.L'],
-    [/^J_Bip_L_UpperArm$/i, 'UpperArm.L'],
-    [/^J_Bip_L_LowerArm$/i, 'LowerArm.L'],
-    [/^J_Bip_L_Hand$/i, 'Hand.L'],
-    [/^J_Bip_R_Shoulder$/i, 'Clavicle.R'],
-    [/^J_Bip_R_UpperArm$/i, 'UpperArm.R'],
-    [/^J_Bip_R_LowerArm$/i, 'LowerArm.R'],
-    [/^J_Bip_R_Hand$/i, 'Hand.R'],
-    [/^J_Bip_L_UpperLeg$/i, 'UpperLeg.L'],
-    [/^J_Bip_L_LowerLeg$/i, 'LowerLeg.L'],
-    [/^J_Bip_L_Foot$/i, 'Foot.L'],
-    [/^J_Bip_R_UpperLeg$/i, 'UpperLeg.R'],
-    [/^J_Bip_R_LowerLeg$/i, 'LowerLeg.R'],
-    [/^J_Bip_R_Foot$/i, 'Foot.R'],
-  ];
-
   const bindMap = new Map<string, BoneBindInfo>();
   const worldScale = new THREE.Vector3();
   scene.traverse((obj) => {
@@ -141,15 +142,29 @@ export function buildAdventurerAnimationClips(scene: THREE.Object3D): THREE.Anim
       }
     }
   });
-
-  if (bindMap.size === 0) return [];
-
-  const isVrm0 = bindMap.has('J_Bip_C_Hips');
-  if (isVrm0) {
+  if (bindMap.has('J_Bip_C_Hips')) {
     for (const info of bindMap.values()) {
       info.isVrm0 = true;
     }
   }
+  return bindMap;
+}
+
+export function computeLeftArmBookHoldPose(
+  scene: THREE.Object3D
+): LeftArmBookHoldPose | null {
+  const bindMap = collectBoneBindMap(scene);
+  if (bindMap.size === 0) return null;
+  return solveLeftArmBookHold(scene, bindMap);
+}
+
+/**
+ * Builds complete, keyframed THREE.AnimationClips bound directly to the
+ * loaded humanoid skeleton (supports Quaternius and Biped/Mixamo rigs).
+ */
+export function buildAdventurerAnimationClips(scene: THREE.Object3D): THREE.AnimationClip[] {
+  const bindMap = collectBoneBindMap(scene);
+  if (bindMap.size === 0) return [];
 
   // Auto-calibrate armDown from the skeleton's rest posture (T-pose ≈ 1.4 rad vs A-pose ≈ 0.35 rad)
   let armDown = 1.4;
