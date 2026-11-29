@@ -12,6 +12,14 @@ export interface CombatVFXHandle {
     colorHex: string,
     isFinisher: boolean
   ) => void;
+  spawnSlashSpark: (
+    pos: Vec3,
+    velDirX: number,
+    velDirY: number,
+    velDirZ: number,
+    colorHex?: string
+  ) => void;
+  spawnDeathShatter: (pos: Vec3) => void;
   spawnFinisherShockwave: (pos: Vec3) => void;
   spawnShockwave: (pos: Vec3, colorHex?: string, maxRadius?: number) => void;
 }
@@ -24,6 +32,7 @@ interface SparkSlot {
   vel: THREE.Vector3;
   color: THREE.Color;
   scale: number;
+  gravity: number;
 }
 
 interface BurstSlot {
@@ -44,8 +53,8 @@ interface ShockwaveSlot {
   maxRadius: number;
 }
 
-const SPARK_POOL_SIZE = 32;
-const BURST_POOL_SIZE = 6;
+const SPARK_POOL_SIZE = 64;
+const BURST_POOL_SIZE = 8;
 const SHOCKWAVE_POOL_SIZE = 4;
 
 /**
@@ -65,7 +74,7 @@ export function createCrescentArcGeometry(
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const angle = startAngle + t * arcAngle;
-    const taper = Math.pow(Math.sin(t * Math.PI), 0.75);
+    const taper = Math.pow(Math.max(Math.sin(t * Math.PI), 0.0), 0.75);
     const rIn = innerRadius + (1 - taper) * maxWidth * 0.28;
     const rOut = innerRadius + taper * maxWidth;
 
@@ -100,6 +109,7 @@ export function createAnimeSlashMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    toneMapped: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     uniforms: {
@@ -123,8 +133,6 @@ export function createAnimeSlashMaterial(): THREE.ShaderMaterial {
       varying vec2 vUv;
 
       void main() {
-        // NaN guard: sin(PI) is slightly negative in float precision and pow(negative, y)
-        // returns NaN, which the HalfFloat bloom chain smears into black squares.
         float arcMask = pow(max(sin(vUv.x * 3.14159265), 0.0), 0.65);
         float edgeGlow = clamp(smoothstep(0.55, 0.96, vUv.y), 0.0, 1.0);
         float innerFade = smoothstep(0.0, 0.35, vUv.y);
@@ -133,6 +141,48 @@ export function createAnimeSlashMaterial(): THREE.ShaderMaterial {
         float alpha = clamp(arcMask * innerFade * outerSoft * streaks * uOpacity, 0.0, 1.0);
         vec3 col = mix(uColorEdge, uColorCore, pow(edgeGlow, 1.4));
         gl_FragColor = vec4(max(col * 1.35, vec3(0.0)), alpha);
+      }
+    `,
+  });
+}
+
+/** Soft billboarded HDR 4-point cross-flare + radial starburst impact material. */
+function createStarburstMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color('#fef08a') },
+      uOpacity: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        float core = exp(-r * r * 14.0);
+        float halo = exp(-r * r * 3.8) * 0.65;
+        float crossH = exp(-abs(p.y) * 18.0) * exp(-abs(p.x) * 2.6);
+        float crossV = exp(-abs(p.x) * 18.0) * exp(-abs(p.y) * 2.6);
+        float diag = exp(-abs(p.x - p.y) * 22.0) * exp(-r * 3.5) * 0.45
+                   + exp(-abs(p.x + p.y) * 22.0) * exp(-r * 3.5) * 0.45;
+        float edgeMask = 1.0 - smoothstep(0.65, 1.0, r);
+        float intensity = clamp((core * 1.6 + halo + crossH + crossV + diag) * edgeMask, 0.0, 2.5);
+        vec3 col = mix(uColor, vec3(1.0, 1.0, 0.98), clamp(core * 0.9, 0.0, 1.0)) * 2.6;
+        gl_FragColor = vec4(max(col, vec3(0.0)), clamp(intensity * uOpacity, 0.0, 1.0));
       }
     `,
   });
@@ -152,6 +202,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       vel: new THREE.Vector3(),
       color: new THREE.Color('#67e8f9'),
       scale: 1,
+      gravity: 18,
     }))
   );
 
@@ -161,8 +212,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       life: 0,
       maxLife: 0.22,
       pos: new THREE.Vector3(),
-      color: new THREE.Color('#67e8f9'),
-      maxScale: 1.4,
+      color: new THREE.Color('#fef08a'),
+      maxScale: 1.8,
     }))
   );
 
@@ -173,21 +224,30 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       maxLife: 0.5,
       pos: new THREE.Vector3(),
       color: new THREE.Color('#fde047'),
-      maxRadius: 4.2,
+      maxRadius: 4.4,
     }))
   );
 
-  const { sparkGeo, burstGeo, shockRingGeo, shockDiscGeo, shockPillarGeo } = useMemo(() => {
-    const sg = new THREE.OctahedronGeometry(0.085, 0);
-    sg.scale(0.45, 2.2, 0.45);
-    const bg = new THREE.RingGeometry(0.28, 0.62, 20);
-    const srg = new THREE.RingGeometry(0.65, 1.0, 36);
-    const sdg = new THREE.CircleGeometry(0.95, 32);
+  const {
+    sparkGeo,
+    burstGeo,
+    burstMaterials,
+    shockRingGeo,
+    shockDiscGeo,
+    shockPillarGeo,
+  } = useMemo(() => {
+    const sg = new THREE.OctahedronGeometry(0.08, 0);
+    sg.scale(0.38, 2.4, 0.38);
+    const bg = new THREE.PlaneGeometry(1.4, 1.4);
+    const bmats = Array.from({ length: BURST_POOL_SIZE }, () => createStarburstMaterial());
+    const srg = new THREE.RingGeometry(0.65, 1.0, 40);
+    const sdg = new THREE.CircleGeometry(0.95, 36);
     const spg = new THREE.CylinderGeometry(0.18, 0.55, 2.6, 16, 1, true);
     spg.translate(0, 1.3, 0);
     return {
       sparkGeo: sg,
       burstGeo: bg,
+      burstMaterials: bmats,
       shockRingGeo: srg,
       shockDiscGeo: sdg,
       shockPillarGeo: spg,
@@ -198,32 +258,33 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
     return () => {
       sparkGeo.dispose();
       burstGeo.dispose();
+      for (const m of burstMaterials) m.dispose();
       shockRingGeo.dispose();
       shockDiscGeo.dispose();
       shockPillarGeo.dispose();
     };
-  }, [sparkGeo, burstGeo, shockRingGeo, shockDiscGeo, shockPillarGeo]);
+  }, [sparkGeo, burstGeo, burstMaterials, shockRingGeo, shockDiscGeo, shockPillarGeo]);
 
   useImperativeHandle(ref, () => ({
     spawnHitImpact(pos, dirX, dirZ, colorHex, isFinisher) {
-      const count = isFinisher ? 14 : 8;
+      const count = isFinisher ? 20 : 12;
       let spawned = 0;
       for (const slot of sparksRef.current) {
         if (slot.active) continue;
         slot.active = true;
-        slot.maxLife = isFinisher ? 0.34 : 0.24;
+        slot.maxLife = isFinisher ? 0.38 : 0.28;
         slot.life = slot.maxLife;
-        slot.pos.set(pos.x, pos.y, pos.z);
-        slot.pos.y += 0.75 + (Math.random() - 0.5) * 0.45;
-        const spread = (Math.random() - 0.5) * 2.2;
-        const speed = (isFinisher ? 9.5 : 6.8) + Math.random() * 4.5;
+        slot.gravity = 18;
+        slot.pos.set(pos.x, pos.y + 0.78 + (Math.random() - 0.5) * 0.45, pos.z);
+        const spread = (Math.random() - 0.5) * 2.4;
+        const speed = (isFinisher ? 11.5 : 8.2) + Math.random() * 5.0;
         slot.vel.set(
-          (dirX + spread * 0.65) * speed,
-          2.8 + Math.random() * (isFinisher ? 5.2 : 3.4),
-          (dirZ + spread * 0.65) * speed
+          (dirX + spread * 0.7) * speed,
+          3.2 + Math.random() * (isFinisher ? 5.8 : 3.8),
+          (dirZ + spread * 0.7) * speed
         );
-        slot.color.set(colorHex);
-        slot.scale = isFinisher ? 1.45 : 1.0;
+        slot.color.set(spawned % 3 === 0 ? '#fef9c3' : colorHex);
+        slot.scale = isFinisher ? 1.55 : 1.1;
         spawned++;
         if (spawned >= count) break;
       }
@@ -231,12 +292,75 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       for (const burst of burstsRef.current) {
         if (burst.active) continue;
         burst.active = true;
-        burst.maxLife = isFinisher ? 0.28 : 0.18;
+        burst.maxLife = isFinisher ? 0.30 : 0.22;
         burst.life = burst.maxLife;
-        burst.pos.set(pos.x, pos.y, pos.z);
-        burst.pos.y += 0.82;
-        burst.color.set(colorHex);
-        burst.maxScale = isFinisher ? 2.4 : 1.35;
+        burst.pos.set(pos.x, pos.y + 0.88, pos.z);
+        burst.color.set(isFinisher ? '#fef08a' : colorHex);
+        burst.maxScale = isFinisher ? 2.8 : 1.9;
+        break;
+      }
+    },
+
+    spawnSlashSpark(pos, velDirX, velDirY, velDirZ, colorHex = '#67e8f9') {
+      let spawned = 0;
+      for (const slot of sparksRef.current) {
+        if (slot.active) continue;
+        slot.active = true;
+        slot.maxLife = 0.22 + Math.random() * 0.14;
+        slot.life = slot.maxLife;
+        slot.gravity = 9;
+        slot.pos.set(
+          pos.x + (Math.random() - 0.5) * 0.14,
+          pos.y + (Math.random() - 0.5) * 0.14,
+          pos.z + (Math.random() - 0.5) * 0.14
+        );
+        slot.vel.set(
+          velDirX * 2.5 + (Math.random() - 0.5) * 3.4,
+          velDirY * 2.5 + 1.2 + Math.random() * 2.4,
+          velDirZ * 2.5 + (Math.random() - 0.5) * 3.4
+        );
+        slot.color.set(spawned === 0 ? '#fef9c3' : colorHex);
+        slot.scale = 0.72;
+        spawned++;
+        if (spawned >= 2) break;
+      }
+    },
+
+    spawnDeathShatter(pos) {
+      let spawned = 0;
+      for (const slot of sparksRef.current) {
+        if (slot.active) continue;
+        slot.active = true;
+        slot.maxLife = 0.52 + Math.random() * 0.26;
+        slot.life = slot.maxLife;
+        const isDarkAsh = spawned % 3 === 0;
+        slot.gravity = isDarkAsh ? 14 : -4.5; // luminous soul embers float upward!
+        slot.pos.set(
+          pos.x + (Math.random() - 0.5) * 0.75,
+          pos.y + 0.25 + Math.random() * 1.15,
+          pos.z + (Math.random() - 0.5) * 0.75
+        );
+        const angle = Math.random() * Math.PI * 2;
+        const radSpeed = 2.5 + Math.random() * 5.2;
+        slot.vel.set(
+          Math.cos(angle) * radSpeed,
+          (isDarkAsh ? 3.0 : 2.2) + Math.random() * 4.5,
+          Math.sin(angle) * radSpeed
+        );
+        slot.color.set(isDarkAsh ? '#1e293b' : spawned % 2 === 0 ? '#67e8f9' : '#f8fafc');
+        slot.scale = isDarkAsh ? 1.35 : 0.95;
+        spawned++;
+        if (spawned >= 22) break;
+      }
+
+      for (const burst of burstsRef.current) {
+        if (burst.active) continue;
+        burst.active = true;
+        burst.maxLife = 0.32;
+        burst.life = burst.maxLife;
+        burst.pos.set(pos.x, pos.y + 0.9, pos.z);
+        burst.color.set('#38bdf8');
+        burst.maxScale = 2.6;
         break;
       }
     },
@@ -249,7 +373,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
         sw.life = sw.maxLife;
         sw.pos.set(pos.x, getGroundHeight(pos.x, pos.z) + 0.08, pos.z);
         sw.color.set('#fde047');
-        sw.maxRadius = 4.2;
+        sw.maxRadius = 4.6;
         break;
       }
     },
@@ -273,7 +397,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
   useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
 
-    // Update pooled sparks
+    // Update pooled sparks & soul-shatter shards
     for (let i = 0; i < SPARK_POOL_SIZE; i++) {
       const slot = sparksRef.current[i];
       const mesh = sparkMeshRefs.current[i];
@@ -288,7 +412,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
         mesh.visible = false;
         continue;
       }
-      slot.vel.y -= 18 * dt;
+      slot.vel.y -= slot.gravity * dt;
       slot.pos.addScaledVector(slot.vel, dt);
       const t = slot.life / slot.maxLife;
       mesh.visible = true;
@@ -296,13 +420,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       tempLook.current.copy(slot.pos).add(slot.vel);
       mesh.lookAt(tempLook.current);
       mesh.rotateX(Math.PI / 2);
-      mesh.scale.setScalar(slot.scale * (0.4 + 0.8 * t));
+      mesh.scale.setScalar(slot.scale * (0.4 + 0.85 * t));
       const mat = mesh.material as THREE.MeshBasicMaterial;
       mat.color.copy(slot.color);
-      mat.opacity = Math.min(1, t * 1.4);
+      mat.opacity = Math.min(1, t * 1.45);
     }
 
-    // Update pooled hit bursts
+    // Update pooled starburst hit flashes
     for (let i = 0; i < BURST_POOL_SIZE; i++) {
       const burst = burstsRef.current[i];
       const mesh = burstMeshRefs.current[i];
@@ -321,13 +445,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       mesh.visible = true;
       mesh.position.copy(burst.pos);
       mesh.lookAt(camera.position);
-      mesh.scale.setScalar(0.35 + p * burst.maxScale);
-      const mat = mesh.material as THREE.MeshBasicMaterial;
-      mat.color.copy(burst.color);
-      mat.opacity = (1 - p) * 0.9;
+      mesh.scale.setScalar(0.5 + p * burst.maxScale);
+      const mat = burstMaterials[i];
+      mat.uniforms.uColor.value.copy(burst.color);
+      mat.uniforms.uOpacity.value = Math.max(0, 1.0 - p);
     }
 
-    // Update pooled Attack 4 ground shockwaves
+    // Update pooled ground shockwaves
     for (let i = 0; i < SHOCKWAVE_POOL_SIZE; i++) {
       const sw = shockwavesRef.current[i];
       const group = shockwaveGroupRefs.current[i];
@@ -367,7 +491,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
       if (pillarMesh) {
         const ps = 1 - p * 0.65;
         pillarMesh.scale.set(0.7 + p * 1.4, 0.4 + (1 - p) * 1.1, 0.7 + p * 1.4);
-        (pillarMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - p * 1.35) * 0.55 * ps);
+        (pillarMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(
+          0,
+          (1 - p * 1.35) * 0.55 * ps
+        );
       }
     }
   });
@@ -385,8 +512,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
         >
           <meshBasicMaterial
             color="#67e8f9"
+            toneMapped={false}
             transparent
-            opacity={0.9}
+            opacity={0.95}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
           />
@@ -400,17 +528,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
             burstMeshRefs.current[i] = el;
           }}
           geometry={burstGeo}
+          material={burstMaterials[i]}
           visible={false}
-        >
-          <meshBasicMaterial
-            color="#fde047"
-            transparent
-            opacity={0.85}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
+        />
       ))}
 
       {Array.from({ length: SHOCKWAVE_POOL_SIZE }).map((_, i) => (
@@ -435,6 +555,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
           <mesh geometry={shockDiscGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
             <meshBasicMaterial
               color="#f97316"
+              toneMapped={false}
               transparent
               opacity={0.35}
               blending={THREE.AdditiveBlending}
@@ -445,6 +566,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
           <mesh geometry={shockPillarGeo}>
             <meshBasicMaterial
               color="#fb923c"
+              toneMapped={false}
               transparent
               opacity={0.5}
               blending={THREE.AdditiveBlending}

@@ -97,7 +97,7 @@ export class SwordSlashRibbon {
           float streaks = 0.74 + 0.26 * sin(vClamp * 26.0 - uClamp * 12.0 + uTime * 20.0);
           float alpha = clamp(tailFade * leadSoft * innerFade * outerSoft * streaks * uOpacity, 0.0, 1.0);
 
-          vec3 col = mix(uColorEdge, uColorCore, edgeCore) * 2.65;
+          vec3 col = mix(uColorEdge, uColorCore, edgeCore) * 2.95;
           gl_FragColor = vec4(max(col, vec3(0.0)), alpha);
         }
       `,
@@ -127,7 +127,9 @@ export class SwordSlashRibbon {
    */
   public pushSample(base: THREE.Vector3, tip: THREE.Vector3): void {
     _tmpCurBase.copy(base);
-    _tmpCurTip.copy(tip);
+    // Extend visible crescent width 15% beyond blade tip for dramatic action-RPG slash arcs
+    _tmpDirA.subVectors(tip, base);
+    _tmpCurTip.copy(base).addScaledVector(_tmpDirA, 1.15);
 
     if (this.sampleCount > 0) {
       const lastOff = (this.sampleCount - 1) * 6;
@@ -180,7 +182,7 @@ export class SwordSlashRibbon {
       this.material.uniforms.uOpacity.value = 0;
       return false;
     }
-    this.opacity = Math.max(0, this.opacity - dt * 8.5);
+    this.opacity = Math.max(0, this.opacity - dt * 4.6);
     this.material.uniforms.uOpacity.value = this.opacity;
     return this.opacity > 0.01;
   }

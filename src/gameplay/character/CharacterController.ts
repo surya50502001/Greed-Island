@@ -132,7 +132,13 @@ export class CharacterController {
     this.touchBlock = false;
   }
 
-  public triggerAttack(hasWeapon: boolean, isGrimoireOpen: boolean): boolean {
+  private pendingAssistTarget: { x: number; z: number } | null = null;
+
+  public triggerAttack(
+    hasWeapon: boolean,
+    isGrimoireOpen: boolean,
+    meleeAssistTarget?: { x: number; z: number } | null
+  ): boolean {
     if (this.isDead || !hasWeapon || isGrimoireOpen || this.prevIsFlying) return false;
     const input = this.readInputs(isGrimoireOpen);
     if (
@@ -143,6 +149,8 @@ export class CharacterController {
     ) {
       return false;
     }
+
+    this.pendingAssistTarget = meleeAssistTarget ?? null;
 
     // If currently mid-swing, buffer the next combo hit during valid combo window
     if (this.attackTimer > 0) {
@@ -181,9 +189,22 @@ export class CharacterController {
     this.attackQueued = false;
     this.attackId += 1;
 
+    // Soft melee target magnetism: orient into nearby enemy & scale closing lunge so we never overshoot
+    let lungeImpulse = spec.lunge;
+    if (this.pendingAssistTarget) {
+      const dx = this.pendingAssistTarget.x - this.position.x;
+      const dz = this.pendingAssistTarget.z - this.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.2 && dist <= 8.0) {
+        this.yaw = Math.atan2(dx, dz);
+        const gapToStrikeRange = Math.max(0, dist - 1.75);
+        lungeImpulse = Math.min(spec.lunge, Math.max(1.2, gapToStrikeRange * 2.8));
+      }
+    }
+
     // Forward attack step momentum
-    this.velocity.x += Math.sin(this.yaw) * spec.lunge;
-    this.velocity.z += Math.cos(this.yaw) * spec.lunge;
+    this.velocity.x += Math.sin(this.yaw) * lungeImpulse;
+    this.velocity.z += Math.cos(this.yaw) * lungeImpulse;
   }
 
   public triggerDodge(isFlying: boolean, isGrimoireOpen: boolean): boolean {

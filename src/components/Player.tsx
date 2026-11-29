@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -238,8 +238,30 @@ export function Player({
   const projVecRef = useRef(new THREE.Vector3());
   const camLagRef = useRef(new THREE.Vector3());
   const travelCamDesiredRef = useRef(new THREE.Vector3());
+  const travelLookRef = useRef(new THREE.Vector3());
+  const assistTargetRef = useRef<{ x: number; z: number }>({ x: 0, z: 0 });
   const lastTravelArrivalIdRef = useRef<string | null>(null);
+  const lastTravelIgniteIdRef = useRef<string | null>(null);
   const prevStateRef = useRef<string>('Idle');
+
+  const findNearestEnemyTarget = useCallback((): { x: number; z: number } | null => {
+    const ctrl = controllerRef.current;
+    let bestDistSq = 7.8 * 7.8;
+    let found = false;
+    for (const enemy of enemiesRef.current) {
+      if (!enemy.alive || enemy.hp <= 0) continue;
+      const dx = enemy.position.x - ctrl.position.x;
+      const dz = enemy.position.z - ctrl.position.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        assistTargetRef.current.x = enemy.position.x;
+        assistTargetRef.current.z = enemy.position.z;
+        found = true;
+      }
+    }
+    return found ? assistTargetRef.current : null;
+  }, [enemiesRef]);
 
   const slashRibbon = useMemo(() => new SwordSlashRibbon(), []);
 
@@ -274,7 +296,7 @@ export function Player({
         setMove: (x, y) => controllerRef.current.setTouchMove(x, y),
         setAction: (action, pressed) => controllerRef.current.setTouchAction(action, pressed),
         triggerAttack: () => {
-          if (controllerRef.current.triggerAttack(hasWeapon, isGrimoireOpen)) {
+          if (controllerRef.current.triggerAttack(hasWeapon, isGrimoireOpen, findNearestEnemyTarget())) {
             hitEnemiesThisAttackRef.current.clear();
           }
         },
@@ -287,7 +309,7 @@ export function Player({
       if (combatBridgeRef) combatBridgeRef.current = null;
       if (touchBridgeRef) touchBridgeRef.current = null;
     };
-  }, [combatBridgeRef, touchBridgeRef, hasWeapon, isFlying, isGrimoireOpen]);
+  }, [combatBridgeRef, touchBridgeRef, hasWeapon, isFlying, isGrimoireOpen, findNearestEnemyTarget]);
 
   // Configure shadows, PBR lighting, normalize height to ~1.82m, and locate RightHand bone
   useEffect(() => {
@@ -534,7 +556,7 @@ export function Player({
           dom.requestPointerLock?.();
           isDraggingRef.current = true;
         }
-        if (ctrl.triggerAttack(hasWeapon, isGrimoireOpen)) {
+        if (ctrl.triggerAttack(hasWeapon, isGrimoireOpen, findNearestEnemyTarget())) {
           hitEnemiesThisAttackRef.current.clear();
         }
       } else if (e.button === 2) {
@@ -619,7 +641,7 @@ export function Player({
       dom.removeEventListener('touchcancel', handleTouchEnd);
       document.removeEventListener('pointerlockchange', handlePointerLock);
     };
-  }, [gl, hasWeapon, isFlying, isGrimoireOpen, isRadialOpen, onPointerLockChange]);
+  }, [gl, hasWeapon, isFlying, isGrimoireOpen, isRadialOpen, onPointerLockChange, findNearestEnemyTarget]);
 
   const weaponElement = useMemo(() => {
     if (!hasWeapon) return null;
@@ -683,25 +705,91 @@ export function Player({
         modelRef.current.visible = !sample.isTransformedRay;
       }
 
-      // Zero-allocation cinematic aerial follow camera + arrival shockwave trigger
-      if (sample.phase === 'Arriving' && lastTravelArrivalIdRef.current !== activeTravel.eventId) {
-        lastTravelArrivalIdRef.current = activeTravel.eventId;
-        shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.18);
-        vfxRef?.current?.spawnShockwave(ctrl.position, '#fbbf24', 5.8);
+      // Keep Hunter animating heroically (FlightAscend levitation on launch, Land brace on arrival)
+      if (!sample.isTransformedRay) {
+        animControllerRef.current.update(
+          sample.phase === 'Launching' || sample.phase === 'Preparing' ? 'FlightAscend' : 'Land',
+          0,
+          actions
+        );
+        mixer.update(rawDt);
       }
 
-      const flyDist = sample.phase === 'Flying' ? 12.5 : 6.8;
+      if (
+        sample.isTransformedRay &&
+        sample.phase === 'Transforming' &&
+        lastTravelIgniteIdRef.current !== activeTravel.eventId
+      ) {
+        lastTravelIgniteIdRef.current = activeTravel.eventId;
+        shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.22);
+      }
+
+      if (sample.phase === 'Arriving' && lastTravelArrivalIdRef.current !== activeTravel.eventId) {
+        lastTravelArrivalIdRef.current = activeTravel.eventId;
+        shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.24);
+        vfxRef?.current?.spawnShockwave(ctrl.position, '#fbbf24', 6.4);
+        vfxRef?.current?.spawnHitImpact(ctrl.position, 0, 1, '#fef08a', true);
+      }
+
+      // 4-Act Cinematic Sky-Travel Camera
+      const rightX = Math.cos(sample.yaw);
+      const rightZ = -Math.sin(sample.yaw);
+      let flyDist = 14.5;
+      let camHeight = 3.4;
+      let latShift = 0;
+      let targetFov = 78;
+      let lookY = ctrl.position.y + 1.0;
+
+      if (sample.phase === 'Preparing' || sample.phase === 'Launching' || sample.phase === 'Transforming') {
+        // Act 1: Low hero orbital sweep looking slightly upward into sky pillar
+        const orbit = elapsed * 0.0012;
+        flyDist = 5.4;
+        camHeight = -0.35;
+        latShift = Math.sin(orbit) * 2.2;
+        lookY = ctrl.position.y + 1.45;
+        targetFov = sample.phase === 'Transforming' ? 78 : 66;
+      } else if (sample.phase === 'Flying') {
+        // Act 2: Sweeping panoramic banking sky view above clouds
+        flyDist = 14.5;
+        camHeight = 3.6;
+        latShift = 3.8;
+        targetFov = 82;
+      } else if (sample.phase === 'Descending') {
+        // Act 3: Swooping dive toward landmark
+        flyDist = THREE.MathUtils.lerp(13.5, 6.4, sample.phaseProgress);
+        camHeight = THREE.MathUtils.lerp(3.2, 2.0, sample.phaseProgress);
+        latShift = THREE.MathUtils.lerp(3.0, 0.6, sample.phaseProgress);
+        targetFov = THREE.MathUtils.lerp(80, 64, sample.phaseProgress);
+      } else {
+        // Act 4: Low heroic arrival shockwave framing
+        flyDist = 5.6;
+        camHeight = 1.65;
+        latShift = 0.4;
+        targetFov = 62;
+      }
+
       travelCamDesiredRef.current.set(
-        ctrl.position.x - Math.sin(sample.yaw) * flyDist,
-        ctrl.position.y + (sample.phase === 'Flying' ? 4.4 : 2.6),
-        ctrl.position.z - Math.cos(sample.yaw) * flyDist
+        ctrl.position.x - Math.sin(sample.yaw) * flyDist + rightX * latShift,
+        ctrl.position.y + camHeight,
+        ctrl.position.z - Math.cos(sample.yaw) * flyDist + rightZ * latShift
       );
-      camera.position.lerp(travelCamDesiredRef.current, 1 - Math.exp(-7 * rawDt));
-      camera.lookAt(ctrl.position.x, ctrl.position.y + 1.0, ctrl.position.z);
+      const safeGroundCam = getGroundHeight(travelCamDesiredRef.current.x, travelCamDesiredRef.current.z) + 0.7;
+      if (travelCamDesiredRef.current.y < safeGroundCam) {
+        travelCamDesiredRef.current.y = safeGroundCam;
+      }
+      camera.position.lerp(travelCamDesiredRef.current, 1 - Math.exp(-7.5 * rawDt));
+      if (shakeIntensityRef.current > 0.002) {
+        const s = shakeIntensityRef.current;
+        camera.position.x += (Math.random() - 0.5) * s;
+        camera.position.y += (Math.random() - 0.5) * s * 0.8;
+        camera.position.z += (Math.random() - 0.5) * s;
+        shakeIntensityRef.current *= Math.exp(-12 * rawDt);
+      }
+      travelLookRef.current.set(ctrl.position.x, lookY, ctrl.position.z);
+      camera.lookAt(travelLookRef.current);
       if (camera instanceof THREE.PerspectiveCamera) {
-        const targetFov = sample.phase === 'Flying' ? 76 : 64;
         if (Math.abs(camera.fov - targetFov) > 0.1) {
-          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5.5 * rawDt));
+          camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-6 * rawDt));
           camera.updateProjectionMatrix();
         }
       }
@@ -922,13 +1010,7 @@ export function Player({
       }
 
       const trailColor =
-        activeStep === 1
-          ? '#67e8f9'
-          : activeStep === 2
-            ? '#c084fc'
-            : activeStep === 3
-              ? '#fde047'
-              : '#fb923c';
+        activeStep === 4 ? '#fbbf24' : '#38bdf8';
 
       // Compute actual world-space blade segment [base -> tip]
       if (weaponGroupRef.current) {
@@ -944,9 +1026,18 @@ export function Player({
         );
       }
 
-      // Feed blade-following ribbon in local character groupRef space (zero per-frame allocs)
+      // Feed blade-following ribbon & trailing sword-tip sparks
       if (slashRibbonMeshRef.current && groupRef.current) {
         if (step.isAttackActiveHitWindow) {
+          if (hasPrevBladeRef.current) {
+            vfxRef?.current?.spawnSlashSpark(
+              bladeTipRef.current,
+              bladeTipRef.current.x - prevBladeTipRef.current.x,
+              bladeTipRef.current.y - prevBladeTipRef.current.y,
+              bladeTipRef.current.z - prevBladeTipRef.current.z,
+              trailColor
+            );
+          }
           localBladeBaseRef.current.copy(bladeBaseRef.current);
           localBladeTipRef.current.copy(bladeTipRef.current);
           groupRef.current.worldToLocal(localBladeBaseRef.current);
@@ -1057,18 +1148,18 @@ export function Player({
             const dirX = dx * invD;
             const dirZ = dz * invD;
             const damage = calculateMeleeDamage(spec.damage, weaponAttackBonus);
-            applyEnemyDamage(
+            const hitResult = applyEnemyDamage(
               enemy,
               damage,
               dirX,
               dirZ,
               spec.knockback,
-              isFinisher ? 0.32 : 0.22
+              isFinisher ? 0.34 : 0.24
             );
 
-            // Combat feedback: hit-stop, subtle camera shake, sound, pooled sparks, floating damage number
-            hitStopTimerRef.current = Math.max(hitStopTimerRef.current, isFinisher ? 0.068 : 0.03);
-            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.2 : 0.075);
+            // Combat feedback: hit-stop, camera shake, radial starburst + kill shatter embers
+            hitStopTimerRef.current = Math.max(hitStopTimerRef.current, isFinisher ? 0.082 : 0.048);
+            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.26 : 0.12);
             playSwordHitSound(isFinisher);
             vfxRef?.current?.spawnHitImpact(
               enemy.position,
@@ -1077,6 +1168,9 @@ export function Player({
               trailColor,
               isFinisher
             );
+            if (hitResult.killed) {
+              vfxRef?.current?.spawnDeathShatter(enemy.position);
+            }
             onComboHit?.(activeStep, spec.name);
 
             if (onDamageNumber) {
@@ -1116,11 +1210,12 @@ export function Player({
       }
     }
 
-    // Over-the-shoulder third-person follow camera with smooth velocity follow lag & sprint FOV
+    // Over-the-shoulder third-person follow camera with combat engagement + velocity follow lag
     const yaw = camYawRef.current;
     const pitch = camPitchRef.current;
     const isSprintingNow = step.state === 'Sprint' && step.horizSpeed > 8.0;
     const isDashingNow = step.state === 'Dodge';
+    const isAttackingNow = step.comboStep > 0;
     const camDist =
       isFlying && step.horizSpeed > 18
         ? 4.7
@@ -1128,7 +1223,9 @@ export function Player({
           ? 4.35
           : isSprintingNow
             ? 4.15
-            : 3.7;
+            : isAttackingNow
+              ? 3.34
+              : 3.7;
     if (camera instanceof THREE.PerspectiveCamera) {
       const targetFov =
         isFlying && step.horizSpeed > 18
@@ -1137,9 +1234,11 @@ export function Player({
             ? 71
             : isSprintingNow
               ? 68
-              : 60;
+              : isAttackingNow
+                ? 64.5
+                : 60;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8 * rawDt));
+        camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8.5 * rawDt));
         camera.updateProjectionMatrix();
       }
     }
@@ -1154,7 +1253,7 @@ export function Player({
     const lagDy = THREE.MathUtils.clamp(camLagRef.current.y - ctrl.position.y, -0.35, 0.35);
     const lagDz = THREE.MathUtils.clamp(camLagRef.current.z - ctrl.position.z, -0.55, 0.55);
 
-    const lookAtY = ctrl.position.y + 1.45 + lagDy * 0.45;
+    const lookAtY = ctrl.position.y + (isAttackingNow ? 1.32 : 1.45) + lagDy * 0.45;
     camTargetRef.current.set(
       ctrl.position.x + lagDx * 0.35 + rightX * (shoulderOffset * 0.65),
       lookAtY,
