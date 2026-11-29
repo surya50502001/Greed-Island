@@ -17,3 +17,6 @@ Keep new gameplay, visual, and VFX systems cleanly separated:
 - Base characters use a rigged `.glb` skeleton (`SkeletonUtils.clone` when instanced/previewed).
 - Swappable equipment/cosmetics (hair/hats, outfits, boots, staffs) attach cleanly to skeleton bone sockets (`Head`, `Spine2`/`Chest`, `RightHand`/`Hand.R`, `LeftFoot`/`RightFoot`).
 - Dynamic color customization tints cloned `MeshStandardMaterial` instances without mutating shared cached GLTF materials.
+
+## 4. Git Workflow
+- Always commit verified changes and push to `origin/main` at the end of every completed task (unless explicitly told not to).
