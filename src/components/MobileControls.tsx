@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { BookIcon, GamepadIcon, MapIcon } from './GameIcons';
 import { isTouchControlPreferred } from '../domain/input/controls';
 import { PlayerTouchBridge } from './Player';
 
@@ -247,19 +248,23 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               onClick={onToggleMap}
               style={{
                 padding: '5px 10px',
-                minHeight: '32px',
-                borderRadius: '999px',
-                border: `1px solid ${isMapOpen ? '#38bdf8' : 'rgba(212, 175, 55, 0.35)'}`,
-                background: isMapOpen ? 'rgba(14, 116, 144, 0.8)' : 'rgba(11, 14, 21, 0.76)',
-                color: '#f1f5f9',
+                minHeight: '30px',
+                borderRadius: '4px',
+                border: `1px solid ${isMapOpen ? '#d4af37' : 'rgba(212, 184, 128, 0.34)'}`,
+                background: isMapOpen ? 'rgba(66, 48, 22, 0.88)' : 'rgba(20, 18, 16, 0.8)',
+                color: isMapOpen ? '#f5e6c8' : '#e7e5e4',
                 fontSize: '11px',
                 fontWeight: 700,
-                backdropFilter: 'blur(6px)',
+                letterSpacing: '0.03em',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
                 touchAction: 'manipulation',
                 cursor: 'pointer',
               }}
             >
-              🗺️ {isMapOpen ? 'Close' : 'Map'}
+              <MapIcon size={13} color={isMapOpen ? '#f5e6c8' : '#d6d3d1'} />
+              <span>{isMapOpen ? 'Close' : 'Map'}</span>
             </button>
 
             <button
@@ -269,19 +274,23 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
               onClick={onToggleGrimoire}
               style={{
                 padding: '5px 10px',
-                minHeight: '32px',
-                borderRadius: '999px',
-                border: `1px solid ${isGrimoireOpen ? '#c084fc' : 'rgba(212, 175, 55, 0.35)'}`,
-                background: isGrimoireOpen ? 'rgba(88, 28, 135, 0.8)' : 'rgba(11, 14, 21, 0.76)',
-                color: '#f1f5f9',
+                minHeight: '30px',
+                borderRadius: '4px',
+                border: `1px solid ${isGrimoireOpen ? '#d4af37' : 'rgba(212, 184, 128, 0.34)'}`,
+                background: isGrimoireOpen ? 'rgba(66, 48, 22, 0.88)' : 'rgba(20, 18, 16, 0.8)',
+                color: isGrimoireOpen ? '#f5e6c8' : '#e7e5e4',
                 fontSize: '11px',
                 fontWeight: 700,
-                backdropFilter: 'blur(6px)',
+                letterSpacing: '0.03em',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
                 touchAction: 'manipulation',
                 cursor: 'pointer',
               }}
             >
-              📖 {isGrimoireOpen ? 'Close' : 'Book'}
+              <BookIcon size={13} color={isGrimoireOpen ? '#f5e6c8' : '#d6d3d1'} />
+              <span>{isGrimoireOpen ? 'Close' : 'Book'}</span>
             </button>
           </>
         )}
@@ -294,20 +303,27 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             setVisible((v) => !v);
           }}
           style={{
-            padding: '5px 10px',
-            minHeight: '32px',
-            borderRadius: '999px',
-            border: '1px solid rgba(255, 255, 255, 0.18)',
-            background: 'rgba(11, 14, 21, 0.76)',
-            color: '#cbd5e1',
+            padding: '5px 9px',
+            minHeight: '30px',
+            borderRadius: '4px',
+            border: '1px solid rgba(212, 184, 128, 0.24)',
+            background: 'rgba(20, 18, 16, 0.78)',
+            color: '#a8a29e',
             fontSize: '11px',
             fontWeight: 600,
-            backdropFilter: 'blur(6px)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
             touchAction: 'manipulation',
             cursor: 'pointer',
           }}
         >
-          {visible ? 'Hide' : '🎮 Touch'}
+          {visible ? 'Hide' : (
+            <>
+              <GamepadIcon size={13} color="#d6d3d1" />
+              <span>Touch</span>
+            </>
+          )}
         </button>
       </div>
 

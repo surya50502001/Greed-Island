@@ -52,3 +52,17 @@ canvas {
 .combo-callout {
   animation: comboHitPop 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+.gi-serif {
+  font-family: 'Cinzel', Georgia, 'Times New Roman', serif;
+}
+
+.gi-scroll-strip {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gi-scroll-strip::-webkit-scrollbar {
+  display: none;
+}

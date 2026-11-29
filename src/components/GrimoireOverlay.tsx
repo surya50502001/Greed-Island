@@ -1098,67 +1098,64 @@ export function GrimoireOverlay({
       )}
 
       <div className="grimoire-book-container">
-        {/* Top Action Controls: Segmented Mode Tabs (Combat Dial | Full Grimoire) + Close */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
+        {/* Top Action Controls: Quick Cast / Full Grimoire Tabs + Close */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
           {onSwitchToDial && (
             <div
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px',
-                padding: '4px',
-                borderRadius: '999px',
-                background: 'rgba(9, 13, 24, 0.88)',
-                border: '1px solid rgba(212, 175, 55, 0.38)',
+                gap: '14px',
+                padding: '5px 12px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.88)',
+                border: '1px solid rgba(212, 184, 128, 0.34)',
               }}
             >
               <button
                 type="button"
-                className="grimoire-close-btn"
+                className="gi-serif"
                 style={{
-                  background: 'transparent',
-                  borderColor: 'transparent',
-                  color: '#cbd5e1',
-                  padding: '5px 11px',
+                  background: 'none',
+                  border: 'none',
+                  borderBottom: '2px solid transparent',
+                  padding: '2px 0',
+                  color: '#a8a29e',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  letterSpacing: '0.08em',
+                  cursor: 'pointer',
                 }}
                 onClick={onSwitchToDial}
               >
-                ✦ Quick Dock{' '}
-                <span
-                  style={{
-                    marginLeft: '4px',
-                    padding: '1px 5px',
-                    borderRadius: '4px',
-                    background: 'rgba(255,255,255,0.08)',
-                    border: '1px solid rgba(255,255,255,0.16)',
-                    fontSize: '9px',
-                    color: '#7dd3fc',
-                  }}
-                >
-                  Tab
-                </span>
+                QUICK CAST [TAB]
               </button>
               <button
                 type="button"
-                className="grimoire-close-btn"
+                className="gi-serif"
                 style={{
-                  background: 'linear-gradient(135deg, rgba(217, 119, 6, 0.38), rgba(120, 53, 15, 0.55))',
-                  borderColor: 'rgba(251, 191, 36, 0.65)',
-                  color: '#fde68a',
-                  padding: '5px 11px',
+                  background: 'none',
+                  border: 'none',
+                  borderBottom: '2px solid #d4af37',
+                  padding: '2px 0',
+                  color: '#f5e6c8',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  letterSpacing: '0.08em',
                   cursor: 'default',
                 }}
               >
-                📖 Full Grimoire
+                GRIMOIRE
               </button>
             </div>
           )}
           <button
             type="button"
             className="grimoire-close-btn"
+            style={{ borderRadius: '4px' }}
             onClick={onClose}
           >
-            ✕ Close Grimoire [G / Esc]
+            Close [G / Esc]
           </button>
         </div>
 

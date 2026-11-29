@@ -11,6 +11,14 @@ import { ConnectionStatus } from '../network/SignalRClient';
 import { getMasterCard } from '../core/cards';
 import { COMBAT_STYLES } from '../core/combatStyles';
 import type { PlayerDeckState } from '../core/playerDeckStore';
+import {
+  ChargeIcon,
+  CustomizeIcon,
+  EyeIcon,
+  renderHotbarSvgIcon,
+  SwordIcon,
+  WingIcon,
+} from './GameIcons';
 
 export interface ActiveDamageNumber extends FloatingDamageEvent {
   id: number;
@@ -40,16 +48,6 @@ interface HUDProps {
   onOpenSettings?: () => void;
   deckState?: PlayerDeckState;
   castBanner?: string | null;
-}
-
-function getHotbarIcon(cardId: string | null): string {
-  if (!cardId) return '+';
-  if (cardId === 'weapon') return '⚔️';
-  if (cardId === 'flight' || cardId === 'gale_flight') return '🪽';
-  if (cardId === 'invisibility' || cardId === 'phantom_cloak') return '👁️';
-  if (cardId === 'ignis_bolt' || cardId === 'blaze_nova') return '🔥';
-  if (cardId === 'aegis_barrier' || cardId === 'veil_sanctuary') return '🛡️';
-  return '✦';
 }
 
 export const HUD: React.FC<HUDProps> = ({
@@ -106,7 +104,7 @@ export const HUD: React.FC<HUDProps> = ({
           gap: '10px',
         }}
       >
-        {/* Player Health Bar (beside MiniMap on mobile so joystick has full clearance; below MiniMap on desktop) */}
+        {/* Player Health Plate */}
         <div
           style={{
             position: hideKeyboardHints ? 'fixed' : 'static',
@@ -114,13 +112,12 @@ export const HUD: React.FC<HUDProps> = ({
             left: hideKeyboardHints ? 'calc(104px + env(safe-area-inset-left, 0px))' : undefined,
             alignSelf: 'flex-start',
             marginTop: hideKeyboardHints ? undefined : '138px',
-            width: hideKeyboardHints ? '124px' : '156px',
-            padding: hideKeyboardHints ? '4px 8px' : '5px 9px',
-            borderRadius: '8px',
-            background: 'rgba(11, 14, 21, 0.84)',
-            border: '1px solid rgba(212, 175, 55, 0.42)',
+            width: hideKeyboardHints ? '128px' : '160px',
+            padding: hideKeyboardHints ? '5px 8px' : '6px 10px',
+            borderRadius: '4px',
+            background: 'rgba(20, 18, 16, 0.82)',
+            border: '1px solid rgba(212, 184, 128, 0.36)',
             boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-            backdropFilter: 'blur(8px)',
             display: 'flex',
             flexDirection: 'column',
             gap: '3px',
@@ -134,11 +131,20 @@ export const HUD: React.FC<HUDProps> = ({
               gap: '4px',
               fontSize: '11px',
               fontWeight: 700,
-              color: '#e2e8f0',
+              color: '#e7e5e4',
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            <span style={{ color: '#fde68a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '88px' }}>
+            <span
+              className="gi-serif"
+              style={{
+                color: '#f5e6c8',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                maxWidth: '88px',
+              }}
+            >
               {playerName}
             </span>
             <span>
@@ -150,24 +156,33 @@ export const HUD: React.FC<HUDProps> = ({
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '4px',
+                gap: '5px',
                 fontSize: '9px',
                 fontWeight: 700,
-                color: activeStyle.glowColor,
-                letterSpacing: '0.05em',
+                color: '#d6d3d1',
+                letterSpacing: '0.07em',
                 textTransform: 'uppercase',
               }}
             >
-              <span>{activeStyle.iconEmoji}</span>
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '1px',
+                  transform: 'rotate(45deg)',
+                  background: activeStyle.accentColor,
+                  display: 'inline-block',
+                }}
+              />
               <span>{activeStyle.name}</span>
             </div>
           )}
           <div
             style={{
               width: '100%',
-              height: '7px',
-              borderRadius: '999px',
-              background: 'rgba(255, 255, 255, 0.12)',
+              height: '6px',
+              borderRadius: '2px',
+              background: 'rgba(255, 255, 255, 0.1)',
               overflow: 'hidden',
             }}
           >
@@ -187,91 +202,99 @@ export const HUD: React.FC<HUDProps> = ({
             onClick={onOpenSettings}
             style={{
               position: 'fixed',
-              top: '56px',
-              right: '14px',
+              top: '50px',
+              right: '10px',
               zIndex: 22,
               pointerEvents: 'auto',
-              padding: '6px 11px',
-              borderRadius: '10px',
-              background: 'rgba(15, 23, 42, 0.78)',
-              border: '1px solid rgba(212, 176, 96, 0.4)',
-              color: '#fde68a',
+              padding: '5px 10px',
+              borderRadius: '4px',
+              background: 'rgba(20, 18, 16, 0.8)',
+              border: '1px solid rgba(212, 184, 128, 0.34)',
+              color: '#f5e6c8',
               fontSize: '11px',
               fontWeight: 700,
               cursor: 'pointer',
-              backdropFilter: 'blur(8px)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
             }}
           >
-            ⚙ Customize
+            <CustomizeIcon size={12} color="#d4af37" />
+            <span>Customize</span>
           </button>
         )}
 
-        {/* Active ability pills (only show connection alert if reconnecting/disconnected; no cluttering Online pill) */}
+        {/* Active ability tags (sleek dark-stone & brass, zero emoji clutter) */}
         <div
           style={{
             display: 'flex',
-            gap: '8px',
+            gap: '6px',
             flexWrap: 'wrap',
             justifyContent: 'center',
-            marginTop: hideKeyboardHints ? '54px' : undefined,
+            marginTop: hideKeyboardHints ? '72px' : undefined,
           }}
         >
           {multiplayerStatus && multiplayerStatus !== 'connected' && (
             <div
               style={{
                 padding: '4px 10px',
-                borderRadius: '999px',
-                background: 'rgba(15, 23, 42, 0.78)',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.84)',
                 border: `1px solid ${
                   multiplayerStatus === 'reconnecting'
-                    ? 'rgba(250, 204, 21, 0.7)'
-                    : 'rgba(248, 113, 113, 0.7)'
+                    ? 'rgba(212, 175, 55, 0.7)'
+                    : 'rgba(220, 38, 38, 0.7)'
                 }`,
-                color: '#f8fafc',
+                color: '#f5e6c8',
                 fontSize: '11px',
                 fontWeight: 600,
-                backdropFilter: 'blur(8px)',
               }}
             >
               {multiplayerStatus === 'reconnecting'
-                ? '🟡 Reconnecting...'
+                ? 'Reconnecting...'
                 : multiplayerStatus === 'connecting'
-                  ? '🟡 Connecting...'
-                  : '🔴 Disconnected'}
+                  ? 'Connecting...'
+                  : 'Disconnected'}
             </div>
           )}
 
           {isFlying && (
             <div
               style={{
-                padding: '6px 14px',
-                borderRadius: '999px',
-                background: 'rgba(14, 116, 144, 0.78)',
-                border: '1px solid rgba(56, 189, 248, 0.65)',
-                color: '#e0f2fe',
-                fontSize: '12px',
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.82)',
+                border: '1px solid rgba(212, 184, 128, 0.45)',
+                color: '#e7e5e4',
+                fontSize: '11px',
                 fontWeight: 600,
-                backdropFilter: 'blur(8px)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
               }}
             >
-              🕊️ Flight Active
+              <WingIcon size={12} color="#d4af37" />
+              <span>Flight Active</span>
             </div>
           )}
 
           {hasWeapon && (
             <div
               style={{
-                padding: '6px 14px',
-                borderRadius: '999px',
-                background: 'rgba(8, 145, 178, 0.72)',
-                border: '1px solid rgba(103, 232, 249, 0.65)',
-                color: '#cffafe',
-                fontSize: '12px',
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.82)',
+                border: '1px solid rgba(212, 184, 128, 0.45)',
+                color: '#f5e6c8',
+                fontSize: '11px',
                 fontWeight: 600,
-                backdropFilter: 'blur(8px)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
               }}
             >
-              ⚔️ Weapon Summoned
+              <SwordIcon size={12} color="#d4af37" />
+              <span>Weapon Drawn</span>
             </div>
           )}
 
@@ -280,26 +303,29 @@ export const HUD: React.FC<HUDProps> = ({
               style={{
                 position: 'relative',
                 overflow: 'hidden',
-                padding: '6px 14px',
-                borderRadius: '999px',
-                background: 'rgba(88, 28, 135, 0.78)',
-                border: '1px solid rgba(192, 132, 252, 0.7)',
-                color: '#f3e8ff',
-                fontSize: '12px',
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.84)',
+                border: '1px solid rgba(168, 85, 247, 0.55)',
+                color: '#f5e6c8',
+                fontSize: '11px',
                 fontWeight: 600,
                 fontVariantNumeric: 'tabular-nums',
-                backdropFilter: 'blur(8px)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
               }}
             >
-              👻 Invisible · {invisTimer.toFixed(1)}s
+              <EyeIcon size={12} color="#d8b4fe" />
+              <span>Stealth · {invisTimer.toFixed(1)}s</span>
               <div
                 style={{
                   position: 'absolute',
                   bottom: 0,
                   left: 0,
-                  height: '2.5px',
+                  height: '2px',
                   width: `${invisPct}%`,
-                  background: '#e9d5ff',
+                  background: '#d4af37',
                   transition: 'width 0.1s linear',
                 }}
               />
@@ -574,34 +600,33 @@ export const HUD: React.FC<HUDProps> = ({
                   onClick={() => !isDisabled && cardId && onActivateSlotCard?.(cardId)}
                   style={{
                     position: 'relative',
-                    minWidth: hideKeyboardHints ? '54px' : '86px',
-                    minHeight: hideKeyboardHints ? '44px' : '58px',
-                    padding: hideKeyboardHints ? '4px 6px' : '6px 10px',
-                    borderRadius: '8px',
+                    minWidth: hideKeyboardHints ? '60px' : '86px',
+                    minHeight: hideKeyboardHints ? '44px' : '56px',
+                    padding: hideKeyboardHints ? '4px 6px' : '6px 9px',
+                    borderRadius: '4px',
                     border: `1px solid ${
                       isCardActive
-                        ? '#f59e0b'
+                        ? '#d4af37'
                         : outOfCharges
-                          ? 'rgba(239, 68, 68, 0.55)'
+                          ? 'rgba(220, 38, 38, 0.6)'
                           : cardId
-                            ? 'rgba(212, 175, 55, 0.45)'
-                            : 'rgba(148, 163, 184, 0.22)'
+                            ? 'rgba(212, 184, 128, 0.36)'
+                            : 'rgba(168, 162, 158, 0.2)'
                     }`,
                     background: isCardActive
-                      ? 'rgba(120, 53, 15, 0.72)'
-                      : 'rgba(11, 14, 21, 0.76)',
-                    boxShadow: isCardActive ? '0 0 12px rgba(245, 158, 11, 0.35)' : '0 3px 10px rgba(0,0,0,0.4)',
-                    color: outOfCharges ? '#fca5a5' : cardId ? '#fef3c7' : '#64748b',
-                    fontSize: hideKeyboardHints ? '9px' : '11px',
+                      ? 'rgba(66, 48, 22, 0.88)'
+                      : 'rgba(20, 18, 16, 0.84)',
+                    boxShadow: isCardActive ? '0 0 10px rgba(212, 175, 55, 0.32)' : '0 3px 10px rgba(0,0,0,0.42)',
+                    color: outOfCharges ? '#fca5a5' : cardId ? '#f5e6c8' : '#78716c',
+                    fontSize: hideKeyboardHints ? '9px' : '10.5px',
                     fontWeight: 700,
                     cursor: !isDisabled ? 'pointer' : 'default',
-                    backdropFilter: 'blur(6px)',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: '2px',
-                    opacity: cd > 0 || outOfCharges ? 0.65 : 1,
+                    opacity: cd > 0 || outOfCharges ? 0.6 : 1,
                     touchAction: 'manipulation',
                   }}
                 >
@@ -611,12 +636,12 @@ export const HUD: React.FC<HUDProps> = ({
                         position: 'absolute',
                         top: '3px',
                         left: '5px',
-                        fontSize: '9px',
-                        color: '#94a3b8',
-                        fontWeight: 800,
+                        fontSize: '8.5px',
+                        color: '#a8a29e',
+                        fontWeight: 700,
                       }}
                     >
-                      [{idx + 1}]
+                      {idx + 1}
                     </span>
                   )}
                   {owned && (
@@ -625,33 +650,41 @@ export const HUD: React.FC<HUDProps> = ({
                         position: 'absolute',
                         top: '3px',
                         right: '5px',
-                        fontSize: '9px',
-                        color: '#fde68a',
+                        fontSize: '8.5px',
+                        color: '#d4af37',
                         fontWeight: 700,
                       }}
                     >
                       Lv.{owned.level}
                     </span>
                   )}
-                  <span style={{ fontSize: hideKeyboardHints ? '12px' : '15px', lineHeight: 1, marginTop: '4px' }}>
-                    {getHotbarIcon(cardId)}
+                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: '6px' }}>
+                    {renderHotbarSvgIcon(
+                      cardId,
+                      hideKeyboardHints ? 14 : 16,
+                      isCardActive ? '#fbbf24' : '#e7e5e4'
+                    )}
                   </span>
-                  <span style={{ textTransform: 'capitalize', maxWidth: '84px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span style={{ maxWidth: '84px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {label}
                   </span>
                   {cd > 0 ? (
-                    <span style={{ fontSize: '9px', color: '#fde047' }}>
+                    <span style={{ fontSize: '9px', color: '#f59e0b' }}>
                       {Math.ceil(cd)}s
                     </span>
                   ) : charges !== null ? (
                     <span
                       style={{
                         fontSize: '9px',
-                        color: charges > 0 ? '#38bdf8' : '#ef4444',
+                        color: charges > 0 ? '#7dd3fc' : '#f87171',
                         fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '2px',
                       }}
                     >
-                      ⚡{charges}
+                      <ChargeIcon size={8} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
+                      {charges}
                     </span>
                   ) : null}
                 </button>
