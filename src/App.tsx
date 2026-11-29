@@ -1332,7 +1332,7 @@ export function App() {
           inventory={cardInventory}
           loadout={activeLoadout}
           cooldowns={cardCooldowns}
-          onActivateCard={handleActivateCard}
+          onActivateCard={(cardId) => handleActivateCard(cardId, true)}
           onEquipCard={handleEquipCard}
           onUnequipSlot={handleUnequipSlot}
           onUpgradeCard={handleUpgradeCard}

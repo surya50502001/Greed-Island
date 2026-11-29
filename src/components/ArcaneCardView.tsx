@@ -533,92 +533,137 @@ export const ArcaneCardView: React.FC<ArcaneCardVisualProps> = React.memo(
           <CardArtScene cardId={cardId} category={category} />
         </div>
 
-        {/* Top row: tiny colored faceted diamond gem (left) + clean plain Lv.X (right) */}
+        {/* Top row: colored diamond + shortcut keycap (left) | Lv.X + right sub-line S-slot / charge pill */}
         <div
           style={{
             position: 'relative',
             zIndex: 2,
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'flex-start',
             justifyContent: 'space-between',
             padding: compact ? '4px 5px 0' : '6px 7px 0',
             width: '100%',
             pointerEvents: 'none',
           }}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3.5px' }}>
             <svg width="8" height="8" viewBox="0 0 10 10" aria-hidden="true">
               <polygon points="5,0 10,5 5,10 0,5" fill={accent.gem} />
               <polygon points="5,1.6 8.4,5 5,5" fill={accent.gemLight} opacity="0.65" />
             </svg>
-            {equippedSlot >= 0 && (
+            {shortcut ? (
               <span
                 style={{
                   background: '#eab338',
                   color: '#141210',
-                  borderRadius: '2px',
-                  padding: '0 3.5px',
-                  fontSize: compact ? '7.5px' : '8.5px',
+                  borderRadius: '3px',
+                  padding: '0 4px',
+                  fontSize: '9px',
                   fontWeight: 800,
                   lineHeight: 1.25,
                 }}
               >
-                {equippedSlot + 1}
+                {shortcut}
               </span>
-            )}
-            {equippedSlot < 0 && shortcut && (
-              <span style={{ color: '#a8a29e', fontSize: '8px', fontWeight: 700 }}>{shortcut}</span>
+            ) : (
+              equippedSlot >= 0 && (
+                <span
+                  style={{
+                    background: '#eab338',
+                    color: '#141210',
+                    borderRadius: '3px',
+                    padding: '0 4px',
+                    fontSize: compact ? '7.5px' : '8.5px',
+                    fontWeight: 800,
+                    lineHeight: 1.25,
+                  }}
+                >
+                  {equippedSlot + 1}
+                </span>
+              )
             )}
           </span>
 
-          <span
+          <div
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '2.5px',
-              color: isLocked ? '#78716c' : '#f1f5f9',
-              fontSize: compact ? '8.5px' : '10px',
-              fontWeight: 600,
-              lineHeight: 1,
-              textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              gap: '2px',
             }}
           >
-            {isSoulbound && <LockIcon size={8} color="#eab338" />}
-            <span>{isLocked ? 'Locked' : `Lv.${level}`}</span>
-          </span>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '2.5px',
+                color: isLocked ? '#78716c' : '#f1f5f9',
+                fontSize: compact ? '8.5px' : '10px',
+                fontWeight: 600,
+                lineHeight: 1,
+                textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
+              }}
+            >
+              {isSoulbound && <LockIcon size={8} color="#eab338" />}
+              <span>{isLocked ? 'Locked' : `Lv.${level}`}</span>
+            </span>
+
+            {((shortcut && equippedSlot >= 0) || (!isLocked && isChargeBased && charges !== null)) && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                {shortcut && equippedSlot >= 0 && (
+                  <span
+                    style={{
+                      padding: '0 3px',
+                      borderRadius: '3px',
+                      background: 'rgba(14, 15, 21, 0.85)',
+                      color: '#eab338',
+                      fontSize: '7.5px',
+                      fontWeight: 700,
+                      lineHeight: 1.25,
+                    }}
+                  >
+                    S{equippedSlot + 1}
+                  </span>
+                )}
+                {!isLocked && isChargeBased && charges !== null && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '1.5px',
+                      padding: '0 3.5px',
+                      borderRadius: '3px',
+                      background: 'rgba(14, 15, 21, 0.85)',
+                      fontSize: '7.5px',
+                      fontWeight: 700,
+                      lineHeight: 1.25,
+                      color: charges > 0 ? '#7dd3fc' : '#f87171',
+                    }}
+                  >
+                    <ChargeIcon size={6.5} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
+                    <span>{charges}</span>
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Bottom Area: Optional subtle charge telemetry + Crisp single-line bone-white Title */}
+        {/* Bottom Area: Crisp single-line bone-white Title */}
         <div
           style={{
             position: 'relative',
             zIndex: 2,
-            padding: compact ? '0 4px 4px' : '0 6px 6px',
+            padding: compact ? '0 3.5px 4px' : '0 6px 6px',
             width: '100%',
             pointerEvents: 'none',
           }}
         >
-          {!isLocked && isChargeBased && charges !== null && (
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '2px',
-                fontSize: '8px',
-                fontWeight: 700,
-                color: charges > 0 ? '#7dd3fc' : '#f87171',
-                marginBottom: '1px',
-              }}
-            >
-              <ChargeIcon size={7} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
-              <span>{charges}</span>
-            </div>
-          )}
-
           <div
             style={{
-              fontSize: compact ? '9px' : '11px',
+              fontSize: compact ? '8.5px' : '11px',
               fontWeight: 600,
+              letterSpacing: compact ? '-0.01em' : '0',
               color: '#f5efe2',
               lineHeight: 1.15,
               whiteSpace: 'nowrap',

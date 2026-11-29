@@ -6,7 +6,7 @@
  * filtering, searching, sorting, equipping, casting, and card fusion/upgrades.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_DEFINITIONS, CardDefinition } from '../types/game';
 import {
   ActiveCardLoadout,
@@ -17,7 +17,7 @@ import {
   DEFAULT_MAX_CARD_LEVEL,
   OwnedCardEntry,
 } from '../domain/cards/types';
-import { canActivateCard, getCardUpgradeCost } from '../domain/cards/rules';
+import { getCardUpgradeCost } from '../domain/cards/rules';
 import {
   MASTER_CARD_CATALOG,
   MAX_CARD_LEVEL,
@@ -29,6 +29,12 @@ import {
 import type { CardCategory } from '../core/cards';
 import type { PlayerDeckState } from '../core/playerDeckStore';
 import { fuseCard, grantCardCopy } from '../core/playerDeckStore';
+import {
+  indexToShortcut,
+  isExactMatch,
+  isValidPrefix,
+  shortcutToIndex,
+} from '../utils/shortcutLabels';
 import { ArcaneCardView, CardDetailBanner, getRarityStars } from './ArcaneCardView';
 import { ChargeIcon, LockIcon, SparkIcon, SwordIcon } from './GameIcons';
 import './GrimoireOverlay.css';
@@ -140,6 +146,8 @@ export function GrimoireOverlay({
   const [page, setPage] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<AnyCardId | null>(null);
   const [targetSlot, setTargetSlot] = useState<ActiveCardSlotIndex>(0);
+  const [shortcutBuffer, setShortcutBuffer] = useState('');
+  const binderResolveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Merge owned deckState cards, legacy inventory cards, and locked catalog entries
   const allEntries = useMemo(() => {
@@ -253,11 +261,16 @@ export function GrimoireOverlay({
 
   // Reset filters/selection when opened
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setShortcutBuffer('');
+      if (binderResolveTimerRef.current) clearTimeout(binderResolveTimerRef.current);
+      return;
+    }
     setCategoryFilter('All');
     setSearchQuery('');
     setPage(0);
     setSelectedCardId(null);
+    setShortcutBuffer('');
   }, [isOpen]);
 
   // Ensure a valid card stays selected
@@ -282,33 +295,97 @@ export function GrimoireOverlay({
     }
   }, [selectedCardId, loadout.slots]);
 
-  // Keyboard navigation (respecting input focus)
+  const handleActivate = useCallback(
+    (id: AnyCardId) => {
+      const ok = onActivateCard(id);
+      if (ok) onClose();
+    },
+    [onActivateCard, onClose]
+  );
+
+  // Keyboard navigation + A-F, H-Z quick-cast (respecting input focus)
   useEffect(() => {
     if (!isOpen) return;
+
+    const castItemByIndex = (oneBasedIdx: number) => {
+      const item = visibleItems[oneBasedIdx - 1];
+      if (!item) return;
+      const locked = Boolean(deckState && !item.deckCard);
+      setShortcutBuffer('');
+      setSelectedCardId(item.def.id);
+      setPage(Math.floor((oneBasedIdx - 1) / CARDS_PER_PAGE));
+      if (!locked) {
+        handleActivate(item.def.id);
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
 
       if (e.code === 'ArrowLeft') {
         e.preventDefault();
         setPage((prev) => (prev > 0 ? prev - 1 : totalPages - 1));
-      } else if (e.code === 'ArrowRight') {
+        return;
+      }
+      if (e.code === 'ArrowRight') {
         e.preventDefault();
         setPage((prev) => (prev + 1) % totalPages);
+        return;
+      }
+      if (e.code === 'Enter' && shortcutBuffer) {
+        const idx = shortcutToIndex(shortcutBuffer);
+        if (idx >= 1 && idx <= visibleItems.length) {
+          e.preventDefault();
+          if (binderResolveTimerRef.current) clearTimeout(binderResolveTimerRef.current);
+          castItemByIndex(idx);
+        }
+        return;
+      }
+
+      if (e.code === 'KeyG' || e.key.toUpperCase() === 'G') return;
+      const letter = e.key.toUpperCase();
+      if (!/^[A-FH-Z]$/.test(letter)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const total = visibleItems.length;
+      const nextBuffer = shortcutBuffer + letter;
+      const nextIsExact = isExactMatch(nextBuffer, total);
+      const nextIsPrefix = isValidPrefix(nextBuffer, total);
+
+      if (!nextIsPrefix && !nextIsExact) {
+        setShortcutBuffer('');
+        return;
+      }
+      if (binderResolveTimerRef.current) clearTimeout(binderResolveTimerRef.current);
+
+      const idx = shortcutToIndex(nextBuffer);
+      if (idx >= 1 && idx <= total) {
+        setSelectedCardId(visibleItems[idx - 1].def.id);
+        setPage(Math.floor((idx - 1) / CARDS_PER_PAGE));
+      }
+
+      const isAlsoPrefix =
+        isValidPrefix(nextBuffer + 'A', total) || isValidPrefix(nextBuffer + 'B', total);
+
+      if (nextIsExact && !isAlsoPrefix) {
+        castItemByIndex(idx);
+      } else {
+        setShortcutBuffer(nextBuffer);
+        if (nextIsExact) {
+          binderResolveTimerRef.current = setTimeout(() => castItemByIndex(idx), 360);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, totalPages]);
-
-  const handleActivate = useCallback(
-    (id: AnyCardId) => {
-      if (!canActivateCard(id, loadout, cooldowns).allowed) return;
-      onActivateCard(id);
-      onClose();
-    },
-    [loadout, cooldowns, onActivateCard, onClose]
-  );
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (binderResolveTimerRef.current) clearTimeout(binderResolveTimerRef.current);
+    };
+  }, [isOpen, totalPages, visibleItems, deckState, shortcutBuffer, handleActivate]);
 
   if (!isOpen) return null;
 
@@ -358,10 +435,7 @@ export function GrimoireOverlay({
   );
 
   const outOfCharges = Boolean(selMaster && selDeck && selCharges !== null && selCharges <= 0);
-  const activationCheck = selDef
-    ? canActivateCard(selDef.id, loadout, cooldowns)
-    : { allowed: false, reason: 'not_equipped' };
-  const canCastSelected = Boolean(!selLocked && !outOfCharges && activationCheck.allowed);
+  const canCastSelected = Boolean(!selLocked && !outOfCharges && selCdRemaining <= 0);
 
   return (
     <aside
@@ -494,11 +568,12 @@ export function GrimoireOverlay({
             </div>
           ) : (
             <div className="full-grimoire-grid">
-              {pageItems.map(({ entry, def, deckCard }) => {
+              {pageItems.map(({ entry, def, deckCard }, idx) => {
                 const locked = Boolean(deckState && !deckCard);
                 const level = deckCard ? deckCard.level : entry.level;
                 const equippedIdx = loadout.slots.indexOf(def.id);
                 const master = getMasterCard(def.id);
+                const shortcut = indexToShortcut(safePage * CARDS_PER_PAGE + idx + 1);
                 return (
                   <div key={def.id} style={{ minHeight: '78px' }}>
                     <ArcaneCardView
@@ -514,6 +589,7 @@ export function GrimoireOverlay({
                       isChargeBased={Boolean(master && master.chargesPerCopy !== null)}
                       isSoulbound={deckCard?.isSoulbound ?? false}
                       equippedSlot={equippedIdx}
+                      shortcut={shortcut}
                       cooldownSec={cooldowns[def.id] ?? 0}
                       isActive={activeMap[def.id] ?? false}
                       isSelected={selDef?.id === def.id}

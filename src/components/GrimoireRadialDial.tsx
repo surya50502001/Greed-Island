@@ -5,7 +5,7 @@
  * movement, 3D held Grimoire, and the bottom hotbar stay 100% unobstructed.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CARD_DEFINITIONS, CardDefinition } from '../types/game';
 import {
   ActiveCardSlotIndex,
@@ -20,6 +20,12 @@ import {
   getMasterCard,
 } from '../core/cards';
 import { PlayerDeckState, getPreferredCardIds } from '../core/playerDeckStore';
+import {
+  indexToShortcut,
+  isExactMatch,
+  isValidPrefix,
+  shortcutToIndex,
+} from '../utils/shortcutLabels';
 import { ArcaneCardView, CardArtScene, getRarityStars } from './ArcaneCardView';
 import { BookIcon } from './GameIcons';
 
@@ -92,6 +98,10 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [entered, setEntered] = useState(false);
+  const [shortcutBuffer, setShortcutBuffer] = useState('');
+  const [shortcutInvalid, setShortcutInvalid] = useState(false);
+  const justOpenedRef = useRef(false);
+  const resolveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
   );
@@ -103,22 +113,34 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
   }, []);
 
   const displayIds = filterMode === 'recent' ? recentIds : allPreferredIds;
-  const isWideInspector = viewportWidth >= 960;
-  const cardsPerPage = viewportWidth >= 780 ? 5 : 3;
+  const isWideInspector = viewportWidth >= 740;
+  const cardsPerPage = viewportWidth >= 740 ? 5 : 3;
   const totalPages = Math.max(1, Math.ceil(displayIds.length / cardsPerPage));
 
   useEffect(() => {
     if (!isOpen) {
       setEntered(false);
+      setShortcutBuffer('');
+      setShortcutInvalid(false);
+      if (resolveTimerRef.current) clearTimeout(resolveTimerRef.current);
       return;
     }
     setPage(0);
+    setShortcutBuffer('');
+    setShortcutInvalid(false);
+    justOpenedRef.current = true;
+    const guardTimer = setTimeout(() => {
+      justOpenedRef.current = false;
+    }, 140);
     if (!selectedCardId || !displayIds.includes(selectedCardId)) {
       const midIdx = Math.min(Math.floor(cardsPerPage / 2), Math.max(0, displayIds.length - 1));
       setSelectedCardId(displayIds[midIdx] ?? displayIds[0] ?? null);
     }
     const raf = requestAnimationFrame(() => setEntered(true));
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(guardTimer);
+    };
   }, [isOpen, displayIds, cardsPerPage, selectedCardId]);
 
   const stepPage = useCallback(
@@ -135,7 +157,7 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
     [totalPages, cardsPerPage, displayIds]
   );
 
-  // Wheel / Arrow / Q-E paging + Enter/E cast + 1-4 equip slot
+  // Wheel / Arrow paging + A-F, H-Z alphabetical quick-cast + Enter/Space cast + 1-4 equip slot
   useEffect(() => {
     if (!isOpen) return;
 
@@ -144,8 +166,20 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
       stepPage(e.deltaY > 0 ? 1 : -1);
     };
 
+    const castByOneBasedIndex = (oneBasedIdx: number) => {
+      const targetId = displayIds[oneBasedIdx - 1];
+      if (!targetId) return;
+      setShortcutBuffer('');
+      onCastCard(targetId);
+      onClose();
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'ArrowLeft' || e.code === 'KeyQ') {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+      if (e.code === 'ArrowLeft') {
         e.preventDefault();
         stepPage(-1);
         return;
@@ -155,13 +189,31 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
         stepPage(1);
         return;
       }
-      if (selectedCardId) {
-        if (e.code === 'KeyE' || e.code === 'Enter') {
-          e.preventDefault();
+      if (e.code === 'Backspace' && shortcutBuffer) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShortcutBuffer((prev) => prev.slice(0, -1));
+        return;
+      }
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (shortcutBuffer) {
+          const bufIdx = shortcutToIndex(shortcutBuffer);
+          if (bufIdx >= 1 && bufIdx <= displayIds.length) {
+            if (resolveTimerRef.current) clearTimeout(resolveTimerRef.current);
+            castByOneBasedIndex(bufIdx);
+            return;
+          }
+        }
+        if (selectedCardId) {
           onCastCard(selectedCardId);
           onClose();
-          return;
         }
+        return;
+      }
+
+      if (selectedCardId) {
         const slotMap: Record<string, ActiveCardSlotIndex> = {
           Digit1: 0,
           Digit2: 1,
@@ -173,6 +225,54 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
           e.preventDefault();
           e.stopPropagation();
           onEquipCard(selectedCardId, slotIdx);
+          return;
+        }
+      }
+
+      if (justOpenedRef.current) return;
+      if (e.code === 'KeyG' || e.key.toUpperCase() === 'G') return;
+
+      const letter = e.key.toUpperCase();
+      if (!/^[A-FH-Z]$/.test(letter)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const total = displayIds.length;
+      const nextBuffer = shortcutBuffer + letter;
+      const nextIsExact = isExactMatch(nextBuffer, total);
+      const nextIsPrefix = isValidPrefix(nextBuffer, total);
+
+      if (!nextIsPrefix && !nextIsExact) {
+        setShortcutBuffer(nextBuffer);
+        setShortcutInvalid(true);
+        setTimeout(() => {
+          setShortcutBuffer('');
+          setShortcutInvalid(false);
+        }, 380);
+        return;
+      }
+
+      setShortcutInvalid(false);
+      if (resolveTimerRef.current) clearTimeout(resolveTimerRef.current);
+
+      const idx = shortcutToIndex(nextBuffer);
+      if (idx >= 1 && idx <= total) {
+        setSelectedCardId(displayIds[idx - 1]);
+        setPage(Math.floor((idx - 1) / cardsPerPage));
+      }
+
+      const isAlsoPrefix =
+        isValidPrefix(nextBuffer + 'A', total) || isValidPrefix(nextBuffer + 'B', total);
+
+      if (nextIsExact && !isAlsoPrefix) {
+        castByOneBasedIndex(idx);
+      } else {
+        setShortcutBuffer(nextBuffer);
+        if (nextIsExact) {
+          resolveTimerRef.current = setTimeout(() => {
+            castByOneBasedIndex(idx);
+          }, 360);
         }
       }
     };
@@ -182,8 +282,19 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
     return () => {
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown, true);
+      if (resolveTimerRef.current) clearTimeout(resolveTimerRef.current);
     };
-  }, [isOpen, selectedCardId, stepPage, onCastCard, onEquipCard, onClose]);
+  }, [
+    isOpen,
+    displayIds,
+    cardsPerPage,
+    selectedCardId,
+    shortcutBuffer,
+    stepPage,
+    onCastCard,
+    onEquipCard,
+    onClose,
+  ]);
 
   if (!isOpen) return null;
 
@@ -198,12 +309,14 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
   const selCd =
     selMaster && selOwned ? getCardCooldownAtLevel(selMaster, selOwned.level) : null;
   const starsCount = selDef ? getRarityStars(selDef.rarity) : 3;
+  const activeIndex = activeId ? displayIds.indexOf(activeId) : -1;
+  const selectedShortcut = activeIndex >= 0 ? indexToShortcut(activeIndex + 1) : '';
 
   return (
     <div
       style={{
         position: 'fixed',
-        top: viewportWidth < 760 ? '36px' : '28px',
+        top: viewportWidth < 740 ? '34px' : '26px',
         left: '50%',
         transform: `translate(-50%, ${entered ? '0px' : '-8px'})`,
         opacity: entered ? 1 : 0,
@@ -228,7 +341,7 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          padding: viewportWidth < 760 ? '12px 8px 6px' : '13px 11px 7px',
+          padding: viewportWidth < 740 ? '12px 8px 6px' : '13px 10px 7px',
           borderRadius: '8px',
           background: 'rgba(14, 15, 20, 0.9)',
           border: '1px solid rgba(168, 138, 82, 0.55)',
@@ -259,8 +372,11 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
             className="gi-serif"
             style={{ color: '#f5efe2', fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.06em' }}
           >
-            Grimoire — Cards
+            {shortcutBuffer ? `Quick Cast: ${shortcutBuffer}` : 'Grimoire — Cards'}
           </span>
+          {shortcutInvalid && (
+            <span style={{ color: '#f87171', fontSize: '9px', fontWeight: 700 }}>×</span>
+          )}
           <span style={{ color: '#eab338', fontSize: '8px' }}>◆</span>
         </div>
 
@@ -340,7 +456,7 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
         </div>
 
         {/* Horizontal Card Row + Left/Right Gold Chevrons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
           <button
             type="button"
             onClick={() => stepPage(-1)}
@@ -359,8 +475,8 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
             ‹
           </button>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: viewportWidth < 760 ? '6px' : '7px' }}>
-            {pageIds.map((cardId) => {
+          <div style={{ display: 'flex', alignItems: 'center', gap: viewportWidth < 740 ? '6px' : '7px' }}>
+            {pageIds.map((cardId, idx) => {
               const def = resolveCardMeta(cardId);
               const master = getMasterCard(cardId);
               const owned = deckState.ownedCards[cardId];
@@ -370,13 +486,14 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
                 ((cardId === 'flight' || cardId === 'gale_flight') && isFlying) ||
                 (cardId === 'weapon' && hasWeapon) ||
                 ((cardId === 'invisibility' || cardId === 'phantom_cloak') && isInvisible);
+              const keyLabel = indexToShortcut(safePage * cardsPerPage + idx + 1);
 
               return (
                 <div
                   key={cardId}
                   style={{
-                    width: viewportWidth < 760 ? '58px' : '70px',
-                    height: viewportWidth < 760 ? '74px' : '88px',
+                    width: viewportWidth < 740 ? '64px' : '76px',
+                    height: viewportWidth < 740 ? '80px' : '92px',
                     transform: isSelected ? 'translateY(-2px) scale(1.05)' : 'scale(0.98)',
                     transition: 'transform 0.15s cubic-bezier(0.16, 1, 0.3, 1)',
                     zIndex: isSelected ? 4 : 1,
@@ -395,6 +512,7 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
                     isChargeBased={Boolean(master && master.chargesPerCopy !== null)}
                     isSoulbound={owned?.isSoulbound ?? false}
                     equippedSlot={equippedSlot}
+                    shortcut={keyLabel}
                     cooldownSec={cooldowns[cardId] ?? 0}
                     isActive={isActive}
                     isSelected={isSelected}
@@ -456,100 +574,100 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
         )}
       </div>
 
-      {/* Detached Detail Inspector Panel */}
+      {/* Detached Detail Inspector: Side Card Panel (>=740px) OR Ultra-Slim 1-Row Strip (<740px) */}
       {selDef && selOwned && activeId && (
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          onTouchStart={(e) => e.stopPropagation()}
-          style={{
-            pointerEvents: 'auto',
-            position: 'relative',
-            width: isWideInspector ? '225px' : 'min(92vw, 350px)',
-            padding: '9px 10px',
-            borderRadius: '8px',
-            background: 'rgba(14, 15, 20, 0.92)',
-            border: '1px solid rgba(168, 138, 82, 0.55)',
-            boxShadow: '0 12px 28px rgba(0, 0, 0, 0.65)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-          }}
-        >
-          <button
-            type="button"
-            aria-label="Close cards"
-            onClick={onClose}
+        isWideInspector ? (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
             style={{
-              position: 'absolute',
-              top: '-8px',
-              right: '-8px',
-              width: '20px',
-              height: '20px',
-              borderRadius: '999px',
-              background: '#13151d',
-              border: '1px solid rgba(168, 138, 82, 0.68)',
-              color: '#f5efe2',
-              fontSize: '11px',
-              lineHeight: 1,
-              cursor: 'pointer',
+              pointerEvents: 'auto',
+              position: 'relative',
+              width: '205px',
+              padding: '8px 9px',
+              borderRadius: '8px',
+              background: 'rgba(14, 15, 20, 0.92)',
+              border: '1px solid rgba(168, 138, 82, 0.55)',
+              boxShadow: '0 12px 28px rgba(0, 0, 0, 0.65)',
+              backdropFilter: 'blur(8px)',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
+              flexDirection: 'column',
+              gap: '6px',
             }}
           >
-            ×
-          </button>
-
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <div
+            <button
+              type="button"
+              aria-label="Close cards"
+              onClick={onClose}
               style={{
-                width: isWideInspector ? '44px' : '38px',
-                height: isWideInspector ? '54px' : '46px',
-                borderRadius: '4px',
-                border: '1px solid #967c4b',
-                overflow: 'hidden',
-                flexShrink: 0,
+                position: 'absolute',
+                top: '-8px',
+                right: '-8px',
+                width: '20px',
+                height: '20px',
+                borderRadius: '999px',
+                background: '#13151d',
+                border: '1px solid rgba(168, 138, 82, 0.68)',
+                color: '#f5efe2',
+                fontSize: '11px',
+                lineHeight: 1,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
               }}
             >
-              <CardArtScene cardId={activeId} category={selDef.category} />
-            </div>
+              ×
+            </button>
 
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
               <div
-                className="gi-serif"
-                style={{ fontSize: '12px', fontWeight: 700, color: '#f5efe2', lineHeight: 1.2 }}
+                style={{
+                  width: '40px',
+                  height: '48px',
+                  borderRadius: '4px',
+                  border: '1px solid #967c4b',
+                  overflow: 'hidden',
+                  flexShrink: 0,
+                }}
               >
-                {selDef.name}
+                <CardArtScene cardId={activeId} category={selDef.category} />
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '2px' }}>
-                <span style={{ color: '#eab338', fontSize: '10px', letterSpacing: '1px' }}>
-                  {'★'.repeat(starsCount)}
-                </span>
-                <span style={{ color: '#cbd5e1', fontSize: '9.5px', fontWeight: 700 }}>
-                  Lv.{selOwned.level}
-                </span>
-              </div>
-              <div style={{ fontSize: '9.5px', color: '#94a3b8', marginTop: '1px' }}>
-                {selPower !== null && selPower > 0 && (
-                  <span style={{ color: '#fb923c', fontWeight: 700, marginRight: '6px' }}>PWR {selPower}</span>
-                )}
-                {selOwned.charges !== null ? (
-                  <span style={{ color: '#7dd3fc', fontWeight: 700 }}>⚡ {selOwned.charges} left</span>
-                ) : selCd !== null && selCd > 0 ? (
-                  <span style={{ color: '#cbd5e1' }}>CD {selCd.toFixed(1)}s</span>
-                ) : (
-                  <span>Toggle Ability</span>
-                )}
+
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  className="gi-serif"
+                  style={{ fontSize: '11.5px', fontWeight: 700, color: '#f5efe2', lineHeight: 1.2 }}
+                >
+                  {selDef.name}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '2px' }}>
+                  <span style={{ color: '#eab338', fontSize: '9.5px', letterSpacing: '1px' }}>
+                    {'★'.repeat(starsCount)}
+                  </span>
+                  <span style={{ color: '#cbd5e1', fontSize: '9.5px', fontWeight: 700 }}>
+                    Lv.{selOwned.level}
+                  </span>
+                </div>
+                <div style={{ fontSize: '9.5px', color: '#94a3b8', marginTop: '1px' }}>
+                  {selPower !== null && selPower > 0 && (
+                    <span style={{ color: '#fb923c', fontWeight: 700, marginRight: '6px' }}>PWR {selPower}</span>
+                  )}
+                  {selOwned.charges !== null ? (
+                    <span style={{ color: '#7dd3fc', fontWeight: 700 }}>⚡ {selOwned.charges}</span>
+                  ) : selCd !== null && selCd > 0 ? (
+                    <span style={{ color: '#cbd5e1' }}>CD {selCd.toFixed(1)}s</span>
+                  ) : (
+                    <span>Toggle</span>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
 
-          <div style={{ fontSize: '10.5px', color: '#b8b5ad', lineHeight: 1.3 }}>
-            {selDef.description}
-          </div>
+            <div style={{ fontSize: '10px', color: '#b8b5ad', lineHeight: 1.3 }}>
+              {selDef.description}
+            </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
             <button
               type="button"
               onClick={() => {
@@ -557,8 +675,7 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
                 onClose();
               }}
               style={{
-                flex: 1,
-                minWidth: '72px',
+                width: '100%',
                 padding: '4px 8px',
                 borderRadius: '4px',
                 border: '1px solid #f7c948',
@@ -569,26 +686,123 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
                 cursor: 'pointer',
               }}
             >
-              Cast [E]
+              Cast [{selectedShortcut || 'Enter'}]
             </button>
 
-            <div style={{ display: 'inline-flex', gap: '3px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <div style={{ display: 'inline-flex', gap: '3px', flex: 1 }}>
+                {([0, 1, 2, 3] as ActiveCardSlotIndex[]).map((slotIdx) => {
+                  const isInSlot = deckState.activeDeck[slotIdx] === activeId;
+                  return (
+                    <button
+                      key={slotIdx}
+                      type="button"
+                      title={`Equip to Slot ${slotIdx + 1}`}
+                      onClick={() => onEquipCard(activeId, slotIdx)}
+                      style={{
+                        flex: 1,
+                        height: '22px',
+                        borderRadius: '4px',
+                        border: `1px solid ${isInSlot ? '#eab338' : 'rgba(150, 124, 75, 0.35)'}`,
+                        background: isInSlot ? '#eab338' : '#1a1b23',
+                        color: isInSlot ? '#141210' : '#cbd5e1',
+                        fontSize: '9.5px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {slotIdx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenFullBinder}
+                style={{
+                  padding: '3px 7px',
+                  height: '22px',
+                  borderRadius: '4px',
+                  border: '1px solid rgba(150, 124, 75, 0.38)',
+                  background: '#1a1b23',
+                  color: '#e2e8f0',
+                  fontSize: '9.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Details
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            style={{
+              pointerEvents: 'auto',
+              maxWidth: '94vw',
+              padding: '5px 8px',
+              borderRadius: '6px',
+              background: 'rgba(14, 15, 20, 0.92)',
+              border: '1px solid rgba(168, 138, 82, 0.55)',
+              boxShadow: '0 8px 20px rgba(0, 0, 0, 0.6)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <span
+              className="gi-serif"
+              style={{
+                fontSize: '10.5px',
+                fontWeight: 700,
+                color: '#f5efe2',
+                whiteSpace: 'nowrap',
+                maxWidth: '105px',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {selDef.name}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onCastCard(activeId);
+                onClose();
+              }}
+              style={{
+                padding: '3px 8px',
+                borderRadius: '4px',
+                border: '1px solid #f7c948',
+                background: '#eab338',
+                color: '#141210',
+                fontSize: '10px',
+                fontWeight: 800,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Cast [{selectedShortcut || 'Enter'}]
+            </button>
+            <div style={{ display: 'inline-flex', gap: '2px' }}>
               {([0, 1, 2, 3] as ActiveCardSlotIndex[]).map((slotIdx) => {
                 const isInSlot = deckState.activeDeck[slotIdx] === activeId;
                 return (
                   <button
                     key={slotIdx}
                     type="button"
-                    title={`Equip to Slot ${slotIdx + 1}`}
                     onClick={() => onEquipCard(activeId, slotIdx)}
                     style={{
-                      width: '22px',
-                      height: '24px',
-                      borderRadius: '4px',
+                      width: '20px',
+                      height: '20px',
+                      borderRadius: '3px',
                       border: `1px solid ${isInSlot ? '#eab338' : 'rgba(150, 124, 75, 0.35)'}`,
                       background: isInSlot ? '#eab338' : '#1a1b23',
                       color: isInSlot ? '#141210' : '#cbd5e1',
-                      fontSize: '10px',
+                      fontSize: '9.5px',
                       fontWeight: 700,
                       cursor: 'pointer',
                     }}
@@ -598,25 +812,42 @@ export const GrimoireRadialDial: React.FC<GrimoireRadialDialProps> = ({
                 );
               })}
             </div>
-
             <button
               type="button"
               onClick={onOpenFullBinder}
               style={{
-                padding: '4px 8px',
+                padding: '3px 6px',
                 borderRadius: '4px',
                 border: '1px solid rgba(150, 124, 75, 0.38)',
                 background: '#1a1b23',
                 color: '#e2e8f0',
-                fontSize: '10.5px',
+                fontSize: '9.5px',
                 fontWeight: 700,
                 cursor: 'pointer',
               }}
             >
               Details
             </button>
+            <button
+              type="button"
+              aria-label="Close cards"
+              onClick={onClose}
+              style={{
+                width: '18px',
+                height: '18px',
+                borderRadius: '999px',
+                background: '#13151d',
+                border: '1px solid rgba(168, 138, 82, 0.6)',
+                color: '#f5efe2',
+                fontSize: '10px',
+                lineHeight: 1,
+                cursor: 'pointer',
+              }}
+            >
+              ×
+            </button>
           </div>
-        </div>
+        )
       )}
     </div>
   );

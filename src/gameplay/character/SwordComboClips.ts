@@ -851,84 +851,105 @@ export function solveLeftArmBookHold(
         quat: info.bone.quaternion.clone(),
       });
     }
-    info.bone.quaternion.copy(info.bindLocalQuat);
   }
 
-  const isVrm0 = Boolean(uInfo.isVrm0);
-  const hipsInfo = bindMap.get('Hips');
-  let hipWorldBaseY = 0.98;
-  let rigUnitScale = 1;
-  if (hipsInfo) {
-    hipsInfo.bone.position.copy(hipsInfo.hipsRestPos);
-    scene.updateMatrixWorld(true);
-    const hipWPos = new THREE.Vector3();
-    hipsInfo.bone.getWorldPosition(hipWPos);
-    const footBone = bindMap.get('Foot.L')?.bone ?? bindMap.get('Foot.R')?.bone;
-    if (footBone) {
-      const footWPos = new THREE.Vector3();
-      footBone.getWorldPosition(footWPos);
-      rigUnitScale = Math.max(0.1, hipWPos.y - footWPos.y) / 0.88;
-      hipWorldBaseY = footWPos.y;
-    } else {
-      rigUnitScale = 1 / hipsInfo.hipsUnitScale;
-      hipWorldBaseY = 0;
+  // Neutralize any mounted parent/world transform (e.g. Player modelRef Math.PI rotation)
+  // so world-space IK positions & directions evaluate strictly in model bind space.
+  const origParent = scene.parent;
+  const origPos = scene.position.clone();
+  const origQuat = scene.quaternion.clone();
+  const origScale = scene.scale.clone();
+
+  try {
+    scene.parent = null;
+    scene.position.set(0, 0, 0);
+    scene.quaternion.identity();
+    scene.scale.set(1, 1, 1);
+
+    for (const info of bindMap.values()) {
+      info.bone.quaternion.copy(info.bindLocalQuat);
     }
-  } else {
+
+    const isVrm0 = Boolean(uInfo.isVrm0);
+    const hipsInfo = bindMap.get('Hips');
+    let hipWorldBaseY = 0.98;
+    let rigUnitScale = 1;
+    if (hipsInfo) {
+      hipsInfo.bone.position.copy(hipsInfo.hipsRestPos);
+      scene.updateMatrixWorld(true);
+      const hipWPos = new THREE.Vector3();
+      hipsInfo.bone.getWorldPosition(hipWPos);
+      const footBone = bindMap.get('Foot.L')?.bone ?? bindMap.get('Foot.R')?.bone;
+      if (footBone) {
+        const footWPos = new THREE.Vector3();
+        footBone.getWorldPosition(footWPos);
+        rigUnitScale = Math.max(0.1, hipWPos.y - footWPos.y) / 0.88;
+        hipWorldBaseY = footWPos.y;
+      } else {
+        rigUnitScale = 1 / hipsInfo.hipsUnitScale;
+        hipWorldBaseY = 0;
+      }
+    } else {
+      scene.updateMatrixWorld(true);
+    }
+
+    // Comfortable front-left chest reading position so open Grimoire is cleanly visible
+    const ik = solveArmFrame(
+      'L',
+      scene,
+      bindMap,
+      isVrm0,
+      hipWorldBaseY,
+      rigUnitScale,
+      [-0.26, 1.06, 0.34],
+      [-0.38, 0.84, 0.04],
+      null,
+      null
+    );
+
+    let result: LeftArmBookHoldPose | null = null;
+    if (ik) {
+      const upperQuat = new THREE.Quaternion(...ik.upperArmQ);
+      const lowerQuat = new THREE.Quaternion(...ik.lowerArmQ);
+
+      uInfo.bone.quaternion.copy(upperQuat);
+      lInfo.bone.quaternion.copy(lowerQuat);
+      hInfo.bone.quaternion.copy(hInfo.bindLocalQuat);
+      scene.updateMatrixWorld(true);
+
+      const lowerWorldQ = new THREE.Quaternion();
+      lInfo.bone.getWorldQuaternion(lowerWorldQ).normalize();
+      const handWorldQ = new THREE.Quaternion();
+      hInfo.bone.getWorldQuaternion(handWorldQ).normalize();
+
+      const curPalmWorld = new THREE.Vector3(0, -1, 0).applyQuaternion(handWorldQ).normalize();
+      const tgtPalmWorld = charVecToScene([0.12, 0.92, -0.36], isVrm0, new THREE.Vector3()).normalize();
+      const qAlign = new THREE.Quaternion().setFromUnitVectors(curPalmWorld, tgtPalmWorld);
+      const desiredHandWorldQ = qAlign.multiply(handWorldQ).normalize();
+      const handQuat = lowerWorldQ.clone().invert().multiply(desiredHandWorldQ).normalize();
+
+      result = {
+        shoulderBone: cInfo?.bone,
+        shoulderQuat: cInfo?.bindLocalQuat.clone(),
+        upperArmBone: uInfo.bone,
+        lowerArmBone: lInfo.bone,
+        handBone: hInfo.bone,
+        upperQuat,
+        lowerQuat,
+        handQuat,
+      };
+    }
+
+    return result;
+  } finally {
+    for (const [bone, orig] of saved.entries()) {
+      bone.position.copy(orig.pos);
+      bone.quaternion.copy(orig.quat);
+    }
+    scene.parent = origParent;
+    scene.position.copy(origPos);
+    scene.quaternion.copy(origQuat);
+    scene.scale.copy(origScale);
     scene.updateMatrixWorld(true);
   }
-
-  // Comfortable low-chest / solar-plexus reading position with elbow naturally tucked down at ribcage
-  const ik = solveArmFrame(
-    'L',
-    scene,
-    bindMap,
-    isVrm0,
-    hipWorldBaseY,
-    rigUnitScale,
-    [-0.18, 1.04, 0.34],
-    [-0.30, 0.88, 0.02],
-    null,
-    null
-  );
-
-  let result: LeftArmBookHoldPose | null = null;
-  if (ik) {
-    const upperQuat = new THREE.Quaternion(...ik.upperArmQ);
-    const lowerQuat = new THREE.Quaternion(...ik.lowerArmQ);
-
-    uInfo.bone.quaternion.copy(upperQuat);
-    lInfo.bone.quaternion.copy(lowerQuat);
-    hInfo.bone.quaternion.copy(hInfo.bindLocalQuat);
-    scene.updateMatrixWorld(true);
-
-    const lowerWorldQ = new THREE.Quaternion();
-    lInfo.bone.getWorldQuaternion(lowerWorldQ).normalize();
-    const handWorldQ = new THREE.Quaternion();
-    hInfo.bone.getWorldQuaternion(handWorldQ).normalize();
-
-    const curPalmWorld = new THREE.Vector3(0, -1, 0).applyQuaternion(handWorldQ).normalize();
-    const tgtPalmWorld = charVecToScene([0.14, 0.92, -0.36], isVrm0, new THREE.Vector3()).normalize();
-    const qAlign = new THREE.Quaternion().setFromUnitVectors(curPalmWorld, tgtPalmWorld);
-    const desiredHandWorldQ = qAlign.multiply(handWorldQ).normalize();
-    const handQuat = lowerWorldQ.clone().invert().multiply(desiredHandWorldQ).normalize();
-
-    result = {
-      shoulderBone: cInfo?.bone,
-      shoulderQuat: cInfo?.bindLocalQuat.clone(),
-      upperArmBone: uInfo.bone,
-      lowerArmBone: lInfo.bone,
-      handBone: hInfo.bone,
-      upperQuat,
-      lowerQuat,
-      handQuat,
-    };
-  }
-
-  for (const [bone, orig] of saved.entries()) {
-    bone.position.copy(orig.pos);
-    bone.quaternion.copy(orig.quat);
-  }
-  scene.updateMatrixWorld(true);
-
-  return result;
 }

@@ -167,7 +167,15 @@ describe('VRM animation & dual-arm IK verification', () => {
     expect(pElbowL.z).toBeGreaterThan(pHandL.z + 0.05); // left elbow behind left wrist
     expect(pElbowR.z).toBeGreaterThan(pHandR.z + 0.05); // right elbow behind right wrist
 
-    // Also verify [G] left-hand open-Grimoire hold pose WHILE Mixamo Idle is active (chest height, forward)
+    // Also verify [G] left-hand open-Grimoire hold pose WHILE mounted under a Math.PI-rotated,
+    // translated & scaled parent (mirroring Player.tsx modelRef + groupRef) AND Mixamo Idle active
+    const parentGroup = new THREE.Group();
+    parentGroup.position.set(14, 2.5, -9);
+    parentGroup.rotation.y = Math.PI;
+    parentGroup.scale.setScalar(1.08);
+    parentGroup.add(vrm.scene);
+    parentGroup.updateMatrixWorld(true);
+
     const mixamoPath = path.resolve(cwd, 'public/models/animations_mixamo.glb');
     if (fs.existsSync(mixamoPath)) {
       const mixamo = parseGlbHierarchy(mixamoPath);
@@ -188,17 +196,22 @@ describe('VRM animation & dual-arm IK verification', () => {
       bookPose.upperArmBone.quaternion.copy(bookPose.upperQuat);
       bookPose.lowerArmBone.quaternion.copy(bookPose.lowerQuat);
       bookPose.handBone.quaternion.copy(bookPose.handQuat);
-      vrm.scene.updateMatrixWorld(true);
-      const bookShoulderPos = new THREE.Vector3();
-      const bookElbowPos = new THREE.Vector3();
-      const bookHandPos = new THREE.Vector3();
-      bookPose.upperArmBone.getWorldPosition(bookShoulderPos);
-      bookPose.lowerArmBone.getWorldPosition(bookElbowPos);
-      bookPose.handBone.getWorldPosition(bookHandPos);
-      expect(bookHandPos.y).toBeGreaterThan(0.95);
-      expect(bookHandPos.y).toBeLessThan(1.22); // chest/solar-plexus height, never cheek/ear!
-      expect(bookHandPos.z).toBeLessThan(-0.18); // in front of torso (VRM -Z forward)
-      expect(bookElbowPos.y).toBeLessThan(bookShoulderPos.y - 0.12);
+      parentGroup.updateMatrixWorld(true);
+      const bookShoulderLocal = new THREE.Vector3();
+      const bookElbowLocal = new THREE.Vector3();
+      const bookHandLocal = new THREE.Vector3();
+      bookPose.upperArmBone.getWorldPosition(bookShoulderLocal);
+      bookPose.lowerArmBone.getWorldPosition(bookElbowLocal);
+      bookPose.handBone.getWorldPosition(bookHandLocal);
+      vrm.scene.worldToLocal(bookShoulderLocal);
+      vrm.scene.worldToLocal(bookElbowLocal);
+      vrm.scene.worldToLocal(bookHandLocal);
+      expect(bookHandLocal.x).toBeLessThan(-0.14); // strictly on character's LEFT side, never crossed to right
+      expect(bookHandLocal.y).toBeGreaterThan(0.95);
+      expect(bookHandLocal.y).toBeLessThan(1.22); // chest/solar-plexus height, never cheek/ear!
+      expect(bookHandLocal.z).toBeLessThan(-0.2); // in front of torso (VRM -Z forward)
+      expect(bookElbowLocal.y).toBeLessThan(bookShoulderLocal.y - 0.12);
     }
+    parentGroup.remove(vrm.scene);
   });
 });

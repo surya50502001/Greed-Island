@@ -738,7 +738,7 @@ export const HUD: React.FC<HUDProps> = ({
             }}
           >
             {isGrimoireOpen
-              ? 'Click card to cast  •  1–4 Equip Slot  •  Tab Full Book'
+              ? 'Press [A–F, H–Z] Quick-Cast  •  1–4 Equip  •  Tab Full Book  •  G Close'
               : 'Press [G] Combat Dial  •  [M] World Map'}
           </div>
         )}

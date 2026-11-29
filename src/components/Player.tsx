@@ -491,6 +491,7 @@ export function Player({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isGrimoireOpen) return;
+      if (isRadialOpen && /^Key[A-FH-Z]$/.test(e.code)) return;
       if (e.code === 'KeyQ' && !e.repeat && !isRadialOpen) {
         ctrl.triggerDodge(isFlying, isGrimoireOpen);
       }
@@ -1178,8 +1179,8 @@ export function Player({
         createPortal(
           <HeldGrimoireBook
             scale={handInvScale * 0.78}
-            position={[-0.055 * handInvScale, -0.032 * handInvScale, -0.015 * handInvScale]}
-            rotation={[Math.PI, 0.15, 0]}
+            position={[-0.065 * handInvScale, -0.026 * handInvScale, 0]}
+            rotation={[Math.PI, 0.22, 0]}
           />,
           leftHandBone
         )}
