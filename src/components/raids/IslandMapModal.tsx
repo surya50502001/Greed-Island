@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ISLAND_RADIUS, LANDMARKS } from '../../domain/world/island';
 import {
   computeCardinalDirection,
@@ -10,6 +10,7 @@ import {
 import { Vec3 } from '../../domain/math/vec3';
 import { RaidEvent } from '../../domain/raids/types';
 import { RemotePlayerSnapshot } from '../../network/SignalRClient';
+import { getIslandTopographicDataUrl } from '../../utils/terrainMapTexture';
 
 interface IslandMapModalProps {
   isOpen: boolean;
@@ -60,7 +61,9 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
+  const [cursorCoords, setCursorCoords] = useState<{ x: number; z: number } | null>(null);
   const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
+  const topoMapUrl = useMemo(() => getIslandTopographicDataUrl(512), []);
 
   if (!isOpen) return null;
 
@@ -77,8 +80,15 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
     null;
 
   const visibleRemotes = remotePlayers.filter((rp) => rp.isAlive && !rp.isInvisible);
-  const islandCenter = worldToMapPoint(0, 0, MAP_SIZE, zoom, pan.x, pan.z);
-  const islandPxRadius = (ISLAND_RADIUS / WORLD_MAP_SPAN) * MAP_SIZE * zoom;
+  const mapTopLeft = worldToMapPoint(
+    -WORLD_MAP_SPAN / 2,
+    -WORLD_MAP_SPAN / 2,
+    MAP_SIZE,
+    zoom,
+    pan.x,
+    pan.z
+  );
+  const mapSpanPx = MAP_SIZE * zoom;
   const playerPt = worldToMapPoint(playerPos.x, playerPos.z, MAP_SIZE, zoom, pan.x, pan.z);
   const playerRotDeg = yawToMapRotationDeg(playerYaw);
 
@@ -92,6 +102,14 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
   };
 
   const handlePanMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * MAP_SIZE;
+    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * MAP_SIZE;
+    const scale = (MAP_SIZE / WORLD_MAP_SPAN) * zoom;
+    const worldX = Math.round(pan.x + (px - MAP_SIZE / 2) / scale);
+    const worldZ = Math.round(pan.z + (py - MAP_SIZE / 2) / scale);
+    setCursorCoords({ x: worldX, z: worldZ });
+
     if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
     const dx = e.clientX - dragRef.current.lastX;
     const dy = e.clientY - dragRef.current.lastY;
@@ -212,6 +230,7 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                 onPointerMove={handlePanMove}
                 onPointerUp={handlePanEnd}
                 onPointerCancel={handlePanEnd}
+                onPointerLeave={() => setCursorCoords(null)}
                 onWheel={(e) => {
                   e.preventDefault();
                   setZoom((z) => Math.max(1, Math.min(2.6, Number((z + (e.deltaY < 0 ? 0.25 : -0.25)).toFixed(2)))));
@@ -219,42 +238,41 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                 style={{
                   width: '100%',
                   height: 'auto',
-                  borderRadius: '10px',
-                  background: '#081421',
-                  border: '1px solid rgba(148, 163, 184, 0.25)',
+                  borderRadius: '14px',
+                  background: '#06162a',
+                  border: '1px solid rgba(56, 189, 248, 0.28)',
+                  boxShadow: 'inset 0 0 24px rgba(0, 0, 0, 0.5)',
                   touchAction: 'none',
                   cursor: 'grab',
                   display: 'block',
                 }}
               >
-                {/* Island Landmass & Contour Rings */}
-                <circle
-                  cx={islandCenter.x}
-                  cy={islandCenter.y}
-                  r={islandPxRadius}
-                  fill="#1f2d24"
-                  stroke="#5c7c54"
-                  strokeOpacity={0.65}
-                  strokeWidth={2}
-                />
-                <circle
-                  cx={islandCenter.x}
-                  cy={islandCenter.y}
-                  r={islandPxRadius * 0.62}
-                  fill="none"
-                  stroke="#94a3b8"
-                  strokeOpacity={0.14}
-                  strokeWidth={1}
-                />
-                <circle
-                  cx={islandCenter.x}
-                  cy={islandCenter.y}
-                  r={islandPxRadius * 0.28}
-                  fill="none"
-                  stroke="#94a3b8"
-                  strokeOpacity={0.12}
-                  strokeWidth={1}
-                />
+                <defs>
+                  <radialGradient id="worldmap-fov-grad" cx="50%" cy="100%" r="100%">
+                    <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.38" />
+                    <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+                  </radialGradient>
+                </defs>
+
+                {/* Topographic Heightmap Texture */}
+                {topoMapUrl && (
+                  <image
+                    href={topoMapUrl}
+                    x={mapTopLeft.x}
+                    y={mapTopLeft.y}
+                    width={mapSpanPx}
+                    height={mapSpanPx}
+                    preserveAspectRatio="none"
+                  />
+                )}
+
+                {/* Subtle Tactical Grid Overlay */}
+                {[0.25, 0.5, 0.75].map((f) => (
+                  <g key={f} opacity={0.14} pointerEvents="none">
+                    <line x1={MAP_SIZE * f} y1={0} x2={MAP_SIZE * f} y2={MAP_SIZE} stroke="#94a3b8" strokeWidth={0.8} />
+                    <line x1={0} y1={MAP_SIZE * f} x2={MAP_SIZE} y2={MAP_SIZE * f} stroke="#94a3b8" strokeWidth={0.8} />
+                  </g>
+                ))}
 
                 {/* Tracked Raid Route */}
                 {trackedRaidId &&
@@ -369,8 +387,9 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                   );
                 })}
 
-                {/* Local Player Directional Arrow */}
+                {/* Local Player FOV Cone & Directional Arrow */}
                 <g transform={`translate(${playerPt.x}, ${playerPt.y}) rotate(${playerRotDeg})`}>
+                  <path d="M 0,0 L -22,-44 A 48,48 0 0,1 22,-44 Z" fill="url(#worldmap-fov-grad)" />
                   <polygon
                     points="0,-8 6,6 0,3 -6,6"
                     fill="#f8fafc"
@@ -380,6 +399,28 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                   />
                 </g>
               </svg>
+
+              {/* Coordinate Readout */}
+              {cursorCoords && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: '10px',
+                    bottom: '10px',
+                    padding: '3px 8px',
+                    borderRadius: '999px',
+                    background: 'rgba(8, 13, 24, 0.8)',
+                    border: '1px solid rgba(148, 163, 184, 0.25)',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    color: '#7dd3fc',
+                    fontVariantNumeric: 'tabular-nums',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  X {cursorCoords.x} · Z {cursorCoords.z}
+                </div>
+              )}
 
               {/* Compass N */}
               <div

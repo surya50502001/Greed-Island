@@ -8,6 +8,9 @@ import {
 } from '../domain/cards/types';
 import { FloatingDamageEvent } from './Player';
 import { ConnectionStatus } from '../network/SignalRClient';
+import { getMasterCard } from '../core/cards';
+import { COMBAT_STYLES } from '../core/combatStyles';
+import type { PlayerDeckState } from '../core/playerDeckStore';
 
 export interface ActiveDamageNumber extends FloatingDamageEvent {
   id: number;
@@ -35,6 +38,18 @@ interface HUDProps {
   multiplayerStatus?: ConnectionStatus | null;
   onRevive: () => void;
   onOpenSettings?: () => void;
+  deckState?: PlayerDeckState;
+  castBanner?: string | null;
+}
+
+function getHotbarIcon(cardId: string | null): string {
+  if (!cardId) return '+';
+  if (cardId === 'weapon') return '⚔️';
+  if (cardId === 'flight' || cardId === 'gale_flight') return '🪽';
+  if (cardId === 'invisibility' || cardId === 'phantom_cloak') return '👁️';
+  if (cardId === 'ignis_bolt' || cardId === 'blaze_nova') return '🔥';
+  if (cardId === 'aegis_barrier' || cardId === 'veil_sanctuary') return '🛡️';
+  return '✦';
 }
 
 export const HUD: React.FC<HUDProps> = ({
@@ -58,7 +73,10 @@ export const HUD: React.FC<HUDProps> = ({
   multiplayerStatus = null,
   onRevive,
   onOpenSettings,
+  deckState,
+  castBanner = null,
 }) => {
+  const activeStyle = deckState ? COMBAT_STYLES[deckState.combatStyle] : null;
   const isInvisible = invisTimer > 0;
   const invisPct = Math.max(0, Math.min(100, (invisTimer / INVISIBILITY_DURATION) * 100));
   const hpPct = Math.max(0, Math.min(100, (hp / maxHp) * 100));
@@ -112,19 +130,38 @@ export const HUD: React.FC<HUDProps> = ({
             style={{
               display: 'flex',
               justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '4px',
               fontSize: '11px',
               fontWeight: 700,
               color: '#e2e8f0',
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            <span style={{ color: '#fde68a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '105px' }}>
+            <span style={{ color: '#fde68a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '88px' }}>
               {playerName}
             </span>
             <span>
               {hp} / {maxHp}
             </span>
           </div>
+          {activeStyle && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '9px',
+                fontWeight: 700,
+                color: activeStyle.glowColor,
+                letterSpacing: '0.05em',
+                textTransform: 'uppercase',
+              }}
+            >
+              <span>{activeStyle.iconEmoji}</span>
+              <span>{activeStyle.name}</span>
+            </div>
+          )}
           <div
             style={{
               width: '100%',
@@ -467,6 +504,25 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
         )}
 
+        {!isDead && castBanner && (
+          <div
+            style={{
+              padding: '6px 14px',
+              borderRadius: '999px',
+              background: 'rgba(15, 23, 42, 0.88)',
+              border: '1px solid rgba(251, 191, 36, 0.65)',
+              color: '#fef08a',
+              fontSize: '12px',
+              fontWeight: 800,
+              letterSpacing: '0.04em',
+              boxShadow: '0 4px 18px rgba(251, 191, 36, 0.25)',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            {castBanner}
+          </div>
+        )}
+
         {!isDead && loadout && (
           <div
             style={{
@@ -478,74 +534,118 @@ export const HUD: React.FC<HUDProps> = ({
             }}
           >
             {loadout.slots.map((cardId, idx) => {
+              const masterDef = cardId ? getMasterCard(cardId) : undefined;
               const def = cardId
                 ? CARD_DEFINITIONS.find((c) => c.id === cardId)
                 : undefined;
+              const owned = cardId ? deckState?.ownedCards[cardId] : undefined;
+              const charges = owned?.charges ?? null;
+              const outOfCharges = Boolean(
+                masterDef && owned && charges !== null && charges <= 0
+              );
               const cd = cardId ? cooldowns[cardId] ?? 0 : 0;
               const isCardActive =
-                (cardId === 'flight' && isFlying) ||
+                ((cardId === 'flight' || cardId === 'gale_flight') && isFlying) ||
                 (cardId === 'weapon' && hasWeapon) ||
-                (cardId === 'invisibility' && isInvisible);
-              const label = def
-                ? def.name
-                : cardId
-                  ? cardId.replace(/_/g, ' ')
-                  : 'Empty';
+                ((cardId === 'invisibility' || cardId === 'phantom_cloak') && isInvisible);
+              const label = masterDef
+                ? masterDef.name
+                : def
+                  ? def.name
+                  : cardId
+                    ? cardId.replace(/_/g, ' ')
+                    : 'Empty';
+              const isDisabled = !cardId || cd > 0 || outOfCharges;
 
               return (
                 <button
                   key={idx}
                   type="button"
-                  disabled={!cardId || cd > 0}
+                  disabled={isDisabled}
                   onContextMenu={(e) => e.preventDefault()}
-                  onClick={() => cardId && cd <= 0 && onActivateSlotCard?.(cardId)}
+                  onClick={() => !isDisabled && cardId && onActivateSlotCard?.(cardId)}
                   style={{
-                    minWidth: hideKeyboardHints ? '52px' : '78px',
-                    minHeight: hideKeyboardHints ? '40px' : '52px',
+                    position: 'relative',
+                    minWidth: hideKeyboardHints ? '54px' : '86px',
+                    minHeight: hideKeyboardHints ? '44px' : '58px',
                     padding: hideKeyboardHints ? '4px 6px' : '6px 10px',
                     borderRadius: '8px',
                     border: `1px solid ${
                       isCardActive
                         ? '#f59e0b'
-                        : cardId
-                          ? 'rgba(212, 175, 55, 0.45)'
-                          : 'rgba(148, 163, 184, 0.22)'
+                        : outOfCharges
+                          ? 'rgba(239, 68, 68, 0.55)'
+                          : cardId
+                            ? 'rgba(212, 175, 55, 0.45)'
+                            : 'rgba(148, 163, 184, 0.22)'
                     }`,
                     background: isCardActive
                       ? 'rgba(120, 53, 15, 0.72)'
                       : 'rgba(11, 14, 21, 0.76)',
                     boxShadow: isCardActive ? '0 0 12px rgba(245, 158, 11, 0.35)' : '0 3px 10px rgba(0,0,0,0.4)',
-                    color: cardId ? '#fef3c7' : '#64748b',
+                    color: outOfCharges ? '#fca5a5' : cardId ? '#fef3c7' : '#64748b',
                     fontSize: hideKeyboardHints ? '9px' : '11px',
                     fontWeight: 700,
-                    cursor: cardId && cd <= 0 ? 'pointer' : 'default',
+                    cursor: !isDisabled ? 'pointer' : 'default',
                     backdropFilter: 'blur(6px)',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: '1px',
-                    opacity: cd > 0 ? 0.65 : 1,
+                    gap: '2px',
+                    opacity: cd > 0 || outOfCharges ? 0.65 : 1,
                     touchAction: 'manipulation',
                   }}
                 >
-                  <span style={{ fontSize: hideKeyboardHints ? '12px' : '15px', lineHeight: 1 }}>
-                    {cardId === 'weapon'
-                      ? '⚔️'
-                      : cardId === 'flight'
-                        ? '🪽'
-                        : cardId === 'invisibility'
-                          ? '👁️'
-                          : cardId
-                            ? '✦'
-                            : '+'}
+                  {!hideKeyboardHints && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '3px',
+                        left: '5px',
+                        fontSize: '9px',
+                        color: '#94a3b8',
+                        fontWeight: 800,
+                      }}
+                    >
+                      [{idx + 1}]
+                    </span>
+                  )}
+                  {owned && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '3px',
+                        right: '5px',
+                        fontSize: '9px',
+                        color: '#fde68a',
+                        fontWeight: 700,
+                      }}
+                    >
+                      Lv.{owned.level}
+                    </span>
+                  )}
+                  <span style={{ fontSize: hideKeyboardHints ? '12px' : '15px', lineHeight: 1, marginTop: '4px' }}>
+                    {getHotbarIcon(cardId)}
                   </span>
-                  <span style={{ textTransform: 'capitalize' }}>{label}</span>
-                  {cd > 0 && (
+                  <span style={{ textTransform: 'capitalize', maxWidth: '84px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {label}
+                  </span>
+                  {cd > 0 ? (
                     <span style={{ fontSize: '9px', color: '#fde047' }}>
                       {Math.ceil(cd)}s
                     </span>
-                  )}
+                  ) : charges !== null ? (
+                    <span
+                      style={{
+                        fontSize: '9px',
+                        color: charges > 0 ? '#38bdf8' : '#ef4444',
+                        fontWeight: 800,
+                      }}
+                    >
+                      ⚡{charges}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -567,8 +667,8 @@ export const HUD: React.FC<HUDProps> = ({
             }}
           >
             {isGrimoireOpen
-              ? 'Click a card to cast  •  Press G or Esc to close'
-              : 'Press [G] Grimoire  •  [M] Island Map'}
+              ? 'Click wedge to cast  •  1–4 Equip Slot  •  Tab Full Grimoire'
+              : 'Press [G] Combat Dial  •  [M] World Map'}
           </div>
         )}
       </div>

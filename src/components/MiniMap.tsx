@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
-import { ISLAND_RADIUS, LANDMARKS } from '../domain/world/island';
+import { LANDMARKS } from '../domain/world/island';
 import {
   computeCardinalDirection,
   computeDistanceMeters,
@@ -10,6 +10,7 @@ import {
 } from '../domain/world/mapProjection';
 import { RaidEvent } from '../domain/raids/types';
 import { RemotePlayerSnapshot } from '../network/SignalRClient';
+import { getIslandTopographicDataUrl } from '../utils/terrainMapTexture';
 
 interface MiniMapProps {
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
@@ -76,9 +77,11 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [hidden, playerPosRef, playerYawRef, remoteSnapshotsRef]);
 
+  const topoMapUrl = useMemo(() => getIslandTopographicDataUrl(384), []);
+
   if (hidden) return null;
 
-  const size = isCompact ? 84 : 128;
+  const size = isCompact ? 88 : 134;
   const half = size / 2;
   const activeRaids = raids.filter(
     (r) => r.status === 'Upcoming' || r.status === 'Gathering' || r.status === 'InProgress'
@@ -89,8 +92,15 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     activeRaids[0] ??
     null;
 
-  const islandOrigin = worldToMapPoint(0, 0, size, MINI_ZOOM, sample.x, sample.z);
-  const islandPxRadius = (ISLAND_RADIUS / WORLD_MAP_SPAN) * size * MINI_ZOOM;
+  const mapTopLeft = worldToMapPoint(
+    -WORLD_MAP_SPAN / 2,
+    -WORLD_MAP_SPAN / 2,
+    size,
+    MINI_ZOOM,
+    sample.x,
+    sample.z
+  );
+  const mapSpanPx = size * MINI_ZOOM;
   const playerRotDeg = yawToMapRotationDeg(sample.yaw);
 
   const focusDist = focusRaid
@@ -135,41 +145,70 @@ export const MiniMap: React.FC<MiniMapProps> = ({
           onClick={onOpenFullMap}
           style={{ display: 'block', cursor: 'pointer' }}
         >
-          {/* Sea background */}
-          <rect width={size} height={size} fill="#081421" />
+          <defs>
+            <radialGradient id="minimap-fov-grad" cx="50%" cy="100%" r="100%">
+              <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.38" />
+              <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="minimap-vignette" cx="50%" cy="50%" r="50%">
+              <stop offset="72%" stopColor="rgba(6,12,24,0)" />
+              <stop offset="100%" stopColor="rgba(6,12,24,0.65)" />
+            </radialGradient>
+          </defs>
 
-          {/* Actual Island Landmass */}
+          {/* Deep Ocean Base */}
+          <rect width={size} height={size} fill="#06162a" />
+
+          {/* Topographic Heightmap Texture */}
+          {topoMapUrl && (
+            <image
+              href={topoMapUrl}
+              x={mapTopLeft.x}
+              y={mapTopLeft.y}
+              width={mapSpanPx}
+              height={mapSpanPx}
+              preserveAspectRatio="none"
+            />
+          )}
+
+          {/* Subtle Radar Range Rings */}
           <circle
-            cx={islandOrigin.x}
-            cy={islandOrigin.y}
-            r={islandPxRadius}
-            fill="#1f2d24"
-            stroke="#5c7c54"
-            strokeOpacity={0.55}
-            strokeWidth={1.5}
+            cx={half}
+            cy={half}
+            r={size * 0.28}
+            fill="none"
+            stroke="rgba(148, 163, 184, 0.16)"
+            strokeWidth={0.8}
+            strokeDasharray="2 3"
           />
           <circle
-            cx={islandOrigin.x}
-            cy={islandOrigin.y}
-            r={islandPxRadius * 0.62}
+            cx={half}
+            cy={half}
+            r={size * 0.44}
             fill="none"
-            stroke="#94a3b8"
-            strokeOpacity={0.14}
-            strokeWidth={1}
+            stroke="rgba(212, 175, 55, 0.22)"
+            strokeWidth={0.8}
           />
 
           {/* Landmarks */}
           {LANDMARKS.map((lm) => {
             const pt = worldToMapPoint(lm.x, lm.z, size, MINI_ZOOM, sample.x, sample.z);
             return (
-              <circle
-                key={lm.name}
-                cx={pt.x}
-                cy={pt.y}
-                r={2.5}
-                fill="#cbd5e1"
-                fillOpacity={0.85}
-              />
+              <g key={lm.name}>
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={3.2}
+                  fill="#38bdf8"
+                  fillOpacity={0.28}
+                />
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={1.9}
+                  fill="#e2e8f0"
+                />
+              </g>
             );
           })}
 
@@ -242,16 +281,18 @@ export const MiniMap: React.FC<MiniMapProps> = ({
             );
           })}
 
-          {/* Center Player Directional Arrow */}
+          {/* Center Player FOV Cone & Directional Arrow */}
           <g transform={`translate(${half}, ${half}) rotate(${playerRotDeg})`}>
+            <path d="M 0,0 L -18,-36 A 40,40 0 0,1 18,-36 Z" fill="url(#minimap-fov-grad)" />
             <polygon
-              points="0,-7 5,5 0,2.5 -5,5"
+              points="0,-7.5 5.2,5 0,2.2 -5.2,5"
               fill="#f8fafc"
               stroke="#0f172a"
               strokeWidth={1.2}
               strokeLinejoin="round"
             />
           </g>
+          <rect width={size} height={size} fill="url(#minimap-vignette)" pointerEvents="none" />
         </svg>
 
         {/* Compass Rim Labels */}

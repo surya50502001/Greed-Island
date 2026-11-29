@@ -7,6 +7,7 @@ import { EnemyEntity } from './Enemies';
 import { CharacterController, COMBO_SPECS, ActiveComboStep } from '../gameplay/character/CharacterController';
 import { CharacterAnimationController } from '../gameplay/character/CharacterAnimationController';
 import { buildAdventurerAnimationClips } from '../gameplay/character/HumanAnimationClips';
+import { retargetMixamoToVrm } from '../gameplay/character/VrmMixamoRetargeter';
 import {
   DEFAULT_CHARACTER_MODEL_URL,
   getMissingStatesForClips,
@@ -29,6 +30,7 @@ import { MovementInputPayload } from '../network/SignalRClient';
 import { Nameplate } from './multiplayer/Nameplate';
 import { playSwordHitSound } from '../gameplay/combat/CombatAudio';
 import { CharacterAppearanceConfig } from '../core/characterConfig';
+import { COMBAT_STYLES, CombatStyleId } from '../core/combatStyles';
 import {
   applyAppearanceTints,
   CharacterBoneSockets,
@@ -73,6 +75,7 @@ export interface PlayerCombatBridge {
 interface PlayerProps {
   modelUrl?: string;
   appearanceConfig?: CharacterAppearanceConfig;
+  combatStyle?: CombatStyleId;
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
   playerYawRef?: React.MutableRefObject<number>;
   enemiesRef: React.MutableRefObject<EnemyEntity[]>;
@@ -80,7 +83,9 @@ interface PlayerProps {
   hasWeapon: boolean;
   isInvisible: boolean;
   isGrimoireOpen: boolean;
+  isRadialOpen?: boolean;
   isDead: boolean;
+  spellCastCounter?: number;
   weaponType?: SpellWeaponType;
   activeTravel?: SpellTravelEvent | null;
   localPlayerId?: string;
@@ -117,6 +122,7 @@ function pointToSegmentDistXZ(
 export function Player({
   modelUrl = DEFAULT_CHARACTER_MODEL_URL,
   appearanceConfig,
+  combatStyle = 'MAGE',
   playerPosRef,
   playerYawRef,
   enemiesRef,
@@ -124,7 +130,9 @@ export function Player({
   hasWeapon,
   isInvisible,
   isGrimoireOpen,
+  isRadialOpen = false,
   isDead,
+  spellCastCounter = 0,
   weaponType = 'Sword',
   activeTravel = null,
   localPlayerId = 'local-player',
@@ -143,6 +151,8 @@ export function Player({
 }: PlayerProps) {
   const { camera, gl } = useThree();
   const { scene, animations } = useGLTF(modelUrl);
+  const mixamoGltf = useGLTF('/models/animations_mixamo.glb');
+  void spellCastCounter;
 
   const groupRef = useRef<THREE.Group>(null);
   const tiltGroupRef = useRef<THREE.Group>(null);
@@ -154,14 +164,20 @@ export function Player({
 
   const { generatedClips, mixer, actions } = useMemo(() => {
     const hasNativeLocomotion = animations.some((c) => c.name === 'Walk' || c.name === 'Run');
-    const clips = hasNativeLocomotion ? animations : buildAdventurerAnimationClips(scene);
+    const baseClips = hasNativeLocomotion ? animations : buildAdventurerAnimationClips(scene);
+    const mocapClips = retargetMixamoToVrm(scene, mixamoGltf.scene, mixamoGltf.animations);
+    const mergedMap = new Map<string, THREE.AnimationClip>();
+    for (const c of baseClips) mergedMap.set(c.name, c);
+    for (const mc of mocapClips) mergedMap.set(mc.name, mc);
+    const clips = Array.from(mergedMap.values());
+
     const m = new THREE.AnimationMixer(scene);
     const act: Record<string, THREE.AnimationAction | null> = {};
     for (const clip of clips) {
       act[clip.name] = m.clipAction(clip);
     }
     return { generatedClips: clips, mixer: m, actions: act };
-  }, [scene, animations]);
+  }, [scene, animations, mixamoGltf]);
 
   const controllerRef = useRef<CharacterController>(new CharacterController(0, 0));
   const appliedSpawnKeyRef = useRef<string | null>(null);
@@ -178,7 +194,8 @@ export function Player({
     ctrl.grounded = true;
     playerPosRef.current.copy(ctrl.position);
     if (playerYawRef) playerYawRef.current = ctrl.yaw;
-  }, [initialSpawn, playerPosRef]);
+  }, [initialSpawn, playerPosRef, playerYawRef]);
+
   const animControllerRef = useRef<CharacterAnimationController>(
     new CharacterAnimationController()
   );
@@ -269,7 +286,7 @@ export function Player({
     };
   }, [combatBridgeRef, touchBridgeRef, hasWeapon, isFlying, isGrimoireOpen]);
 
-  // Configure shadows, PBR lighting, normalize height to ~1.85m, and locate RightHand bone
+  // Configure shadows, PBR lighting, normalize height to ~1.82m, and locate RightHand bone
   useEffect(() => {
     const clipNames = generatedClips.map((c) => c.name);
     const missing = getMissingStatesForClips(clipNames);
@@ -286,15 +303,9 @@ export function Player({
     scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
-        // Hide redundant lower-detail hair LODs that z-fight/blur bangs over the face
-        if (/NLOD[123]/i.test(mesh.name)) {
-          mesh.visible = false;
-          return;
-        }
         mesh.castShadow = true;
         mesh.receiveShadow = true;
 
-        const isEye = /Eye/i.test(mesh.name);
         const isArray = Array.isArray(mesh.material);
         const rawMats: THREE.Material[] = isArray
           ? (mesh.material as THREE.Material[])
@@ -302,39 +313,30 @@ export function Player({
         const tunedMats = rawMats.map((mat) => {
           if (!mat) return mat;
           const cloned = mat.clone();
+          cloned.userData.__origAlpha = {
+            transparent: cloned.transparent,
+            opacity: cloned.opacity,
+            depthWrite: cloned.depthWrite,
+          };
           if ((cloned as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
             const std = cloned as THREE.MeshStandardMaterial;
-            const isFace = /Face/i.test(std.name);
-            if (isEye) {
-              std.emissive = new THREE.Color('#38bdf8');
-              std.emissiveIntensity = 0.65;
-              std.roughness = 0.25;
-              std.envMapIntensity = 0.4;
-            } else if (isFace) {
-              std.color.set('#f7d8c8');
-              std.envMapIntensity = 0.22;
-              std.roughness = 0.92;
-              if (std.aoMap) std.aoMapIntensity = 0.85;
-            } else {
-              std.envMapIntensity = 0.45;
-              std.roughness = Math.max(std.roughness ?? 0.72, 0.72);
-              if (std.aoMap) std.aoMapIntensity = 0.6;
-            }
-            std.needsUpdate = true;
+            std.envMapIntensity = 0.45;
+            std.roughness = Math.max(std.roughness ?? 0.72, 0.72);
           }
+          cloned.needsUpdate = true;
           return cloned;
         });
         mesh.material = isArray ? tunedMats : tunedMats[0];
       }
-      if (!hand && /^(RightHand|Hand\.R|Bip001[\s_]+R[\s_]+Hand)(_\d+)?$/i.test(obj.name)) {
+      if (!hand && /^(J_Bip_R_Hand|mixamorig:?RightHand|RightHand|Hand\.R|Bip001[\s_]+R[\s_]+Hand)(_\d+)?$/i.test(obj.name)) {
         hand = obj;
       }
-      if (!headBone && /^(mixamorig:?Head|Head|Bip001[\s_]+Head)(_\d+)?$/i.test(obj.name)) {
+      if (!headBone && /^(J_Bip_C_Head|mixamorig:?Head|Head|Bip001[\s_]+Head)(_\d+)?$/i.test(obj.name)) {
         headBone = obj;
       }
-      if (/^((Left|Right)ToeBase|Bip001[\s_]+(L|R)[\s_]+Toe0)(_\d+)?$/i.test(obj.name)) {
+      if (/^(J_Bip_(L|R)_ToeBase|(Left|Right)ToeBase|Bip001[\s_]+(L|R)[\s_]+Toe0)(_\d+)?$/i.test(obj.name)) {
         toeBones.push(obj);
-      } else if (/^((Left|Right)Foot|Foot\.(L|R)|Bip001[\s_]+(L|R)[\s_]+Foot)(_\d+)?$/i.test(obj.name)) {
+      } else if (/^(J_Bip_(L|R)_Foot|(Left|Right)Foot|Foot\.(L|R)|Bip001[\s_]+(L|R)[\s_]+Foot)(_\d+)?$/i.test(obj.name)) {
         ankleBones.push(obj);
       }
     });
@@ -342,7 +344,6 @@ export function Player({
     const activeFeet = toeBones.length > 0 ? toeBones : ankleBones;
     footBonesRef.current = activeFeet;
 
-    // Measure skeleton height in scene-local coordinates (independent of groupRef world Y!)
     let normScale = 1;
     let minLocalFootY = 0;
     if (activeFeet.length > 0 && headBone) {
@@ -357,21 +358,20 @@ export function Player({
       scene.worldToLocal(headPos);
       const span = headPos.y - minY;
       if (span > 0.1) {
-        // Head bone sits ~0.18m below crown of hair, so 1.66m bone span ~= 1.84m total height
-        normScale = 1.66 / span;
+        normScale = 1.62 / span;
         minLocalFootY = minY;
       }
     } else {
       const box = new THREE.Box3().setFromObject(scene);
       const size = new THREE.Vector3();
       box.getSize(size);
-      normScale = size.y > 0.01 ? 1.85 / size.y : 1;
+      normScale = size.y > 0.01 ? 1.82 / size.y : 1;
       const rootWorld = new THREE.Vector3();
       scene.getWorldPosition(rootWorld);
       minLocalFootY = box.min.y - rootWorld.y;
     }
 
-    const clearance = toeBones.length > 0 ? 0.025 : 0.09;
+    const clearance = toeBones.length > 0 ? 0.025 : 0.06;
     footClearanceRef.current = clearance;
     setModelNormScale(normScale);
     setModelOffsetY(-minLocalFootY * normScale + clearance);
@@ -384,17 +384,19 @@ export function Player({
       const relScale = (worldScale.x || 1) / (modelWorldScale.x || 1);
       setHandInvScale(1 / ((relScale || 1) * normScale));
       setRightHandBone(hand);
-    setBoneSockets(findCharacterBoneSockets(scene));
+      setBoneSockets(findCharacterBoneSockets(scene));
 
-      // Collect right-hand finger bones for natural weapon grip curling
       const fingers: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }> = [];
       (hand as THREE.Object3D).traverse((child) => {
         if (child === hand) return;
-        if (/R[\s_]*Finger\d+/i.test(child.name) && !/_end_/i.test(child.name)) {
+        if (
+          /^(J_Bip_R_(Thumb|Index|Middle|Ring|Little)\d+|.*R[\s_]*Finger\d+)$/i.test(child.name) &&
+          !/_end_/i.test(child.name)
+        ) {
           fingers.push({
             bone: child,
             restQuat: child.quaternion.clone(),
-            isThumb: /Finger0/i.test(child.name),
+            isThumb: /Thumb|Finger0/i.test(child.name),
           });
         }
       });
@@ -402,7 +404,7 @@ export function Player({
     }
   }, [scene, generatedClips, modelUrl]);
 
-  // Apply 0.25 opacity to character meshes when [3] Invisibility is active
+  // Apply 0.25 opacity when Invisibility is active while preserving VRM alpha flags on restore
   useEffect(() => {
     scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -410,9 +412,22 @@ export function Player({
         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const mat of materials) {
           if (!mat) continue;
-          mat.transparent = isInvisible;
-          mat.opacity = isInvisible ? 0.25 : 1.0;
-          mat.depthWrite = !isInvisible;
+          const orig = mat.userData.__origAlpha as
+            | { transparent: boolean; opacity: number; depthWrite: boolean }
+            | undefined;
+          if (isInvisible) {
+            mat.transparent = true;
+            mat.opacity = 0.25;
+            mat.depthWrite = false;
+          } else if (orig) {
+            mat.transparent = orig.transparent;
+            mat.opacity = orig.opacity;
+            mat.depthWrite = orig.depthWrite;
+          } else {
+            mat.transparent = false;
+            mat.opacity = 1.0;
+            mat.depthWrite = true;
+          }
           mat.needsUpdate = true;
         }
       }
@@ -430,7 +445,7 @@ export function Player({
     };
   }, [actions, mixer]);
 
-  // Clear held inputs and release pointer lock when Grimoire opens or player dies
+  // Clear held inputs on full blocking modal/death, and release pointer lock on Radial Dial
   useEffect(() => {
     if (isGrimoireOpen || isDead) {
       controllerRef.current.clearInputs();
@@ -438,8 +453,13 @@ export function Player({
       if (document.pointerLockElement === gl.domElement) {
         document.exitPointerLock?.();
       }
+    } else if (isRadialOpen) {
+      isDraggingRef.current = false;
+      if (document.pointerLockElement === gl.domElement) {
+        document.exitPointerLock?.();
+      }
     }
-  }, [isGrimoireOpen, isDead, gl]);
+  }, [isGrimoireOpen, isRadialOpen, isDead, gl]);
 
   // Keyboard, mouse, and window focus listeners
   useEffect(() => {
@@ -448,7 +468,7 @@ export function Player({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isGrimoireOpen) return;
-      if (e.code === 'KeyQ' && !e.repeat) {
+      if (e.code === 'KeyQ' && !e.repeat && !isRadialOpen) {
         ctrl.triggerDodge(isFlying, isGrimoireOpen);
       }
       ctrl.setKey(e.code, true);
@@ -468,7 +488,7 @@ export function Player({
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (isGrimoireOpen) return;
+      if (isGrimoireOpen || isRadialOpen) return;
       const locked = document.pointerLockElement === dom;
       if (locked || isDraggingRef.current) {
         camYawRef.current -= e.movementX * 0.0032;
@@ -480,7 +500,7 @@ export function Player({
     };
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (isGrimoireOpen) return;
+      if (isGrimoireOpen || isRadialOpen) return;
       if (e.button === 0) {
         if (document.pointerLockElement !== dom) {
           dom.requestPointerLock?.();
@@ -571,19 +591,22 @@ export function Player({
       dom.removeEventListener('touchcancel', handleTouchEnd);
       document.removeEventListener('pointerlockchange', handlePointerLock);
     };
-  }, [gl, hasWeapon, isFlying, isGrimoireOpen, onPointerLockChange]);
+  }, [gl, hasWeapon, isFlying, isGrimoireOpen, isRadialOpen, onPointerLockChange]);
 
   const weaponElement = useMemo(() => {
     if (!hasWeapon) return null;
-    // Bip001 R Hand: +Y points toward fingertips, -Z is palm side, -X is thumb side (forward when arm hangs).
-    // Align grip inside palm (y=0.068, z=-0.022) with blade extending out thumb side (-X, tilted slightly forward).
+    const isVrmHand = rightHandBone ? /^J_Bip_R_Hand/i.test(rightHandBone.name) : false;
     const isBipedHand = rightHandBone ? /Bip001/i.test(rightHandBone.name) : false;
-    const pos: [number, number, number] = isBipedHand
-      ? [0.004 * handInvScale, 0.068 * handInvScale, -0.022 * handInvScale]
-      : [0, 0.08 * handInvScale, 0.04 * handInvScale];
-    const rot: [number, number, number] = isBipedHand
-      ? [0, 0, Math.PI / 2 + 0.16]
-      : [Math.PI / 2, 0, 0];
+    const pos: [number, number, number] = isVrmHand
+      ? [0.065 * handInvScale, -0.022 * handInvScale, -0.015 * handInvScale]
+      : isBipedHand
+        ? [0.004 * handInvScale, 0.068 * handInvScale, -0.022 * handInvScale]
+        : [0, 0.08 * handInvScale, 0.04 * handInvScale];
+    const rot: [number, number, number] = isVrmHand
+      ? [-Math.PI / 2, 0, -0.15]
+      : isBipedHand
+        ? [0, 0, Math.PI / 2 + 0.16]
+        : [Math.PI / 2, 0, 0];
 
     return (
       <SummonedWeaponMesh
@@ -694,16 +717,16 @@ export function Player({
     animControllerRef.current.update(step.state, step.horizSpeed, actions);
     mixer.update(dt);
 
-    // Curl right-hand finger bones naturally around the sword handle when summoned
+    // Curl right-hand finger bones gently around the sword handle when summoned
     if (rightFingersRef.current.length > 0) {
       for (const f of rightFingersRef.current) {
         f.bone.quaternion.copy(f.restQuat);
         if (hasWeapon) {
           if (f.isThumb) {
-            f.bone.rotateX(-0.52);
-            f.bone.rotateZ(-0.28);
+            f.bone.rotateX(-0.42);
+            f.bone.rotateZ(-0.24);
           } else {
-            f.bone.rotateX(-0.85);
+            f.bone.rotateZ(-0.78);
           }
         }
       }
@@ -723,7 +746,6 @@ export function Player({
         if (minFootY < Infinity) {
           const isSprinting = step.state === 'Sprint' || step.state === 'Jog';
           if (isSprinting) {
-            // Allow airborne stride lift while still preventing feet from sinking below terrain
             if (minFootY < footClearanceRef.current) {
               modelRef.current.position.y += footClearanceRef.current - minFootY;
             } else {
@@ -792,11 +814,12 @@ export function Player({
       hasPrevBladeRef.current = false;
     }
 
-    // Weapon swing, crescent slash VFX, & swept-blade hit detection across 4-hit combo
-    // Keep weaponGroupRef rigidly locked to the palm; wrist motion comes from Hand.R bone.
     if (weaponGroupRef.current) {
+      const isVrmHand = rightHandBone ? /^J_Bip_R_Hand/i.test(rightHandBone.name) : false;
       const isBipedHand = rightHandBone ? /Bip001/i.test(rightHandBone.name) : false;
-      if (isBipedHand) {
+      if (isVrmHand) {
+        weaponGroupRef.current.rotation.set(-Math.PI / 2, 0, -0.15);
+      } else if (isBipedHand) {
         weaponGroupRef.current.rotation.set(0, 0, Math.PI / 2 + 0.16);
       } else {
         weaponGroupRef.current.rotation.set(Math.PI / 2, 0, 0);
@@ -1110,16 +1133,18 @@ export function Player({
     }
   }, [scene, appearanceConfig]);
 
+  const isVrmModel = Boolean(scene.getObjectByName('J_Bip_C_Hips'));
   const isSoldierModel = modelUrl.includes('Soldier.glb');
+  const styleAccent = COMBAT_STYLES[combatStyle].accentColor;
 
   return (
     <group ref={groupRef} position={[0, getGroundHeight(0, 0), 0]}>
-      {characterName && <Nameplate name={characterName} accentColor="#38bdf8" />}
+      {characterName && <Nameplate name={characterName} accentColor={styleAccent} />}
       <group ref={tiltGroupRef}>
         <group
           ref={modelRef}
           position={[0, modelOffsetY, 0]}
-          rotation={[0, isSoldierModel ? Math.PI : 0, 0]}
+          rotation={[0, isVrmModel || isSoldierModel ? Math.PI : 0, 0]}
           scale={modelNormScale}
         >
           <primitive object={scene} />
@@ -1170,3 +1195,4 @@ export function Player({
 }
 
 useGLTF.preload(DEFAULT_CHARACTER_MODEL_URL);
+useGLTF.preload('/models/animations_mixamo.glb');

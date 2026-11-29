@@ -1,8 +1,8 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { Environment, Lightformer, Sky } from '@react-three/drei';
 import * as THREE from 'three';
-import { CARD_DEFINITIONS, INVISIBILITY_DURATION, PLAYER_MAX_HP } from './types/game';
+import { CARD_DEFINITIONS, INVISIBILITY_DURATION } from './types/game';
 import {
   ActiveCardLoadout,
   ActiveCardSlotIndex,
@@ -14,16 +14,24 @@ import {
   addCardToInventory,
   canActivateCard,
   createStarterInventory,
-  createStarterLoadout,
-  equipCardToSlot,
   getEffectiveCardCooldown,
   getFlightSpeedMultiplier,
   getInvisibilityDuration,
   getWeaponAttackBonus,
   tickCardCooldowns,
-  unequipSlot,
   upgradeCard,
 } from './domain/cards/rules';
+import {
+  getCardCooldownAtLevel,
+  getCardPowerAtLevel,
+  getMasterCard,
+} from './core/cards';
+import {
+  calculateMitigatedDamage,
+  computeEffectiveCooldown,
+  computeStyledMaxHp,
+} from './core/combatStyles';
+import { usePlayerDeckStore } from './core/playerDeckStore';
 import { getGroundHeight, getTerrainHeight } from './world/terrain';
 import { World } from './components/World';
 import { MiniMap } from './components/MiniMap';
@@ -38,6 +46,7 @@ import {
 import { CombatVFX, CombatVFXHandle } from './components/CombatVFX';
 import { Grimoire } from './components/Grimoire';
 import { GrimoireOverlay } from './components/GrimoireOverlay';
+import { GrimoireRadialDial } from './components/GrimoireRadialDial';
 import { ActiveDamageNumber, HUD } from './components/HUD';
 import { MobileControls } from './components/MobileControls';
 import {
@@ -118,11 +127,26 @@ import {
 const LOCAL_PLAYER_ID = 'local-player';
 
 export function App() {
-  const [playerHp, setPlayerHp] = useState(PLAYER_MAX_HP);
+  // ── Milestone-A: Persistent Binder & Deck Store ──────────────────────────
+  const {
+    state: deckState,
+    setState: setDeckState,
+    equipCard: deckEquipCard,
+    unequipSlot: deckUnequipSlot,
+    consumeCharge: deckConsumeCharge,
+    recordUsage,
+  } = usePlayerDeckStore();
+
+  const styledMaxHp = computeStyledMaxHp(deckState.combatStyle, 1);
+  const [playerHp, setPlayerHp] = useState(styledMaxHp);
   const [isFlying, setIsFlying] = useState(false);
   const [hasWeapon, setHasWeapon] = useState(false);
   const [invisTimer, setInvisTimer] = useState(0);
-  const [isGrimoireOpen, setIsGrimoireOpen] = useState(false);
+  const [grimoireMode, setGrimoireMode] = useState<'closed' | 'radial' | 'binder'>('closed');
+  const isRadialOpen = grimoireMode === 'radial';
+  const isBinderOpen = grimoireMode === 'binder';
+  const isAnyGrimoireOpen = grimoireMode !== 'closed';
+  const [spellCastCounter, setSpellCastCounter] = useState(0);
   const [isMapOpen, setIsMapOpen] = useState(false);
   const [isTouchVisible, setIsTouchVisible] = useState(false);
   const [, setPointerLocked] = useState(false);
@@ -131,6 +155,31 @@ export function App() {
   );
   const [isCustomizerOpen, setIsCustomizerOpen] = useState(true);
   const [isStartScreen, setIsStartScreen] = useState(true);
+  const [castBanner, setCastBanner] = useState<string | null>(null);
+  const castBannerTimerRef = useRef<number | null>(null);
+
+  const showCastBanner = useCallback((message: string) => {
+    setCastBanner(message);
+    if (castBannerTimerRef.current !== null) {
+      window.clearTimeout(castBannerTimerRef.current);
+    }
+    castBannerTimerRef.current = window.setTimeout(() => {
+      setCastBanner(null);
+      castBannerTimerRef.current = null;
+    }, 2500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (castBannerTimerRef.current !== null) {
+        window.clearTimeout(castBannerTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setPlayerHp((prev) => (isStartScreen ? styledMaxHp : Math.min(prev, styledMaxHp)));
+  }, [styledMaxHp, isStartScreen]);
 
   const handleUpdateCharacterConfig = useCallback((next: CharacterAppearanceConfig) => {
     setCharacterConfig(next);
@@ -173,12 +222,13 @@ export function App() {
   const mpReconnectTokenRef = useRef<string | null>(null);
   const mpCharNameRef = useRef<string | null>(null);
 
-  // Local Card Inventory, 4-Slot Loadout, Cooldowns, & Progression Materials
+  // Local Card Inventory, Active 4-Slot Loadout (derived from deckState), Cooldowns & Materials
   const [cardInventory, setCardInventory] = useState<CardInventory>(() =>
     createStarterInventory()
   );
-  const [cardLoadout, setCardLoadout] = useState<ActiveCardLoadout>(() =>
-    createStarterLoadout()
+  const activeLoadout = useMemo<ActiveCardLoadout>(
+    () => ({ slots: deckState.activeDeck }),
+    [deckState.activeDeck]
   );
   const [equippedWeaponType, setEquippedWeaponType] = useState<SpellWeaponType>('Sword');
   const [activeTravels, setActiveTravels] = useState<SpellTravelEvent[]>([]);
@@ -324,7 +374,7 @@ export function App() {
       onPlayerDied: (ev) => {
         if (ev.playerId === mpSelfIdRef.current) {
           setPlayerHp(0);
-          setIsGrimoireOpen(false);
+          setGrimoireMode('closed');
           setIsFlying(false);
           combatBridgeRef.current?.triggerDeath();
         } else {
@@ -569,22 +619,63 @@ export function App() {
   );
 
   const handleActivateCard = useCallback(
-    (id: AnyCardId): boolean => {
+    (id: AnyCardId, autoEquipIfNeeded = false): boolean => {
       if (isDead) return false;
-      const check = canActivateCard(id, cardLoadout, cardCooldowns);
-      if (!check.allowed) return false;
+      const check = canActivateCard(id, activeLoadout, cardCooldowns);
+      if (!check.allowed) {
+        if (check.reason === 'not_equipped' && autoEquipIfNeeded) {
+          const emptyIdx = activeLoadout.slots.findIndex((s) => s === null);
+          const targetSlot = (emptyIdx >= 0 ? emptyIdx : 3) as ActiveCardSlotIndex;
+          deckEquipCard(id, targetSlot);
+        } else {
+          return false;
+        }
+      }
 
       const entry = cardInventory.cards[id];
-      const level = entry?.level ?? 1;
+      const masterDef = getMasterCard(id);
+      const deckOwned = deckState.ownedCards[id];
+      const level = deckOwned?.level ?? entry?.level ?? 1;
       const def = CARD_DEFINITIONS.find((c) => c.id === id);
-      const cd = getEffectiveCardCooldown(def, level);
 
-      if (id === 'flight') {
+      if (masterDef && deckOwned && deckOwned.charges !== null && deckOwned.charges <= 0) {
+        showCastBanner(`${masterDef.name}: No charges left — fuse/grant a duplicate copy`);
+        return false;
+      }
+
+      const cd = masterDef
+        ? computeEffectiveCooldown(
+            getCardCooldownAtLevel(masterDef, level),
+            deckState.combatStyle
+          )
+        : getEffectiveCardCooldown(def, level);
+
+      if (id === 'flight' || id === 'gale_flight') {
         setIsFlying((prev) => !prev);
       } else if (id === 'weapon') {
         setHasWeapon((prev) => !prev);
-      } else if (id === 'invisibility') {
+      } else if (id === 'invisibility' || id === 'phantom_cloak') {
         setInvisTimer(getInvisibilityDuration(level, INVISIBILITY_DURATION));
+        setSpellCastCounter((c) => c + 1);
+        showCastBanner(`✦ ${masterDef?.name ?? 'Invisibility'} (Lv.${level})`);
+      } else if (id === 'mend_pulse') {
+        const healAmount = masterDef
+          ? Math.round(getCardPowerAtLevel(masterDef, level))
+          : 25 + 5 * (level - 1);
+        setPlayerHp((prev) => Math.min(styledMaxHp, prev + healAmount));
+        setSpellCastCounter((c) => c + 1);
+        showCastBanner(`✦ Mend Pulse (Lv.${level} · +${healAmount} HP)`);
+      } else if (masterDef) {
+        if (deckOwned && deckOwned.charges !== null) {
+          deckConsumeCharge(id);
+        }
+        setSpellCastCounter((c) => c + 1);
+        const power = getCardPowerAtLevel(masterDef, level);
+        showCastBanner(
+          power > 0
+            ? `✦ ${masterDef.name} (Lv.${level} · Power ${power})`
+            : `✦ ${masterDef.name} (Lv.${level})`
+        );
       } else if (id === 'accompany' || id === 'magnetic_force' || id === 'return') {
         setSpellModalError(null);
         setAcceptedCompanions([]);
@@ -600,6 +691,7 @@ export function App() {
             allTowns: getOfflineTowns(),
           });
         }
+        recordUsage(id);
         return true;
       } else if (id === 'drift') {
         if (isMultiplayerActive && signalRRef.current) {
@@ -628,6 +720,7 @@ export function App() {
           );
           if (cd > 0) setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
         }
+        recordUsage(id);
         return true;
       } else if (id === 'summon_weapon') {
         if (isMultiplayerActive && signalRRef.current) {
@@ -655,34 +748,51 @@ export function App() {
           }, ev.durationMs + 200);
           if (cd > 0) setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
         }
+        recordUsage(id);
         return true;
       } else {
         return false;
       }
 
+      recordUsage(id);
       if (cd > 0) {
         setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
       }
       return true;
     },
-    [isDead, cardLoadout, cardCooldowns, cardInventory, isMultiplayerActive, startOfflineTravel]
+    [
+      isDead,
+      activeLoadout,
+      cardCooldowns,
+      cardInventory,
+      deckState.ownedCards,
+      deckState.combatStyle,
+      styledMaxHp,
+      deckEquipCard,
+      deckConsumeCharge,
+      recordUsage,
+      showCastBanner,
+      isMultiplayerActive,
+      startOfflineTravel,
+    ]
   );
 
   const handleEquipCard = useCallback(
     (cardId: AnyCardId, slotIndex: ActiveCardSlotIndex) => {
-      setCardLoadout((prev) => equipCardToSlot(prev, cardInventory, cardId, slotIndex).loadout);
+      deckEquipCard(cardId, slotIndex);
+      recordUsage(cardId);
     },
-    [cardInventory]
+    [deckEquipCard, recordUsage]
   );
 
   const handleUnequipSlot = useCallback(
     (slotIndex: ActiveCardSlotIndex) => {
-      const removed = cardLoadout.slots[slotIndex];
-      setCardLoadout((prev) => unequipSlot(prev, slotIndex));
-      if (removed === 'flight') setIsFlying(false);
+      const removed = activeLoadout.slots[slotIndex];
+      deckUnequipSlot(slotIndex);
+      if (removed === 'flight' || removed === 'gale_flight') setIsFlying(false);
       if (removed === 'weapon') setHasWeapon(false);
     },
-    [cardLoadout]
+    [activeLoadout, deckUnequipSlot]
   );
 
   const handleUpgradeCard = useCallback((cardId: AnyCardId) => {
@@ -729,31 +839,40 @@ export function App() {
       }
 
       const isBlocking = combatBridgeRef.current?.isBlocking() ?? false;
-      const result = applyPlayerDamage(playerHp, { amount: damage, sourceId }, isBlocking);
+      const mitigatedIncoming = calculateMitigatedDamage(
+        damage,
+        'physical',
+        deckState.combatStyle
+      );
+      const result = applyPlayerDamage(
+        playerHp,
+        { amount: mitigatedIncoming, sourceId },
+        isBlocking
+      );
       if (result.wasBlocked) return;
 
       lastDamageTimeRef.current = now;
       setPlayerHp(result.nextHp);
 
       if (result.isFatal) {
-        setIsGrimoireOpen(false);
+        setGrimoireMode('closed');
         setIsFlying(false);
         combatBridgeRef.current?.triggerDeath();
       } else {
         combatBridgeRef.current?.triggerHitReaction();
       }
     },
-    [playerHp]
+    [playerHp, deckState.combatStyle]
   );
 
 
   const handleRevive = useCallback(() => {
-    setPlayerHp(PLAYER_MAX_HP);
+    setPlayerHp(styledMaxHp);
     setIsFlying(false);
-    setIsGrimoireOpen(false);
+    setGrimoireMode('closed');
     lastDamageTimeRef.current = 0;
     combatBridgeRef.current?.reviveAtStartingPlaza();
-  }, []);
+  }, [styledMaxHp]);
 
   const spawnPrototypeRaid = useCallback((immediateGathering = false) => {
     const now = Date.now() / 1000;
@@ -944,45 +1063,50 @@ export function App() {
       switch (action) {
         case 'toggleGrimoire':
           setIsMapOpen(false);
-          setIsGrimoireOpen((prev) => !prev);
+          setGrimoireMode((prev) => (prev === 'closed' ? 'radial' : 'closed'));
           break;
         case 'toggleMap':
-          setIsGrimoireOpen(false);
+          setGrimoireMode('closed');
           setIsMapOpen((prev) => !prev);
           break;
         case 'closeOverlay':
-          setIsGrimoireOpen(false);
+          setGrimoireMode('closed');
           setIsMapOpen(false);
           break;
         default: {
           const slotIdx = getSlotIndexForAction(action);
           if (slotIdx !== null) {
-            const cardId = cardLoadout.slots[slotIdx];
+            const cardId = activeLoadout.slots[slotIdx];
             if (cardId) handleActivateCard(cardId);
           }
           break;
         }
       }
     },
-    [isDead, handleRevive, cardLoadout, handleActivateCard]
+    [isDead, handleRevive, activeLoadout, handleActivateCard]
   );
 
-  // Grimoire & Island Map keybindings + Revival (unified with MobileControls)
+  // Grimoire & Island Map keybindings + Tab dial/binder switcher + Revival
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (isCustomizerOpen) return;
+      if (e.code === 'Tab' && isAnyGrimoireOpen && !isDead) {
+        e.preventDefault();
+        setGrimoireMode((prev) => (prev === 'radial' ? 'binder' : 'radial'));
+        return;
+      }
       const action = resolveKeyboardGameAction(
         e.code,
         isDead,
-        isGrimoireOpen,
+        isAnyGrimoireOpen,
         isMapOpen
       );
       if (action) dispatchGameAction(action);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDead, isGrimoireOpen, isMapOpen, isCustomizerOpen, dispatchGameAction]);
+  }, [isDead, isAnyGrimoireOpen, isMapOpen, isCustomizerOpen, dispatchGameAction]);
 
   const activeSceneRaid =
     raidsRef.current.find((r) => r.status === 'InProgress') ??
@@ -1109,14 +1233,17 @@ export function App() {
           <Player
             modelUrl={BASE_MODEL_URLS[characterConfig.baseModelId]}
             appearanceConfig={characterConfig}
+            combatStyle={deckState.combatStyle}
             playerPosRef={playerPosRef}
             playerYawRef={playerYawRef}
             enemiesRef={enemiesRef}
             isFlying={isFlying}
             hasWeapon={hasWeapon}
             isInvisible={isInvisible}
-            isGrimoireOpen={isGrimoireOpen || isMapOpen || isLobbyOpen || isCustomizerOpen}
+            isGrimoireOpen={isBinderOpen || isMapOpen || isLobbyOpen || isCustomizerOpen}
+            isRadialOpen={isRadialOpen}
             isDead={isDead}
+            spellCastCounter={spellCastCounter}
             weaponType={equippedWeaponType}
             activeTravel={
               activeTravels.find((t) =>
@@ -1125,10 +1252,14 @@ export function App() {
             }
             localPlayerId={mpLocalPlayerId ?? LOCAL_PLAYER_ID}
             flightSpeedMultiplier={getFlightSpeedMultiplier(
-              cardInventory.cards['flight']?.level ?? 1
+              deckState.ownedCards['gale_flight']?.level ??
+                cardInventory.cards['flight']?.level ??
+                1
             )}
             weaponAttackBonus={getWeaponAttackBonus(
-              cardInventory.cards['weapon']?.level ?? 1
+              deckState.ownedCards['weapon']?.level ??
+                cardInventory.cards['weapon']?.level ??
+                1
             )}
             initialSpawn={mpLocalSpawn}
             characterName={isMultiplayerActive ? mpCharacterName : null}
@@ -1171,41 +1302,59 @@ export function App() {
           />
         </Suspense>
         <Grimoire
-          isOpen={isGrimoireOpen && !isDead}
+          isOpen={isBinderOpen && !isDead}
         />
         <GatherSpellVFX
-          active={isGrimoireOpen && !isDead}
+          active={isBinderOpen && !isDead}
           originRef={playerPosRef}
           accentColor={characterConfig.colors.staffOrb}
         />
         <CinematicPostProcessing />
       </Canvas>
 
-      {isGrimoireOpen && !isDead && (
+      {isRadialOpen && !isDead && (
+        <GrimoireRadialDial
+          isOpen={isRadialOpen && !isDead}
+          deckState={deckState}
+          cooldowns={cardCooldowns}
+          isFlying={isFlying}
+          hasWeapon={hasWeapon}
+          isInvisible={isInvisible}
+          onCastCard={(cardId) => handleActivateCard(cardId, true)}
+          onEquipCard={handleEquipCard}
+          onOpenFullBinder={() => setGrimoireMode('binder')}
+          onClose={() => setGrimoireMode('closed')}
+        />
+      )}
+
+      {isBinderOpen && !isDead && (
         <GrimoireOverlay
-          isOpen={isGrimoireOpen && !isDead}
+          isOpen={isBinderOpen && !isDead}
           isFlying={isFlying}
           hasWeapon={hasWeapon}
           isInvisible={isInvisible}
           inventory={cardInventory}
-          loadout={cardLoadout}
+          loadout={activeLoadout}
           cooldowns={cardCooldowns}
           onActivateCard={handleActivateCard}
           onEquipCard={handleEquipCard}
           onUnequipSlot={handleUnequipSlot}
           onUpgradeCard={handleUpgradeCard}
-          onClose={() => setIsGrimoireOpen(false)}
+          onSwitchToDial={() => setGrimoireMode('radial')}
+          onClose={() => setGrimoireMode('closed')}
+          deckState={deckState}
+          onDeckStateChange={setDeckState}
         />
       )}
       <HUD
         playerName={characterConfig.playerName}
         hp={playerHp}
-        maxHp={PLAYER_MAX_HP}
+        maxHp={styledMaxHp}
         isDead={isDead}
         isFlying={isFlying}
         hasWeapon={hasWeapon}
         invisTimer={invisTimer}
-        isGrimoireOpen={isGrimoireOpen}
+        isGrimoireOpen={isAnyGrimoireOpen}
         hideKeyboardHints={isTouchVisible}
         damageNumbers={damageNumbers}
         comboCount={comboState.count}
@@ -1213,7 +1362,7 @@ export function App() {
         comboAttackName={comboState.attackName}
         comboTimer={comboState.timer}
         inventory={cardInventory}
-        loadout={cardLoadout}
+        loadout={activeLoadout}
         cooldowns={cardCooldowns}
         onActivateSlotCard={handleActivateCard}
         multiplayerStatus={isMultiplayerActive ? mpConnectionStatus : null}
@@ -1222,6 +1371,8 @@ export function App() {
           setIsStartScreen(false);
           setIsCustomizerOpen(true);
         }}
+        deckState={deckState}
+        castBanner={castBanner}
       />
       <CharacterCustomizerModal
         isOpen={isCustomizerOpen}
@@ -1229,6 +1380,8 @@ export function App() {
         config={characterConfig}
         onChange={handleUpdateCharacterConfig}
         onConfirm={handleConfirmCustomizer}
+        deckState={deckState}
+        onDeckStateChange={setDeckState}
       />
       <RaidEncounterHUD
         raid={activeSceneRaid}
@@ -1251,7 +1404,7 @@ export function App() {
         onReopenAll={() => setDismissedRaidIds(new Set())}
         onViewOnMap={(id) => {
           setSelectedMapRaidId(id);
-          setIsGrimoireOpen(false);
+          setGrimoireMode('closed');
           setIsMapOpen(true);
         }}
         onClearTrack={() => setTrackedRaidId(null)}
@@ -1273,9 +1426,9 @@ export function App() {
         raids={raidsRef.current}
         trackedRaidId={trackedRaidId}
         isCompact={isTouchVisible}
-        hidden={isLobbyOpen || isMapOpen || isGrimoireOpen || isDead}
+        hidden={isLobbyOpen || isMapOpen || isBinderOpen || isDead}
         onOpenFullMap={() => {
-          setIsGrimoireOpen(false);
+          setGrimoireMode('closed');
           setIsMapOpen(true);
         }}
       />
@@ -1331,7 +1484,7 @@ export function App() {
         touchBridgeRef={touchBridgeRef}
         isFlying={isFlying}
         hasWeapon={hasWeapon}
-        isGrimoireOpen={isGrimoireOpen || isDead}
+        isGrimoireOpen={isAnyGrimoireOpen || isDead}
         isMapOpen={isMapOpen}
         onVisibilityChange={setIsTouchVisible}
         onToggleGrimoire={() => dispatchGameAction('toggleGrimoire')}

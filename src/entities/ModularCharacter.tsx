@@ -1,8 +1,8 @@
 /**
  * ModularCharacter.tsx
- * Helpers for dynamic material tinting (eyes, lips, hair, clothing) and
- * bone-socket attachment of swappable .glb cosmetic parts (wizard hat,
- * staff, arcane crown).
+ * Helpers for dynamic material tinting (supporting both PBR MeshStandardMaterial
+ * and VRM unlit MeshBasicMaterial) and bone-socket lookup across Mixamo,
+ * VRoid (J_Bip_*), and Quaternius skeletons.
  */
 
 import { Suspense, useMemo } from 'react';
@@ -37,26 +37,26 @@ export function findCharacterBoneSockets(root: THREE.Object3D): CharacterBoneSoc
 
   root.traverse((obj) => {
     const n = obj.name;
-    if (!sockets.head && /^(mixamorig:?Head|Head|Bip001[\s_]+Head)(_\d+)?$/i.test(n)) {
+    if (!sockets.head && /^(J_Bip_C_Head|mixamorig:?Head|Head|Bip001[\s_]+Head)(_\d+)?$/i.test(n)) {
       sockets.head = obj;
     } else if (
       !sockets.chest &&
-      /^(mixamorig:?Spine2|Chest|Spine2|Bip001[\s_]+Spine2)(_\d+)?$/i.test(n)
+      /^(J_Bip_C_UpperChest|J_Bip_C_Chest|mixamorig:?Spine2|Chest|Spine2|Bip001[\s_]+Spine2)(_\d+)?$/i.test(n)
     ) {
       sockets.chest = obj;
     } else if (
       !sockets.rightHand &&
-      /^(RightHand|Hand\.R|Bip001[\s_]+R[\s_]+Hand)(_\d+)?$/i.test(n)
+      /^(J_Bip_R_Hand|mixamorig:?RightHand|RightHand|Hand\.R|Bip001[\s_]+R[\s_]+Hand)(_\d+)?$/i.test(n)
     ) {
       sockets.rightHand = obj;
     } else if (
       !sockets.leftFoot &&
-      /^(LeftFoot|Foot\.L|Bip001[\s_]+L[\s_]+Foot)(_\d+)?$/i.test(n)
+      /^(J_Bip_L_Foot|mixamorig:?LeftFoot|LeftFoot|Foot\.L|Bip001[\s_]+L[\s_]+Foot)(_\d+)?$/i.test(n)
     ) {
       sockets.leftFoot = obj;
     } else if (
       !sockets.rightFoot &&
-      /^(RightFoot|Foot\.R|Bip001[\s_]+R[\s_]+Foot)(_\d+)?$/i.test(n)
+      /^(J_Bip_R_Foot|mixamorig:?RightFoot|RightFoot|Foot\.R|Bip001[\s_]+R[\s_]+Foot)(_\d+)?$/i.test(n)
     ) {
       sockets.rightFoot = obj;
     }
@@ -66,8 +66,8 @@ export function findCharacterBoneSockets(root: THREE.Object3D): CharacterBoneSoc
 }
 
 /**
- * Applies dynamic appearance color tints (eyes, lips, hair, clothing) to
- * cloned materials on a character scene without mutating shared GLTF caches.
+ * Applies dynamic appearance color tints to cloned materials on a character scene
+ * without mutating shared GLTF caches. Preserves VRM face/skin/eye/glasses textures.
  */
 export function applyAppearanceTints(
   root: THREE.Object3D,
@@ -75,9 +75,9 @@ export function applyAppearanceTints(
 ): void {
   const outfitTintBoost =
     config.outfitId === 'arcane_coat'
-      ? 0.9
+      ? 0.85
       : config.outfitId === 'wanderer_tunic'
-        ? 1.15
+        ? 1.12
         : 1.0;
 
   root.traverse((obj) => {
@@ -87,40 +87,51 @@ export function applyAppearanceTints(
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
 
     for (const mat of mats) {
-      if (!mat || !(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) continue;
-      const std = mat as THREE.MeshStandardMaterial;
-      const matName = std.name || '';
+      if (!mat) continue;
+      const isStd = Boolean((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial);
+      const isBasic = Boolean((mat as THREE.MeshBasicMaterial).isMeshBasicMaterial);
+      if (!isStd && !isBasic) continue;
+
+      const typed = mat as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+      const matName = typed.name || '';
       const combined = `${meshName} ${matName}`;
 
-      if (/Eye|Iris|Pupil/i.test(combined)) {
-        std.color.set(config.colors.eyes);
-        std.emissive.set(config.colors.eyes);
-        std.emissiveIntensity = 0.85;
-        std.roughness = 0.25;
-      } else if (/Lip|Mouth/i.test(combined)) {
-        std.color.set(config.colors.lips);
-        std.roughness = 0.72;
-      } else if (/Hair|Bang|Pony/i.test(combined)) {
-        std.color.set(config.colors.hair);
-        std.roughness = 0.68;
-      } else if (/Face|Skin|Head/i.test(matName) && !/Cloth|Hair/i.test(matName)) {
-        std.color.set('#f7d8c8');
-        std.roughness = 0.92;
-      } else if (/Boot|Shoe|Foot/i.test(combined)) {
-        if (config.bootsId === 'arcane_greaves') {
-          std.color.set('#334155');
-          std.metalness = 0.45;
-        } else if (config.bootsId === 'leather_boots') {
-          std.color.set('#5c3a21');
-          std.metalness = 0.05;
-        } else {
-          std.color.set(config.colors.clothing).multiplyScalar(0.65);
-        }
-      } else if (/Cloth|Coat|Suit|Shirt|Robe|Jacket|Pants|Body|Outfit|Torso/i.test(combined)) {
-        std.color.set(config.colors.clothing).multiplyScalar(outfitTintBoost);
-        std.roughness = Math.max(std.roughness ?? 0.72, 0.7);
+      // Never overwrite delicate VRM face features, eyebrows, eyelashes, eye whites, skin, or glasses lenses
+      if (
+        /FaceMouth|FaceBrow|FaceEyelash|FaceEyeline|EyeWhite|EyeHighlight|GlassesLow|SKIN/i.test(
+          matName
+        )
+      ) {
+        continue;
       }
-      std.needsUpdate = true;
+
+      if (/EyeIris|Eye|Iris|Pupil/i.test(combined)) {
+        if (typed.map) {
+          typed.color.set(config.colors.eyes);
+        } else {
+          typed.color.set(config.colors.eyes);
+          if (isStd) {
+            const std = typed as THREE.MeshStandardMaterial;
+            std.emissive.set(config.colors.eyes);
+            std.emissiveIntensity = 0.65;
+          }
+        }
+      } else if (/HairBack|Hair_0|Hair|Beard|Bang|Pony/i.test(combined)) {
+        typed.color.set(config.colors.hair);
+      } else if (/Shoes|Footwear|Boot|Shoe/i.test(combined)) {
+        if (config.bootsId === 'arcane_greaves') {
+          typed.color.set('#475569');
+          if (isStd) (typed as THREE.MeshStandardMaterial).metalness = 0.4;
+        } else if (config.bootsId === 'leather_boots') {
+          typed.color.set('#7c4a2d');
+          if (isStd) (typed as THREE.MeshStandardMaterial).metalness = 0.05;
+        } else {
+          typed.color.set(config.colors.clothing);
+        }
+      } else if (/Tops|Bottoms|CLOTH|Outfit_Top|Outfit_Bottom|Cloth|Coat|Suit|Shirt|Robe|Jacket|Pants|Outfit|Torso/i.test(combined)) {
+        typed.color.set(config.colors.clothing).multiplyScalar(outfitTintBoost);
+      }
+      typed.needsUpdate = true;
     }
   });
 }
@@ -187,8 +198,7 @@ interface ModularCharacterAttachmentsProps {
 }
 
 /**
- * Portals swappable .glb attachments (hat/crown, staff) onto the character's
- * live skeleton bone sockets.
+ * Portals optional .glb attachments onto the character's live skeleton bone sockets.
  */
 export function ModularCharacterAttachments({
   sockets,
@@ -198,7 +208,6 @@ export function ModularCharacterAttachments({
 }: ModularCharacterAttachmentsProps) {
   const hairOpt = HAIR_OPTIONS.find((h) => h.id === config.hairId);
   const staffOpt = STAFF_OPTIONS.find((s) => s.id === config.staffId);
-  // Keep references to outfit/boots options for future .glb slot expansion
   void OUTFIT_OPTIONS;
   void BOOTS_OPTIONS;
 

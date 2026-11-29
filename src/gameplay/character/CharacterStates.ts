@@ -1,4 +1,4 @@
-export const DEFAULT_CHARACTER_MODEL_URL = '/models/anime_hero.glb';
+export const DEFAULT_CHARACTER_MODEL_URL = '/models/hunter.glb';
 
 export type CharacterLocomotionState =
   | 'Idle'

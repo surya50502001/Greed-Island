@@ -7,6 +7,7 @@ interface BoneBindInfo {
   worldBindQuatInv: THREE.Quaternion;
   hipsRestPos: THREE.Vector3;
   hipsUnitScale: number;
+  isVrm0?: boolean;
 }
 
 type PoseSpec = Record<string, [number, number, number]>;
@@ -17,7 +18,8 @@ function charDeltaQuat(
   ry: number,
   rz: number
 ): [number, number, number, number] {
-  const euler = new THREE.Euler(rx, ry, rz, 'XYZ');
+  const isVrm0 = Boolean(info.isVrm0);
+  const euler = new THREE.Euler(isVrm0 ? -rx : rx, ry, isVrm0 ? -rz : rz, 'XYZ');
   const charQ = new THREE.Quaternion().setFromEuler(euler);
   const deltaLocal = info.worldBindQuatInv.clone().multiply(charQ).multiply(info.worldBindQuat);
   const target = info.bindLocalQuat.clone().multiply(deltaLocal).normalize();
@@ -95,6 +97,46 @@ export function buildAdventurerAnimationClips(scene: THREE.Object3D): THREE.Anim
     [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R02[\s_]+001Opp(_\d+)?$/i, 'CoatSide.L'],
     [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R03[\s_]+001(_\d+)?$/i, 'CoatBack.R'],
     [/^Bip001[\s_]+Xtra[\s_]+Coat[\s_]+R03[\s_]+001Opp(_\d+)?$/i, 'CoatBack.L'],
+    // Ready Player Me / standard Mixamo humanoid skeleton aliases
+    [/^(mixamorig:)?Hips$/i, 'Hips'],
+    [/^(mixamorig:)?Spine$/i, 'Torso'],
+    [/^(mixamorig:)?Spine1$/i, 'MidTorso'],
+    [/^(mixamorig:)?Spine2$/i, 'Chest'],
+    [/^(mixamorig:)?Head$/i, 'Head'],
+    [/^(mixamorig:)?LeftShoulder$/i, 'Clavicle.L'],
+    [/^(mixamorig:)?LeftArm$/i, 'UpperArm.L'],
+    [/^(mixamorig:)?LeftForeArm$/i, 'LowerArm.L'],
+    [/^(mixamorig:)?LeftHand$/i, 'Hand.L'],
+    [/^(mixamorig:)?RightShoulder$/i, 'Clavicle.R'],
+    [/^(mixamorig:)?RightArm$/i, 'UpperArm.R'],
+    [/^(mixamorig:)?RightForeArm$/i, 'LowerArm.R'],
+    [/^(mixamorig:)?RightHand$/i, 'Hand.R'],
+    [/^(mixamorig:)?LeftUpLeg$/i, 'UpperLeg.L'],
+    [/^(mixamorig:)?LeftLeg$/i, 'LowerLeg.L'],
+    [/^(mixamorig:)?LeftFoot$/i, 'Foot.L'],
+    [/^(mixamorig:)?RightUpLeg$/i, 'UpperLeg.R'],
+    [/^(mixamorig:)?RightLeg$/i, 'LowerLeg.R'],
+    [/^(mixamorig:)?RightFoot$/i, 'Foot.R'],
+    // VRoid (VRM 0.0) J_Bip_* skeleton aliases
+    [/^J_Bip_C_Hips$/i, 'Hips'],
+    [/^J_Bip_C_Spine$/i, 'Torso'],
+    [/^J_Bip_C_Chest$/i, 'MidTorso'],
+    [/^J_Bip_C_UpperChest$/i, 'Chest'],
+    [/^J_Bip_C_Head$/i, 'Head'],
+    [/^J_Bip_L_Shoulder$/i, 'Clavicle.L'],
+    [/^J_Bip_L_UpperArm$/i, 'UpperArm.L'],
+    [/^J_Bip_L_LowerArm$/i, 'LowerArm.L'],
+    [/^J_Bip_L_Hand$/i, 'Hand.L'],
+    [/^J_Bip_R_Shoulder$/i, 'Clavicle.R'],
+    [/^J_Bip_R_UpperArm$/i, 'UpperArm.R'],
+    [/^J_Bip_R_LowerArm$/i, 'LowerArm.R'],
+    [/^J_Bip_R_Hand$/i, 'Hand.R'],
+    [/^J_Bip_L_UpperLeg$/i, 'UpperLeg.L'],
+    [/^J_Bip_L_LowerLeg$/i, 'LowerLeg.L'],
+    [/^J_Bip_L_Foot$/i, 'Foot.L'],
+    [/^J_Bip_R_UpperLeg$/i, 'UpperLeg.R'],
+    [/^J_Bip_R_LowerLeg$/i, 'LowerLeg.R'],
+    [/^J_Bip_R_Foot$/i, 'Foot.R'],
   ];
 
   const bindMap = new Map<string, BoneBindInfo>();
@@ -126,8 +168,30 @@ export function buildAdventurerAnimationClips(scene: THREE.Object3D): THREE.Anim
 
   if (bindMap.size === 0) return [];
 
-  // Arm-down angle from horizontal T-pose (~80 degrees down so arms hang naturally at sides)
-  const armDown = 1.4;
+  const isVrm0 = bindMap.has('J_Bip_C_Hips');
+  if (isVrm0) {
+    for (const info of bindMap.values()) {
+      info.isVrm0 = true;
+    }
+  }
+
+  // Auto-calibrate armDown from the skeleton's rest posture (T-pose ≈ 1.4 rad vs A-pose ≈ 0.35 rad)
+  let armDown = 1.4;
+  const upperArmL = bindMap.get('UpperArm.L')?.bone;
+  const lowerArmL = bindMap.get('LowerArm.L')?.bone;
+  if (upperArmL && lowerArmL) {
+    const pUp = new THREE.Vector3();
+    const pLow = new THREE.Vector3();
+    upperArmL.getWorldPosition(pUp);
+    lowerArmL.getWorldPosition(pLow);
+    const armDir = pLow.sub(pUp);
+    if (armDir.lengthSq() > 1e-6) {
+      armDir.normalize();
+      // Angle below horizontal (+X/+Z plane): 0 = T-pose, PI/2 = straight down
+      const restDroopRad = Math.asin(THREE.MathUtils.clamp(-armDir.y, -1, 1));
+      armDown = THREE.MathUtils.clamp(1.4 - Math.max(0, restDroopRad), 0.28, 1.45);
+    }
+  }
 
   const clips: THREE.AnimationClip[] = [
     // 1. Natural Breathing & Weight-Shift Anime Idle

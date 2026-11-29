@@ -23,17 +23,30 @@ import {
 } from '../domain/cards/types';
 import { canActivateCard, getCardUpgradeCost } from '../domain/cards/rules';
 import {
+  MASTER_CARD_CATALOG,
+  getMasterCard,
+  getCopiesRequiredForNextLevel,
+  getCardPowerAtLevel,
+  getCardCooldownAtLevel,
+  MAX_CARD_LEVEL,
+  getCategoryAccentColor,
+} from '../core/cards';
+import type { CardCategory } from '../core/cards';
+import type { OwnedCardState, PlayerDeckState } from '../core/playerDeckStore';
+import { fuseCard, grantCardCopy } from '../core/playerDeckStore';
+import {
   indexToShortcut,
   isExactMatch,
   isValidPrefix,
   shortcutToIndex,
 } from '../utils/shortcutLabels';
 import { getSpreadLayout, getTotalSpreads } from '../utils/pageLayout';
+import { ArcaneCardView } from './ArcaneCardView';
 import './GrimoireOverlay.css';
 
 // ─── Artwork Canvas Renderer ─────────────────────────────────────────────────
 
-function drawCardArt(canvas: HTMLCanvasElement, card: CardDefinition, isActive: boolean) {
+function drawCardArt(canvas: HTMLCanvasElement, card: CardDefinition<AnyCardId>, isActive: boolean) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const W = canvas.width;
@@ -72,7 +85,7 @@ function drawCardArt(canvas: HTMLCanvasElement, card: CardDefinition, isActive: 
   ctx.save();
   ctx.translate(cx, cy);
 
-  if (card.id === 'flight') {
+  if (card.id === 'flight' || card.id === 'gale_flight') {
     // Twin wings
     ctx.fillStyle = card.glowColor;
     for (const dir of [-1, 1]) {
@@ -125,7 +138,7 @@ function drawCardArt(canvas: HTMLCanvasElement, card: CardDefinition, isActive: 
     ctx.fillStyle = '#94a3b8';
     ctx.fillRect(-s * 4, s * 20, s * 8, s * 16);
     ctx.restore();
-  } else if (card.id === 'invisibility') {
+  } else if (card.id === 'invisibility' || card.id === 'phantom_cloak') {
     // Spectral eye
     const s = W / 320;
     ctx.strokeStyle = card.glowColor;
@@ -180,7 +193,7 @@ function CardArtCanvas({
   isActive,
   size = 200,
 }: {
-  card: CardDefinition;
+  card: CardDefinition<AnyCardId>;
   isActive: boolean;
   size?: number;
 }) {
@@ -224,6 +237,8 @@ function rarityLabel(rarity: string): string {
 interface GrimoireCardItemProps {
   card: CardDefinition<AnyCardId>;
   entry: OwnedCardEntry;
+  deckCardState?: OwnedCardState;
+  isLocked?: boolean;
   equippedSlot: number; // -1 if not equipped
   cooldownSec: number;
   cardIndex: number; // 0-based
@@ -237,6 +252,8 @@ interface GrimoireCardItemProps {
 const GrimoireCardItem = React.memo(function GrimoireCardItem({
   card,
   entry,
+  deckCardState,
+  isLocked = false,
   equippedSlot,
   cooldownSec,
   cardIndex,
@@ -246,53 +263,37 @@ const GrimoireCardItem = React.memo(function GrimoireCardItem({
   onSelect,
 }: GrimoireCardItemProps) {
   const shortcut = indexToShortcut(cardIndex + 1);
-
-  const classes = [
-    'grimoire-card',
-    rarityClass(card.rarity),
-    isSelected ? 'selected' : '',
-    isShortcutMatch ? 'shortcut-match' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const masterDef = getMasterCard(card.id);
+  const level = deckCardState?.level ?? entry.level;
+  const copies = deckCardState?.copies ?? entry.duplicates;
+  const charges = deckCardState?.charges ?? null;
+  const isSoulbound = deckCardState?.isSoulbound ?? false;
+  const isChargeBased = masterDef?.chargesPerCopy !== null && masterDef?.chargesPerCopy !== undefined;
 
   return (
     <div className="grimoire-card-slot">
-      <div
-        className={classes}
-        onClick={() => onSelect(card.id)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onSelect(card.id); }}
-        aria-label={`${card.name} — ${card.rarity}`}
-      >
-        <div className="grimoire-card-frame">
-          {/* Artwork */}
-          <div className="grimoire-card-art">
-            <CardArtCanvas card={card as CardDefinition} isActive={isActive} size={160} />
-          </div>
-
-          {/* Rarity divider */}
-          <div className="grimoire-card-rarity-stripe" />
-
-          {/* Info */}
-          <div className="grimoire-card-info">
-            <div className="grimoire-card-name">{card.name}</div>
-            <div className="grimoire-card-category">
-              Lv.{entry.level} · {entry.duplicates} dup
-              {equippedSlot >= 0 ? ` · S${equippedSlot + 1}` : ''}
-            </div>
-            <div className="grimoire-card-rarity-badge">
-              {cooldownSec > 0 ? `⏳ ${Math.ceil(cooldownSec)}s` : rarityLabel(card.rarity)}
-            </div>
-          </div>
-
-          {/* Shortcut badge */}
-          <div className="grimoire-card-shortcut">{shortcut}</div>
-
-          {/* Active indicator */}
-          {isActive && <div className="grimoire-card-active-indicator" />}
-        </div>
+      <div style={{ width: '100%', height: '100%', maxWidth: '128px' }}>
+        <ArcaneCardView
+          cardId={card.id}
+          name={card.name}
+          rarity={card.rarity}
+          category={card.category}
+          accentColor={card.accentColor}
+          glowColor={card.glowColor}
+          level={level}
+          copies={copies}
+          charges={charges}
+          isChargeBased={isChargeBased}
+          isSoulbound={isSoulbound}
+          equippedSlot={equippedSlot}
+          cooldownSec={cooldownSec}
+          isActive={isActive}
+          isSelected={isSelected || isShortcutMatch}
+          isLocked={isLocked}
+          shortcut={shortcut}
+          compact
+          onClick={() => onSelect(card.id)}
+        />
       </div>
     </div>
   );
@@ -317,6 +318,10 @@ interface InspectionPanelProps {
   onEquip: (id: AnyCardId, slot: ActiveCardSlotIndex) => void;
   onUnequipSlot: (slot: ActiveCardSlotIndex) => void;
   onUpgrade: (id: AnyCardId) => void;
+  /** Milestone-A extras — optional so existing callers don't break */
+  deckCardState?: OwnedCardState;
+  onFuse?: (id: string) => void;
+  onDebugGrantCopy?: (id: string) => void;
 }
 
 function InspectionPanel({
@@ -330,6 +335,9 @@ function InspectionPanel({
   onEquip,
   onUnequipSlot,
   onUpgrade,
+  deckCardState,
+  onFuse,
+  onDebugGrantCopy,
 }: InspectionPanelProps) {
   const shortcut = indexToShortcut(cardIndex + 1);
   const equippedSlot = loadout.slots.indexOf(card.id);
@@ -338,6 +346,33 @@ function InspectionPanel({
   const upgradeCost = getCardUpgradeCost(entry.level);
   const canUpgrade = !isMaxLevel && entry.duplicates >= upgradeCost;
   const activationCheck = canActivateCard(card.id, loadout, { [card.id]: cooldownSec });
+
+  // Milestone-A: master card extras
+  const masterDef = getMasterCard(card.id);
+  const isChargeBased = masterDef?.chargesPerCopy !== null && masterDef?.chargesPerCopy !== undefined;
+  const charges = deckCardState?.charges ?? null;
+  const copies = deckCardState?.copies ?? entry.duplicates;
+  const isSoulbound = deckCardState?.isSoulbound ?? false;
+  const deckLevel = deckCardState?.level ?? entry.level;
+
+  const masterCopiesRequired = masterDef
+    ? getCopiesRequiredForNextLevel(masterDef, deckLevel)
+    : upgradeCost;
+  const canFuse =
+    onFuse &&
+    masterDef &&
+    deckLevel < MAX_CARD_LEVEL &&
+    masterCopiesRequired !== null &&
+    copies >= masterCopiesRequired;
+
+  const powerAtLevel = masterDef ? getCardPowerAtLevel(masterDef, deckLevel) : null;
+  const cooldownAtLevel = masterDef ? getCardCooldownAtLevel(masterDef, deckLevel) : null;
+
+  const isLocked = Boolean(onDebugGrantCopy && masterDef && !deckCardState);
+  const outOfCharges = Boolean(
+    !isLocked && isChargeBased && charges !== null && charges <= 0
+  );
+  const canCastNow = !isLocked && !outOfCharges && activationCheck.allowed;
 
   return (
     <div
@@ -354,7 +389,51 @@ function InspectionPanel({
 
       {/* Details */}
       <div className="grimoire-inspection-details">
-        <div className="grimoire-inspection-name">{card.name}</div>
+        {/* Name + soul-bound badge */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div className="grimoire-inspection-name">{card.name}</div>
+          {isSoulbound && (
+            <span style={{
+              fontSize: '10px',
+              fontWeight: 700,
+              color: '#fbbf24',
+              background: 'rgba(251,191,36,0.15)',
+              border: '1px solid rgba(251,191,36,0.4)',
+              padding: '2px 7px',
+              borderRadius: '99px',
+              letterSpacing: '0.07em',
+            }}>
+              🔒 SOUL-BOUND
+            </span>
+          )}
+          {/* Charge badge for charge-based cards */}
+          {isChargeBased && charges !== null && (
+            <span style={{
+              fontSize: '10px',
+              fontWeight: 700,
+              color: charges > 0 ? '#38bdf8' : '#ef4444',
+              background: charges > 0 ? 'rgba(56,189,248,0.12)' : 'rgba(239,68,68,0.12)',
+              border: `1px solid ${charges > 0 ? 'rgba(56,189,248,0.35)' : 'rgba(239,68,68,0.35)'}`,
+              padding: '2px 7px',
+              borderRadius: '99px',
+            }}>
+              ⚡ {charges} Charges
+            </span>
+          )}
+          {!isChargeBased && masterDef && (
+            <span style={{
+              fontSize: '10px',
+              fontWeight: 700,
+              color: '#6ee7b7',
+              background: 'rgba(16,185,129,0.1)',
+              border: '1px solid rgba(16,185,129,0.3)',
+              padding: '2px 7px',
+              borderRadius: '99px',
+            }}>
+              ∞ Cooldown
+            </span>
+          )}
+        </div>
 
         <div className="grimoire-inspection-row">
           <span className="grimoire-inspection-label">Category</span>
@@ -367,13 +446,20 @@ function InspectionPanel({
         <div className="grimoire-inspection-row">
           <span className="grimoire-inspection-label">Level</span>
           <span className="grimoire-inspection-value">
-            Lv.{entry.level} / {maxLevel}
+            Lv.{deckLevel} / {MAX_CARD_LEVEL}
+            {powerAtLevel !== null && powerAtLevel > 0 ? ` · Power ${powerAtLevel}` : ''}
+            {cooldownAtLevel !== null && cooldownAtLevel > 0 ? ` · CD ${cooldownAtLevel.toFixed(1)}s` : ''}
           </span>
         </div>
         <div className="grimoire-inspection-row">
-          <span className="grimoire-inspection-label">Duplicates</span>
+          <span className="grimoire-inspection-label">Copies</span>
           <span className="grimoire-inspection-value">
-            {entry.duplicates} {isMaxLevel ? '(MAX)' : `(Next: ${upgradeCost})`}
+            {copies}{' '}
+            {deckLevel >= MAX_CARD_LEVEL
+              ? '(MAX LEVEL)'
+              : masterCopiesRequired !== null
+                ? `/ ${masterCopiesRequired} to fuse`
+                : `(Next: ${upgradeCost})`}
           </span>
         </div>
         <div className="grimoire-inspection-row">
@@ -403,6 +489,7 @@ function InspectionPanel({
               <button
                 key={slotIdx}
                 type="button"
+                disabled={isLocked}
                 onClick={() => (isThisSlot ? onUnequipSlot(slotIdx) : onEquip(card.id, slotIdx))}
                 style={{
                   flex: 1,
@@ -410,10 +497,11 @@ function InspectionPanel({
                   borderRadius: '6px',
                   border: `1px solid ${isThisSlot ? '#38bdf8' : 'rgba(212,176,96,0.35)'}`,
                   background: isThisSlot ? 'rgba(14, 116, 144, 0.7)' : 'rgba(15, 23, 42, 0.75)',
-                  color: '#f8fafc',
+                  color: isLocked ? '#64748b' : '#f8fafc',
                   fontSize: '11px',
                   fontWeight: 700,
-                  cursor: 'pointer',
+                  cursor: isLocked ? 'not-allowed' : 'pointer',
+                  opacity: isLocked ? 0.55 : 1,
                 }}
               >
                 {isThisSlot ? `Unequip ${slotIdx + 1}` : `Slot ${slotIdx + 1}`}
@@ -422,50 +510,109 @@ function InspectionPanel({
           })}
         </div>
 
-        {/* Upgrade Button */}
-        <button
-          type="button"
-          disabled={!canUpgrade}
-          onClick={() => onUpgrade(card.id)}
-          style={{
-            marginTop: '6px',
-            width: '100%',
-            padding: '7px 10px',
-            borderRadius: '8px',
-            border: `1px solid ${canUpgrade ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`,
-            background: canUpgrade
-              ? 'linear-gradient(135deg, #b45309, #d97706)'
-              : 'rgba(30, 41, 59, 0.6)',
-            color: canUpgrade ? '#ffffff' : '#94a3b8',
-            fontSize: '12px',
-            fontWeight: 700,
-            cursor: canUpgrade ? 'pointer' : 'not-allowed',
-          }}
-        >
-          {isMaxLevel
-            ? '★ MAX LEVEL REACHED'
-            : canUpgrade
-              ? `▲ UPGRADE TO LV.${entry.level + 1} (${upgradeCost} DUP)`
-              : `UPGRADE NEEDS ${upgradeCost} DUP`}
-        </button>
+        {/* ── Fuse / Upgrade Button (Milestone-A) ─────────────────────── */}
+        {masterDef ? (
+          <button
+            type="button"
+            disabled={!canFuse}
+            onClick={() => canFuse && onFuse!(card.id)}
+            style={{
+              marginTop: '6px',
+              width: '100%',
+              padding: '7px 10px',
+              borderRadius: '8px',
+              border: `1px solid ${canFuse ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`,
+              background: canFuse
+                ? 'linear-gradient(135deg, #92400e, #d97706)'
+                : 'rgba(30, 41, 59, 0.6)',
+              color: canFuse ? '#ffffff' : '#94a3b8',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: canFuse ? 'pointer' : 'not-allowed',
+            }}
+          >
+            {isLocked
+              ? '🔒 UNLOCK CARD FIRST'
+              : deckLevel >= MAX_CARD_LEVEL
+                ? '★ MAX LEVEL REACHED'
+                : canFuse
+                  ? `⚗ FUSE → LV.${deckLevel + 1} (${masterCopiesRequired} copies)`
+                  : `FUSE NEEDS ${masterCopiesRequired ?? '?'} COPIES`}
+          </button>
+        ) : (
+          /* Legacy domain-card fallback upgrade button */
+          <button
+            type="button"
+            disabled={!canUpgrade}
+            onClick={() => onUpgrade(card.id)}
+            style={{
+              marginTop: '6px',
+              width: '100%',
+              padding: '7px 10px',
+              borderRadius: '8px',
+              border: `1px solid ${canUpgrade ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`,
+              background: canUpgrade
+                ? 'linear-gradient(135deg, #b45309, #d97706)'
+                : 'rgba(30, 41, 59, 0.6)',
+              color: canUpgrade ? '#ffffff' : '#94a3b8',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: canUpgrade ? 'pointer' : 'not-allowed',
+            }}
+          >
+            {isMaxLevel
+              ? '★ MAX LEVEL REACHED'
+              : canUpgrade
+                ? `▲ UPGRADE TO LV.${entry.level + 1} (${upgradeCost} DUP)`
+                : `UPGRADE NEEDS ${upgradeCost} DUP`}
+          </button>
+        )}
+
+        {/* ── Debug: Grant +1 Copy ─────────────────────────────────────── */}
+        {onDebugGrantCopy && (
+          <button
+            type="button"
+            onClick={() => onDebugGrantCopy(card.id)}
+            title="DEV: Grant +1 duplicate copy (and +5 charges for charge-based cards)"
+            style={{
+              marginTop: '4px',
+              width: '100%',
+              padding: '5px 10px',
+              borderRadius: '8px',
+              border: '1px dashed rgba(74,222,128,0.4)',
+              background: 'rgba(16, 185, 129, 0.08)',
+              color: '#4ade80',
+              fontSize: '11px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              letterSpacing: '0.04em',
+            }}
+          >
+            {isLocked ? '🧪 Test Grant +1 Copy (Unlock)' : '🧪 Test Grant +1 Copy'}
+          </button>
+        )}
 
         <button
           type="button"
-          disabled={!activationCheck.allowed}
+          disabled={!canCastNow}
           className={`grimoire-cast-btn ${isActive ? 'active-state' : ''} ${rarityClass(card.rarity)}`}
           style={{
-            opacity: activationCheck.allowed ? 1 : 0.5,
-            cursor: activationCheck.allowed ? 'pointer' : 'not-allowed',
+            opacity: canCastNow ? 1 : 0.5,
+            cursor: canCastNow ? 'pointer' : 'not-allowed',
           }}
-          onClick={() => activationCheck.allowed && onActivate(card.id)}
+          onClick={() => canCastNow && onActivate(card.id)}
         >
-          {activationCheck.reason === 'not_equipped'
-            ? 'EQUIP TO SLOT FIRST'
-            : activationCheck.reason === 'on_cooldown'
-              ? `COOLDOWN (${Math.ceil(cooldownSec)}s)`
-              : isActive
-                ? '✦ DEACTIVATE'
-                : '✦ CAST SPELL'}
+          {isLocked
+            ? 'CARD LOCKED'
+            : outOfCharges
+              ? 'NO CHARGES (0 ⚡)'
+              : activationCheck.reason === 'not_equipped'
+                ? 'EQUIP TO SLOT FIRST'
+                : activationCheck.reason === 'on_cooldown'
+                  ? `COOLDOWN (${Math.ceil(cooldownSec)}s)`
+                  : isActive
+                    ? '✦ DEACTIVATE'
+                    : '✦ CAST SPELL'}
         </button>
       </div>
     </div>
@@ -542,12 +689,34 @@ interface GrimoireOverlayProps {
   onUnequipSlot: (slot: ActiveCardSlotIndex) => void;
   onUpgradeCard: (id: AnyCardId) => void;
   onClose: () => void;
+  /**
+   * Optional: new Milestone-A deck state. When provided, the binder shows
+   * charge counts, soul-bound badges, copy counts, Fuse button, and Debug Grant.
+   */
+  deckState?: PlayerDeckState;
+  onDeckStateChange?: (next: PlayerDeckState) => void;
+  onSwitchToDial?: () => void;
 }
 
 /** Delay (ms) before a single-char shortcut that is ALSO a prefix resolves */
 const AMBIGUOUS_RESOLVE_MS = 380;
 
 function resolveCardDefinition(cardId: AnyCardId): CardDefinition<AnyCardId> {
+  const master = getMasterCard(cardId);
+  if (master) {
+    return {
+      id: master.id,
+      name: master.name,
+      category: master.category,
+      rarity: master.rarity,
+      description: master.description,
+      accentColor: master.accentColor,
+      glowColor: master.glowColor,
+      maxLevel: MAX_CARD_LEVEL,
+      cooldownSeconds: master.baseCooldown,
+      effectType: master.id === 'gale_flight' ? 'toggle' : master.id === 'phantom_cloak' ? 'duration' : 'instant',
+    };
+  }
   const found = CARD_DEFINITIONS.find((c) => c.id === cardId);
   if (found) return found;
   return {
@@ -580,8 +749,53 @@ export function GrimoireOverlay({
   onUnequipSlot,
   onUpgradeCard,
   onClose,
+  deckState,
+  onDeckStateChange,
+  onSwitchToDial,
 }: GrimoireOverlayProps) {
-  const ownedEntries = useMemo(() => Object.values(inventory.cards), [inventory]);
+  const [categoryFilter, setCategoryFilter] = useState<'All' | CardCategory>('All');
+
+  const allBinderEntries = useMemo(() => {
+    if (!deckState) {
+      return Object.values(inventory.cards);
+    }
+    const map = new Map<string, OwnedCardEntry>();
+    // 1. Owned deck cards first (includes Energy Sword 'weapon' + unlocked starters)
+    for (const owned of Object.values(deckState.ownedCards)) {
+      map.set(owned.cardId, {
+        cardId: owned.cardId,
+        level: owned.level,
+        duplicates: owned.copies,
+      });
+    }
+    // 2. Include any legacy/raid cards from inventory not already in deckState
+    for (const invEntry of Object.values(inventory.cards)) {
+      if (!map.has(invEntry.cardId) && invEntry.cardId !== 'flight' && invEntry.cardId !== 'invisibility') {
+        map.set(invEntry.cardId, invEntry);
+      }
+    }
+    // 3. Include all 20 MASTER_CARD_CATALOG cards so all 4 category filters are populated & unlockable
+    for (const master of MASTER_CARD_CATALOG) {
+      if (!map.has(master.id)) {
+        map.set(master.id, {
+          cardId: master.id,
+          level: 0,
+          duplicates: 0,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [deckState, inventory]);
+
+  // Category filter: when a category is selected, show only cards that match.
+  const ownedEntries = useMemo(() => {
+    if (categoryFilter === 'All') return allBinderEntries;
+    return allBinderEntries.filter((e) => {
+      const masterDef = getMasterCard(e.cardId);
+      return masterDef?.category === categoryFilter;
+    });
+  }, [allBinderEntries, categoryFilter]);
+
   const cards = useMemo(
     () => ownedEntries.map((e) => resolveCardDefinition(e.cardId)),
     [ownedEntries]
@@ -602,11 +816,13 @@ export function GrimoireOverlay({
   const totalSpreads = getTotalSpreads(totalCards);
   const spread = getSpreadLayout(currentSpread, totalCards);
 
-  // Active map
+  // Active map — includes new master-card aliases alongside legacy domain IDs
   const activeMap: Record<string, boolean> = {
     flight: isFlying,
+    gale_flight: isFlying,
     weapon: hasWeapon,
     invisibility: isInvisible,
+    phantom_cloak: isInvisible,
   };
 
   // Reset state on open/close
@@ -617,6 +833,7 @@ export function GrimoireOverlay({
       setInputBuffer('');
       setIsInvalid(false);
       setConfirmCard(null);
+      setCategoryFilter('All');
       justOpenedRef.current = true;
       // Prevent G keydown from landing in quick-cast
       const t = setTimeout(() => { justOpenedRef.current = false; }, 160);
@@ -818,10 +1035,20 @@ export function GrimoireOverlay({
     setSelectedCardId((prev) => (prev === id ? null : id));
   }, [loadout, cooldowns, handleActivate]);
 
+  // Auto-select the first visible card when opening or switching category filter
+  useEffect(() => {
+    if (!isOpen || cards.length === 0) return;
+    if (!selectedCardId || !cards.some((c) => c.id === selectedCardId)) {
+      setSelectedCardId(cards[0].id);
+    }
+  }, [isOpen, cards, selectedCardId]);
+
   if (!isOpen) return null;
 
   const selectedCard = selectedCardId ? cards.find((c) => c.id === selectedCardId) ?? null : null;
-  const selectedEntry = selectedCard ? inventory.cards[selectedCard.id] ?? null : null;
+  const selectedEntry = selectedCard
+    ? ownedEntries.find((e) => e.cardId === selectedCard.id) ?? inventory.cards[selectedCard.id] ?? null
+    : null;
   const selectedCardIndex = selectedCard ? cards.indexOf(selectedCard) : -1;
 
   // Build page columns
@@ -829,14 +1056,20 @@ export function GrimoireOverlay({
     return indices.map((ci, slotIdx) => {
       if (ci === -1) return <EmptySlot key={`empty-${slotIdx}`} />;
       const card = cards[ci];
-      const entry = card ? inventory.cards[card.id] : undefined;
+      const entry = card
+        ? ownedEntries.find((e) => e.cardId === card.id) ?? inventory.cards[card.id]
+        : undefined;
       if (!card || !entry) return <EmptySlot key={`missing-${slotIdx}`} />;
       const isMatch = matchedCardIndex === ci;
+      const deckCard = deckState?.ownedCards[card.id];
+      const isLocked = Boolean(deckState && !deckCard);
       return (
         <GrimoireCardItem
           key={card.id}
           card={card}
           entry={entry}
+          deckCardState={deckCard}
+          isLocked={isLocked}
           equippedSlot={loadout.slots.indexOf(card.id)}
           cooldownSec={cooldowns[card.id] ?? 0}
           cardIndex={ci}
@@ -865,14 +1098,62 @@ export function GrimoireOverlay({
       )}
 
       <div className="grimoire-book-container">
-        {/* Close button */}
-        <button
-          type="button"
-          className="grimoire-close-btn"
-          onClick={onClose}
-        >
-          ✕ Close Grimoire [G / Esc]
-        </button>
+        {/* Top Action Controls: Combat Dial Switcher + Close */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', width: '100%' }}>
+          {onSwitchToDial && (
+            <button
+              type="button"
+              className="grimoire-close-btn"
+              style={{ borderColor: 'rgba(56, 189, 248, 0.5)', color: '#7dd3fc' }}
+              onClick={onSwitchToDial}
+            >
+              ✦ Combat Dial [Tab]
+            </button>
+          )}
+          <button
+            type="button"
+            className="grimoire-close-btn"
+            onClick={onClose}
+          >
+            ✕ Close Grimoire [G / Esc]
+          </button>
+        </div>
+
+        {/* ── Category Filter Bar ─────────────────────────────────────── */}
+        <div style={{
+          display: 'flex',
+          gap: '6px',
+          flexWrap: 'wrap',
+          justifyContent: 'center',
+          margin: '6px 0 4px',
+        }}>
+          {(['All', 'Vanguard', 'Strider', 'Bastion', 'Trickster'] as const).map((cat) => {
+            const isActive = categoryFilter === cat;
+            const accent = cat === 'All' ? '#94a3b8' : getCategoryAccentColor(cat);
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => { setCategoryFilter(cat); setCurrentSpread(0); setSelectedCardId(null); }}
+                style={{
+                  padding: '4px 14px',
+                  borderRadius: '20px',
+                  border: `1.5px solid ${isActive ? accent : 'rgba(148,163,184,0.25)'}`,
+                  background: isActive ? `${accent}22` : 'rgba(10,12,22,0.75)',
+                  color: isActive ? accent : '#94a3b8',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  letterSpacing: '0.07em',
+                  cursor: 'pointer',
+                  textTransform: 'uppercase',
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                {cat}
+              </button>
+            );
+          })}
+        </div>
 
         {/* Active 4-Slot Loadout Bar (clearly separated from owned card inventory) */}
         <div className="grimoire-active-loadout-bar">
@@ -880,9 +1161,12 @@ export function GrimoireOverlay({
           <div className="grimoire-active-loadout-grid">
             {loadout.slots.map((slotCardId, idx) => {
               const slotDef = slotCardId
-                ? CARD_DEFINITIONS.find((c) => c.id === slotCardId)
+                ? resolveCardDefinition(slotCardId)
                 : undefined;
+              const slotDeckEntry = slotCardId ? deckState?.ownedCards[slotCardId] : undefined;
               const slotEntry = slotCardId ? inventory.cards[slotCardId] : undefined;
+              const slotLevel = slotDeckEntry?.level ?? slotEntry?.level;
+              const slotCharges = slotDeckEntry?.charges ?? null;
               const slotCd = slotCardId ? cooldowns[slotCardId] ?? 0 : 0;
               const slotActive = slotCardId ? activeMap[slotCardId] ?? false : false;
               return (
@@ -915,10 +1199,12 @@ export function GrimoireOverlay({
                       {slotDef ? slotDef.name : 'Empty'}
                     </span>
                     <span className="grimoire-loadout-slot-meta">
-                      {slotEntry
+                      {slotLevel
                         ? slotCd > 0
                           ? `CD ${Math.ceil(slotCd)}s`
-                          : `Lv.${slotEntry.level}`
+                          : slotCharges !== null
+                            ? `Lv.${slotLevel} · ⚡${slotCharges}`
+                            : `Lv.${slotLevel}`
                         : 'Tap card below to equip'}
                     </span>
                   </button>
@@ -1031,6 +1317,20 @@ export function GrimoireOverlay({
             onEquip={onEquipCard}
             onUnequipSlot={onUnequipSlot}
             onUpgrade={onUpgradeCard}
+            deckCardState={deckState?.ownedCards[selectedCard.id]}
+            onFuse={
+              deckState && onDeckStateChange
+                ? (id) => {
+                    const result = fuseCard(deckState, id);
+                    if (result.success) onDeckStateChange(result.state);
+                  }
+                : undefined
+            }
+            onDebugGrantCopy={
+              deckState && onDeckStateChange
+                ? (id) => onDeckStateChange(grantCardCopy(deckState, id, 1))
+                : undefined
+            }
           />
         )}
 

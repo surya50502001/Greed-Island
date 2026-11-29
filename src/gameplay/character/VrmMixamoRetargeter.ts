@@ -1,0 +1,224 @@
+/**
+ * VrmMixamoRetargeter.ts
+ * Retargets Mixamo T-pose motion-capture clips (`animations_mixamo.glb`: idle,
+ * walk, run, sneak_pose) cleanly onto VRM 0.0 (`J_Bip_*`) skeletons such as
+ * `public/models/hunter.glb`, accounting for VRM 0.0's -Z facing orientation
+ * and locking horizontal root translation in-place.
+ */
+
+import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+
+const CLIP_NAME_MAP: Record<string, string> = {
+  idle: 'Idle',
+  walk: 'Walk',
+  run: 'Run',
+  sneak_pose: 'Sneak',
+};
+
+const VRM_TO_MIXAMO_BONE: Record<string, string> = {
+  J_Bip_C_Hips: 'mixamorig:Hips',
+  J_Bip_C_Spine: 'mixamorig:Spine',
+  J_Bip_C_Chest: 'mixamorig:Spine1',
+  J_Bip_C_UpperChest: 'mixamorig:Spine2',
+  J_Bip_C_Neck: 'mixamorig:Neck',
+  J_Bip_C_Head: 'mixamorig:Head',
+  J_Bip_L_Shoulder: 'mixamorig:LeftShoulder',
+  J_Bip_L_UpperArm: 'mixamorig:LeftArm',
+  J_Bip_L_LowerArm: 'mixamorig:LeftForeArm',
+  J_Bip_L_Hand: 'mixamorig:LeftHand',
+  J_Bip_R_Shoulder: 'mixamorig:RightShoulder',
+  J_Bip_R_UpperArm: 'mixamorig:RightArm',
+  J_Bip_R_LowerArm: 'mixamorig:RightForeArm',
+  J_Bip_R_Hand: 'mixamorig:RightHand',
+  J_Bip_L_UpperLeg: 'mixamorig:LeftUpLeg',
+  J_Bip_L_LowerLeg: 'mixamorig:LeftLeg',
+  J_Bip_L_Foot: 'mixamorig:LeftFoot',
+  J_Bip_L_ToeBase: 'mixamorig:LeftToeBase',
+  J_Bip_R_UpperLeg: 'mixamorig:RightUpLeg',
+  J_Bip_R_LowerLeg: 'mixamorig:RightLeg',
+  J_Bip_R_Foot: 'mixamorig:RightFoot',
+  J_Bip_R_ToeBase: 'mixamorig:RightToeBase',
+};
+
+const ROT_Y_PI = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+const ROT_Y_PI_INV = ROT_Y_PI.clone().invert();
+
+/**
+ * Converts `idle`, `walk`, `run`, `sneak_pose` from `animations_mixamo.glb`
+ * onto a VRM 0.0 skeleton (`hunter.glb`). Returns `[]` for non-VRM models.
+ */
+export function retargetMixamoToVrm(
+  targetScene: THREE.Object3D,
+  mixamoScene: THREE.Object3D,
+  mixamoAnimations: THREE.AnimationClip[],
+  fps = 30
+): THREE.AnimationClip[] {
+  const targetRoot = cloneSkinned(targetScene);
+  targetRoot.updateMatrixWorld(true);
+
+  const targetNodes = new Map<string, THREE.Object3D>();
+  targetRoot.traverse((obj) => {
+    if (obj.name && !targetNodes.has(obj.name)) {
+      targetNodes.set(obj.name, obj);
+    }
+  });
+
+  const targetHips = targetNodes.get('J_Bip_C_Hips');
+  if (!targetHips) return [];
+
+  const mappedBones: Array<{
+    targetBone: THREE.Object3D;
+    mixamoName: string;
+    restWorldQ: THREE.Quaternion;
+    parentTarget: THREE.Object3D | null;
+  }> = [];
+
+  targetRoot.traverse((obj) => {
+    const mixamoName = VRM_TO_MIXAMO_BONE[obj.name];
+    if (!mixamoName) return;
+    const restWorldQ = new THREE.Quaternion();
+    obj.getWorldQuaternion(restWorldQ).normalize();
+    mappedBones.push({
+      targetBone: obj,
+      mixamoName,
+      restWorldQ,
+      parentTarget: obj.parent,
+    });
+  });
+
+  const targetHipsWorldPos = new THREE.Vector3();
+  targetHips.getWorldPosition(targetHipsWorldPos);
+  const targetHipsLocalRest = targetHips.position.clone();
+  const targetHipsParentWorldQ = new THREE.Quaternion();
+  if (targetHips.parent) {
+    targetHips.parent.getWorldQuaternion(targetHipsParentWorldQ);
+  }
+  const targetHipsParentWorldQInv = targetHipsParentWorldQ.clone().invert();
+
+  const sourceRoot = cloneSkinned(mixamoScene);
+  sourceRoot.updateMatrixWorld(true);
+  const sourceNodes = new Map<string, THREE.Object3D>();
+  sourceRoot.traverse((obj) => {
+    if (obj.name && !sourceNodes.has(obj.name)) {
+      sourceNodes.set(obj.name, obj);
+    }
+  });
+
+  const sourceRestWorldQInv = new Map<string, THREE.Quaternion>();
+  for (const entry of mappedBones) {
+    const src = sourceNodes.get(entry.mixamoName);
+    if (src) {
+      const q = new THREE.Quaternion();
+      src.getWorldQuaternion(q).normalize().invert();
+      sourceRestWorldQInv.set(entry.mixamoName, q);
+    }
+  }
+
+  const srcHips = sourceNodes.get('mixamorig:Hips');
+  const srcHipsRestPos = new THREE.Vector3();
+  if (srcHips) srcHips.getWorldPosition(srcHipsRestPos);
+  const heightScale =
+    srcHipsRestPos.y > 0.01 ? targetHipsWorldPos.y / srcHipsRestPos.y : 0.01;
+
+  const mixer = new THREE.AnimationMixer(sourceRoot);
+  const resultClips: THREE.AnimationClip[] = [];
+
+  const srcWorldQ = new THREE.Quaternion();
+  const deltaWorldMixamo = new THREE.Quaternion();
+  const deltaWorldVrm = new THREE.Quaternion();
+  const desiredWorldQ = new THREE.Quaternion();
+  const parentWorldQ = new THREE.Quaternion();
+  const localQ = new THREE.Quaternion();
+  const srcHipsPos = new THREE.Vector3();
+
+  for (const rawClip of mixamoAnimations) {
+    const outName = CLIP_NAME_MAP[rawClip.name];
+    if (!outName || rawClip.duration <= 0) continue;
+
+    const action = mixer.clipAction(rawClip);
+    action.reset();
+    action.enabled = true;
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.play();
+
+    const frameCount = Math.max(2, Math.round(rawClip.duration * fps) + 1);
+    const dt = rawClip.duration / (frameCount - 1);
+
+    const times = new Float32Array(frameCount);
+    const quatBuffers = new Map<string, Float32Array>();
+    for (const entry of mappedBones) {
+      if (sourceNodes.has(entry.mixamoName)) {
+        quatBuffers.set(entry.targetBone.name, new Float32Array(frameCount * 4));
+      }
+    }
+    const hipsPosValues = new Float32Array(frameCount * 3);
+
+    for (let f = 0; f < frameCount; f++) {
+      const t = Math.min(rawClip.duration - 1e-5, f * dt);
+      times[f] = f * dt;
+
+      mixer.setTime(t);
+      sourceRoot.updateMatrixWorld(true);
+
+      if (srcHips) {
+        srcHips.getWorldPosition(srcHipsPos);
+        const worldDeltaY = (srcHipsPos.y - srcHipsRestPos.y) * heightScale;
+        const deltaVec = new THREE.Vector3(0, worldDeltaY, 0).applyQuaternion(
+          targetHipsParentWorldQInv
+        );
+        hipsPosValues[f * 3] = targetHipsLocalRest.x + deltaVec.x;
+        hipsPosValues[f * 3 + 1] = targetHipsLocalRest.y + deltaVec.y;
+        hipsPosValues[f * 3 + 2] = targetHipsLocalRest.z + deltaVec.z;
+      }
+
+      const computedWorldQ = new Map<THREE.Object3D, THREE.Quaternion>();
+
+      for (const entry of mappedBones) {
+        const src = sourceNodes.get(entry.mixamoName);
+        const srcRestInv = sourceRestWorldQInv.get(entry.mixamoName);
+        const buf = quatBuffers.get(entry.targetBone.name);
+        if (!src || !srcRestInv || !buf) continue;
+
+        src.getWorldQuaternion(srcWorldQ).normalize();
+        deltaWorldMixamo.multiplyQuaternions(srcWorldQ, srcRestInv);
+        // Conjugate Mixamo (+Z forward) world delta into VRM 0.0 (-Z forward) space
+        deltaWorldVrm
+          .multiplyQuaternions(ROT_Y_PI, deltaWorldMixamo)
+          .multiply(ROT_Y_PI_INV);
+
+        desiredWorldQ.multiplyQuaternions(deltaWorldVrm, entry.restWorldQ).normalize();
+        computedWorldQ.set(entry.targetBone, desiredWorldQ.clone());
+
+        if (entry.parentTarget && computedWorldQ.has(entry.parentTarget)) {
+          parentWorldQ.copy(computedWorldQ.get(entry.parentTarget)!);
+        } else if (entry.parentTarget) {
+          entry.parentTarget.getWorldQuaternion(parentWorldQ);
+        } else {
+          parentWorldQ.identity();
+        }
+
+        localQ.multiplyQuaternions(parentWorldQ.invert(), desiredWorldQ).normalize();
+        buf[f * 4] = localQ.x;
+        buf[f * 4 + 1] = localQ.y;
+        buf[f * 4 + 2] = localQ.z;
+        buf[f * 4 + 3] = localQ.w;
+      }
+    }
+
+    action.stop();
+    mixer.uncacheAction(rawClip);
+
+    const tracks: THREE.KeyframeTrack[] = [];
+    if (srcHips) {
+      tracks.push(new THREE.VectorKeyframeTrack('J_Bip_C_Hips.position', times, hipsPosValues));
+    }
+    for (const [boneName, buf] of quatBuffers.entries()) {
+      tracks.push(new THREE.QuaternionKeyframeTrack(`${boneName}.quaternion`, times, buf));
+    }
+
+    resultClips.push(new THREE.AnimationClip(outName, rawClip.duration, tracks));
+  }
+
+  return resultClips;
+}
