@@ -16,13 +16,26 @@ import { CharacterLocomotionState } from './CharacterStates';
 
 import {
   ActiveComboStep,
+  ActiveFlashStage,
   COMBO_SPECS,
   ComboAttackSpec,
   ComboStep,
+  FLASH_ASSAULT_COOLDOWN,
+  FLASH_ASSAULT_MAGNET_RANGE,
+  FLASH_ASSAULT_STAGES,
+  FlashAssaultStage,
+  SignatureArtId,
 } from '../../domain/combat/rules';
 
-export { COMBO_SPECS };
-export type { ActiveComboStep, ComboAttackSpec, ComboStep };
+export { COMBO_SPECS, FLASH_ASSAULT_COOLDOWN, FLASH_ASSAULT_MAGNET_RANGE, FLASH_ASSAULT_STAGES };
+export type {
+  ActiveComboStep,
+  ActiveFlashStage,
+  ComboAttackSpec,
+  ComboStep,
+  FlashAssaultStage,
+  SignatureArtId,
+};
 
 export interface CharacterInputState {
   forward: boolean;
@@ -43,6 +56,7 @@ export interface CharacterStepResult {
   attackProgress: number;
   isAttackActiveHitWindow: boolean;
   comboStep: ComboStep;
+  flashStage: FlashAssaultStage;
   attackId: number;
   hitReactionProgress: number;
   isBlocking: boolean;
@@ -92,6 +106,11 @@ export class CharacterController {
   private comboWindowTimer = 0;
   private attackQueued = false;
   private attackId = 0;
+  private flashStage: FlashAssaultStage = 0;
+  private flashTimer = 0;
+  private flashDuration = 0.22;
+  private flashCooldown = 0;
+  private flashSpeed = 0;
   private dodgeTimer = 0;
   private dodgeCooldown = 0;
   private spellDashTimer = 0;
@@ -123,6 +142,7 @@ export class CharacterController {
     attackProgress: 0,
     isAttackActiveHitWindow: false,
     comboStep: 0,
+    flashStage: 0,
     attackId: 0,
     hitReactionProgress: 0,
     isBlocking: false,
@@ -174,9 +194,19 @@ export class CharacterController {
   public triggerAttack(
     hasWeapon: boolean,
     isGrimoireOpen: boolean,
-    meleeAssistTarget?: { x: number; z: number } | null
+    meleeAssistTarget?: { x: number; z: number } | null,
+    isCardCastingLocked = false
   ): boolean {
-    if (this.isDead || !hasWeapon || isGrimoireOpen || this.prevIsFlying) return false;
+    if (
+      this.isDead ||
+      !hasWeapon ||
+      isGrimoireOpen ||
+      this.prevIsFlying ||
+      this.flashStage > 0 ||
+      isCardCastingLocked
+    ) {
+      return false;
+    }
     const input = this.readInputs(isGrimoireOpen);
     if (
       this.hitReactionTimer > 0 ||
@@ -244,6 +274,73 @@ export class CharacterController {
     this.velocity.z += Math.cos(this.yaw) * lungeImpulse;
   }
 
+  public getFlashCooldown(): number {
+    return this.flashCooldown;
+  }
+
+  public triggerSignatureArt(
+    artId: SignatureArtId,
+    opts: {
+      hasWeapon: boolean;
+      isFlying: boolean;
+      isGrimoireOpen: boolean;
+      isTraveling: boolean;
+      isCardCastingLocked: boolean;
+      magnetTarget?: { x: number; z: number } | null;
+    }
+  ): boolean {
+    if (artId !== 'flash_assault') return false;
+    if (
+      this.isDead ||
+      !opts.hasWeapon ||
+      opts.isFlying ||
+      opts.isGrimoireOpen ||
+      opts.isTraveling ||
+      opts.isCardCastingLocked
+    ) {
+      return false;
+    }
+    if (
+      this.flashCooldown > 0 ||
+      this.flashStage > 0 ||
+      this.hitReactionTimer > 0 ||
+      this.dodgeTimer > 0 ||
+      this.spellDashTimer > 0 ||
+      this.pendingJump
+    ) {
+      return false;
+    }
+
+    // Cancel any open basic swing cleanly into Flash Assault
+    this.attackTimer = 0;
+    this.attackQueued = false;
+    this.comboStep = 0;
+    this.comboWindowTimer = 0;
+
+    if (opts.magnetTarget) {
+      const dx = opts.magnetTarget.x - this.position.x;
+      const dz = opts.magnetTarget.z - this.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.2 && dist <= FLASH_ASSAULT_MAGNET_RANGE) {
+        this.yaw = Math.atan2(dx, dz);
+      }
+    }
+
+    this.startFlashStage(1);
+    return true;
+  }
+
+  private startFlashStage(stage: ActiveFlashStage): void {
+    const spec = FLASH_ASSAULT_STAGES[stage];
+    this.flashStage = stage;
+    this.flashDuration = spec.duration;
+    this.flashTimer = spec.duration;
+    this.flashSpeed = spec.dashSpeed;
+    this.attackId += 1;
+    this.velocity.x = Math.sin(this.yaw) * spec.dashSpeed;
+    this.velocity.z = Math.cos(this.yaw) * spec.dashSpeed;
+  }
+
   public triggerDodge(isFlying: boolean, isGrimoireOpen: boolean): boolean {
     if (this.isDead || isFlying || isGrimoireOpen || !this.grounded) return false;
     if (this.dodgeCooldown > 0 || this.hitReactionTimer > 0) return false;
@@ -291,6 +388,8 @@ export class CharacterController {
     this.attackQueued = false;
     this.comboStep = 0;
     this.comboWindowTimer = 0;
+    this.flashStage = 0;
+    this.flashTimer = 0;
   }
 
   public triggerDeath(): void {
@@ -300,6 +399,9 @@ export class CharacterController {
     this.attackQueued = false;
     this.comboStep = 0;
     this.comboWindowTimer = 0;
+    this.flashStage = 0;
+    this.flashTimer = 0;
+    this.flashCooldown = 0;
     this.dodgeTimer = 0;
     this.hitReactionTimer = 0;
     this.pendingJump = false;
@@ -330,6 +432,9 @@ export class CharacterController {
     this.comboStep = 0;
     this.comboWindowTimer = 0;
     this.attackQueued = false;
+    this.flashStage = 0;
+    this.flashTimer = 0;
+    this.flashCooldown = 0;
     this.dodgeTimer = 0;
     this.dodgeCooldown = 0;
     this.hitReactionTimer = 0;
@@ -415,9 +520,25 @@ export class CharacterController {
       this.comboWindowTimer = 0;
       this.attackQueued = false;
       if (!hasWeapon) this.attackTimer = 0;
+      if (!hasWeapon || isFlying) {
+        this.flashStage = 0;
+        this.flashTimer = 0;
+      }
     }
 
     // Update timers
+    if (this.flashCooldown > 0) this.flashCooldown = Math.max(0, this.flashCooldown - safeDt);
+    if (this.flashTimer > 0) {
+      this.flashTimer = Math.max(0, this.flashTimer - safeDt);
+      if (this.flashTimer === 0 && this.flashStage > 0) {
+        if (this.flashStage < 4 && hasWeapon && !isFlying && !this.isDead) {
+          this.startFlashStage((this.flashStage + 1) as ActiveFlashStage);
+        } else {
+          this.flashStage = 0;
+          this.flashCooldown = FLASH_ASSAULT_COOLDOWN;
+        }
+      }
+    }
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - safeDt);
     if (this.attackTimer > 0) {
       this.attackTimer = Math.max(0, this.attackTimer - safeDt);
@@ -561,7 +682,10 @@ export class CharacterController {
       const isPureStrafe = forwardInput === 0 && strafeInput !== 0;
 
       let targetSpeed = 0;
-      if (this.spellDashTimer > 0) {
+      if (this.flashTimer > 0 && this.flashStage > 0) {
+        const fp = 1 - this.flashTimer / this.flashDuration;
+        targetSpeed = this.flashSpeed * (this.flashStage === 1 ? 1.0 - fp * 0.25 : 1.0 - fp * 0.65);
+      } else if (this.spellDashTimer > 0) {
         targetSpeed = this.spellDashSpeed;
       } else if (isSwimming) {
         targetSpeed = hasMoveInput ? (input.sprint ? 4.8 : 3.4) : 0;
@@ -601,11 +725,11 @@ export class CharacterController {
       }
 
       const dodgeDirX =
-        this.spellDashTimer > 0 || (this.dodgeTimer > 0 && !hasMoveInput)
+        this.flashTimer > 0 || this.spellDashTimer > 0 || (this.dodgeTimer > 0 && !hasMoveInput)
           ? Math.sin(this.yaw)
           : this.moveDir.x;
       const dodgeDirZ =
-        this.spellDashTimer > 0 || (this.dodgeTimer > 0 && !hasMoveInput)
+        this.flashTimer > 0 || this.spellDashTimer > 0 || (this.dodgeTimer > 0 && !hasMoveInput)
           ? Math.cos(this.yaw)
           : this.moveDir.z;
 
@@ -628,21 +752,23 @@ export class CharacterController {
 
       // Real inertia: weighted ground traction, fluid water inertia, and conserved air momentum
       const accelRate =
-        this.spellDashTimer > 0
-          ? 28.0
-          : isSwimming
-            ? 4.2
-            : this.grounded
-              ? this.dodgeTimer > 0
-                ? 20.0
-                : onSteepSlope
-                  ? 2.8
-                  : hasMoveInput
-                    ? input.sprint
-                      ? 10.5
-                      : 8.5
-                    : 7.5
-              : 1.35;
+        this.flashTimer > 0
+          ? 24.0
+          : this.spellDashTimer > 0
+            ? 28.0
+            : isSwimming
+              ? 4.2
+              : this.grounded
+                ? this.dodgeTimer > 0
+                  ? 20.0
+                  : onSteepSlope
+                    ? 2.8
+                    : hasMoveInput
+                      ? input.sprint
+                        ? 10.5
+                        : 8.5
+                      : 7.5
+                : 1.35;
 
       this.velocity.x = THREE.MathUtils.lerp(
         this.velocity.x,
@@ -776,15 +902,25 @@ export class CharacterController {
       input.sprint
     );
 
-    const attackProgress =
-      this.attackTimer > 0 ? 1 - this.attackTimer / this.attackDuration : 0;
-    const activeComboStep = (this.attackTimer > 0 ? this.comboStep : 0) as ComboStep;
-    const [winStart, winEnd] =
-      activeComboStep >= 1 && activeComboStep <= 4
+    const isFlashActive = this.flashTimer > 0 && this.flashStage > 0;
+    const attackProgress = isFlashActive
+      ? 1 - this.flashTimer / this.flashDuration
+      : this.attackTimer > 0
+        ? 1 - this.attackTimer / this.attackDuration
+        : 0;
+    const activeComboStep = (
+      !isFlashActive && this.attackTimer > 0 ? this.comboStep : 0
+    ) as ComboStep;
+    const activeFlashStage = (isFlashActive ? this.flashStage : 0) as FlashAssaultStage;
+    const [winStart, winEnd] = isFlashActive
+      ? FLASH_ASSAULT_STAGES[activeFlashStage as ActiveFlashStage].activeWindow
+      : activeComboStep >= 1 && activeComboStep <= 4
         ? COMBO_SPECS[activeComboStep as ActiveComboStep].activeWindow
         : [1, 0];
     const isAttackActiveHitWindow =
-      this.attackTimer > 0 && attackProgress >= winStart && attackProgress <= winEnd;
+      (isFlashActive || this.attackTimer > 0) &&
+      attackProgress >= winStart &&
+      attackProgress <= winEnd;
 
     this.stepResult.state = state;
     this.stepResult.horizSpeed = horizSpeed;
@@ -793,6 +929,7 @@ export class CharacterController {
     this.stepResult.attackProgress = attackProgress;
     this.stepResult.isAttackActiveHitWindow = isAttackActiveHitWindow;
     this.stepResult.comboStep = activeComboStep;
+    this.stepResult.flashStage = activeFlashStage;
     this.stepResult.attackId = this.attackId;
     this.stepResult.hitReactionProgress =
       this.hitReactionTimer > 0 ? 1 - this.hitReactionTimer / 0.35 : 0;
@@ -829,6 +966,9 @@ export class CharacterController {
     if (this.isDead) return 'Death';
     if (this.hitReactionTimer > 0) return 'HitReaction';
     if (this.dodgeTimer > 0) return 'Dodge';
+    if (this.flashTimer > 0 && this.flashStage > 0) {
+      return FLASH_ASSAULT_STAGES[this.flashStage as ActiveFlashStage].animState;
+    }
     if (this.attackTimer > 0) {
       if (this.comboStep === 2) return 'Attack2';
       if (this.comboStep === 3) return 'Attack3';

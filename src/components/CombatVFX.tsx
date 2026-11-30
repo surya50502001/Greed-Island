@@ -72,6 +72,15 @@ export interface CombatVFXHandle {
   castAtomicCharge: (origin: Vec3) => void;
   detonateAtomicBoom: (origin: Vec3, power: number, searingMult?: number) => void;
   clearAtomicDomain: () => void;
+  spawnFlashSlash: (
+    pos: Vec3,
+    yaw: number,
+    rollRad: number,
+    colorHex?: string,
+    scale?: number
+  ) => void;
+  spawnFlashThrustBeam: (pos: Vec3, yaw: number, colorHex?: string) => void;
+  spawnGroundDust: (pos: Vec3, dirX: number, dirZ: number, count?: number) => void;
 }
 
 interface SparkSlot {
@@ -151,6 +160,35 @@ interface DelayedSlamSlot {
   power: number;
 }
 
+interface HeroSlashSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  yaw: number;
+  roll: number;
+  scale: number;
+  color: THREE.Color;
+}
+
+interface SonicConeSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  yaw: number;
+  color: THREE.Color;
+}
+
+interface DustSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  scale: number;
+}
+
 const SPARK_POOL_SIZE = 128;
 const BURST_POOL_SIZE = 12;
 const SHOCKWAVE_POOL_SIZE = 8;
@@ -159,6 +197,9 @@ const CLEAVE_WAVE_POOL_SIZE = 4;
 const ZONE_POOL_SIZE = 4;
 const TETHER_POOL_SIZE = 4;
 const SLAM_POOL_SIZE = 4;
+const HERO_SLASH_POOL_SIZE = 6;
+const SONIC_CONE_POOL_SIZE = 2;
+const DUST_POOL_SIZE = 16;
 
 /**
  * Builds a tapered anime crescent blade-arc geometry with UVs (u = arc 0..1, v = inner 0..outer 1).
@@ -206,7 +247,7 @@ export function createCrescentArcGeometry(
 
 /**
  * Custom GLSL anime blade-slash shader with white-hot cutting edge,
- * gradient energy tail, and sweeping speed streaks.
+ * UV-scrolling speed streaks, and procedural noise alpha erosion.
  */
 export function createAnimeSlashMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -220,6 +261,8 @@ export function createAnimeSlashMaterial(): THREE.ShaderMaterial {
       uColorEdge: { value: new THREE.Color('#38bdf8') },
       uOpacity: { value: 0.9 },
       uTime: { value: 0 },
+      uProgress: { value: 0.5 },
+      uErosion: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -233,17 +276,117 @@ export function createAnimeSlashMaterial(): THREE.ShaderMaterial {
       uniform vec3 uColorEdge;
       uniform float uOpacity;
       uniform float uTime;
+      uniform float uProgress;
+      uniform float uErosion;
       varying vec2 vUv;
+
+      float slashHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float slashNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(slashHash(i), slashHash(i + vec2(1.0, 0.0)), u.x),
+          mix(slashHash(i + vec2(0.0, 1.0)), slashHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
 
       void main() {
         float arcMask = pow(max(sin(vUv.x * 3.14159265), 0.0), 0.65);
         float edgeGlow = clamp(smoothstep(0.55, 0.96, vUv.y), 0.0, 1.0);
-        float innerFade = smoothstep(0.0, 0.35, vUv.y);
+        float innerFade = smoothstep(0.0, 0.32, vUv.y);
         float outerSoft = 1.0 - smoothstep(0.94, 1.0, vUv.y);
-        float streaks = 0.72 + 0.28 * sin(vUv.y * 24.0 - vUv.x * 10.0 + uTime * 22.0);
-        float alpha = clamp(arcMask * innerFade * outerSoft * streaks * uOpacity, 0.0, 1.0);
+        float streaks = 0.72 + 0.28 * sin(vUv.y * 24.0 - vUv.x * 12.0 + uTime * 24.0 - uProgress * 8.0);
+
+        float erosionAlpha = 1.0;
+        if (uErosion > 0.01) {
+          float n = slashNoise(vec2(vUv.x * 14.0 - uProgress * 6.5, vUv.y * 7.5 + uProgress * 2.0));
+          erosionAlpha = smoothstep(uErosion - 0.18, uErosion + 0.25, n * (0.45 + vUv.y * 0.65));
+        }
+
+        float alpha = clamp(arcMask * innerFade * outerSoft * streaks * erosionAlpha * uOpacity, 0.0, 1.0);
         vec3 col = mix(uColorEdge, uColorCore, pow(edgeGlow, 1.4));
-        gl_FragColor = vec4(max(col * 1.35, vec3(0.0)), alpha);
+        gl_FragColor = vec4(max(col * 1.45, vec3(0.0)), alpha);
+      }
+    `,
+  });
+}
+
+/** Piercing sonic thrust cone shader for Flash Assault Stage 4. */
+function createSonicConeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uOpacity: { value: 0 },
+      uColor: { value: new THREE.Color('#38bdf8') },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      uniform float uOpacity;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+
+      void main() {
+        float widthMask = 1.0 - smoothstep(0.0, mix(0.65, 0.1, vUv.y), abs(vUv.x - 0.5) * 2.0);
+        float lanceStreak = 0.7 + 0.3 * sin(vUv.y * 28.0 - uTime * 42.0 - uProgress * 10.0);
+        float lengthFade = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+        float alpha = clamp(widthMask * lanceStreak * lengthFade * uOpacity, 0.0, 1.0);
+        vec3 col = mix(uColor, vec3(1.0, 1.0, 1.0), pow(widthMask, 2.2)) * 2.1;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** Soft procedural dust puff billboard shader (zero external sprites needed). */
+function createDustPuffMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uOpacity: { value: 0 },
+      uProgress: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      uniform float uProgress;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        float ang = atan(p.y, p.x);
+        float wisp = 0.85 + 0.15 * sin(ang * 5.0 + uProgress * 4.0) * cos(ang * 3.0);
+        float mask = 1.0 - smoothstep(0.2, 0.95 * wisp, r);
+        vec3 col = mix(vec3(0.76, 0.84, 0.92), vec3(0.55, 0.62, 0.70), r);
+        gl_FragColor = vec4(col, clamp(mask * uOpacity, 0.0, 0.55));
       }
     `,
   });
@@ -635,6 +778,44 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const atomicCircleMeshRef = useRef<THREE.Mesh | null>(null);
     const atomicDomeMeshRef = useRef<THREE.Mesh | null>(null);
     const atomicPillarGroupRef = useRef<THREE.Group | null>(null);
+    const heroSlashMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const sonicConeGroupRefs = useRef<Array<THREE.Group | null>>([]);
+    const dustMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+    const heroSlashesRef = useRef<HeroSlashSlot[]>(
+      Array.from({ length: HERO_SLASH_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 0.26,
+        pos: new THREE.Vector3(),
+        yaw: 0,
+        roll: 0,
+        scale: 1,
+        color: new THREE.Color('#38bdf8'),
+      }))
+    );
+
+    const sonicConesRef = useRef<SonicConeSlot[]>(
+      Array.from({ length: SONIC_CONE_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 0.34,
+        pos: new THREE.Vector3(),
+        yaw: 0,
+        color: new THREE.Color('#38bdf8'),
+      }))
+    );
+
+    const dustRef = useRef<DustSlot[]>(
+      Array.from({ length: DUST_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 0.44,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        scale: 1,
+      }))
+    );
 
     const atomicStateRef = useRef<{
       phase: 'idle' | 'charging' | 'domain';
@@ -772,6 +953,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       atomicDomeMat,
       atomicPillarGeo,
       atomicPillarMat,
+      heroSlashGeo,
+      heroSlashMaterials,
+      sonicConeGeo,
+      sonicConeMaterials,
+      sonicRingGeo,
+      dustGeo,
+      dustMaterials,
     } = useMemo(() => {
       const sg = new THREE.OctahedronGeometry(0.08, 0);
       sg.scale(0.38, 2.4, 0.38);
@@ -811,6 +999,15 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       apg.translate(0, 260, 0);
       const apm = createAtomicPillarMaterial();
 
+      const hsg = createCrescentArcGeometry(0.65, 1.85, Math.PI * 0.94, 36);
+      const hsm = Array.from({ length: HERO_SLASH_POOL_SIZE }, () => createAnimeSlashMaterial());
+      const scg = new THREE.PlaneGeometry(1.25, 6.4);
+      scg.translate(0, 3.2, 0);
+      const scm = Array.from({ length: SONIC_CONE_POOL_SIZE }, () => createSonicConeMaterial());
+      const srg2 = new THREE.RingGeometry(0.45, 0.72, 32);
+      const dpg = new THREE.PlaneGeometry(1.25, 1.25);
+      const dpm = Array.from({ length: DUST_POOL_SIZE }, () => createDustPuffMaterial());
+
       return {
         sparkGeo: sg,
         burstGeo: bg,
@@ -834,6 +1031,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         atomicDomeMat: adm,
         atomicPillarGeo: apg,
         atomicPillarMat: apm,
+        heroSlashGeo: hsg,
+        heroSlashMaterials: hsm,
+        sonicConeGeo: scg,
+        sonicConeMaterials: scm,
+        sonicRingGeo: srg2,
+        dustGeo: dpg,
+        dustMaterials: dpm,
       };
     }, []);
 
@@ -861,6 +1065,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         atomicDomeMat.dispose();
         atomicPillarGeo.dispose();
         atomicPillarMat.dispose();
+        heroSlashGeo.dispose();
+        for (const m of heroSlashMaterials) m.dispose();
+        sonicConeGeo.dispose();
+        for (const m of sonicConeMaterials) m.dispose();
+        sonicRingGeo.dispose();
+        dustGeo.dispose();
+        for (const m of dustMaterials) m.dispose();
       };
     }, [
       sparkGeo,
@@ -885,6 +1096,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       atomicDomeMat,
       atomicPillarGeo,
       atomicPillarMat,
+      heroSlashGeo,
+      heroSlashMaterials,
+      sonicConeGeo,
+      sonicConeMaterials,
+      sonicRingGeo,
+      dustGeo,
+      dustMaterials,
     ]);
 
     const tempLook = useRef(new THREE.Vector3());
@@ -1455,6 +1673,66 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         clearAtomicDomain() {
           atomicStateRef.current.phase = 'idle';
           atomicStateRef.current.domainRemaining = 0;
+        },
+
+        spawnFlashSlash(pos, yaw, rollRad, colorHex = '#38bdf8', scale = 1.55) {
+          for (const slot of heroSlashesRef.current) {
+            if (slot.active) continue;
+            slot.active = true;
+            slot.maxLife = 0.26;
+            slot.life = slot.maxLife;
+            slot.pos.set(
+              pos.x + Math.sin(yaw) * 0.85,
+              pos.y + 1.05,
+              pos.z + Math.cos(yaw) * 0.85
+            );
+            slot.yaw = yaw;
+            slot.roll = rollRad;
+            slot.scale = scale;
+            slot.color.set(colorHex);
+            break;
+          }
+        },
+
+        spawnFlashThrustBeam(pos, yaw, colorHex = '#38bdf8') {
+          emitShockwave(pos, colorHex, 3.8);
+          for (const slot of sonicConesRef.current) {
+            if (slot.active) continue;
+            slot.active = true;
+            slot.maxLife = 0.34;
+            slot.life = slot.maxLife;
+            slot.pos.set(
+              pos.x + Math.sin(yaw) * 0.75,
+              pos.y + 1.02,
+              pos.z + Math.cos(yaw) * 0.75
+            );
+            slot.yaw = yaw;
+            slot.color.set(colorHex);
+            break;
+          }
+        },
+
+        spawnGroundDust(pos, dirX, dirZ, count = 4) {
+          let spawned = 0;
+          const gy = getGroundHeight(pos.x, pos.z);
+          for (const d of dustRef.current) {
+            if (d.active) continue;
+            d.active = true;
+            d.maxLife = 0.38 + Math.random() * 0.14;
+            d.life = d.maxLife;
+            const spreadAngle = (Math.random() - 0.5) * 1.8;
+            const vx = dirX * Math.cos(spreadAngle) - dirZ * Math.sin(spreadAngle);
+            const vz = dirX * Math.sin(spreadAngle) + dirZ * Math.cos(spreadAngle);
+            d.pos.set(
+              pos.x + (Math.random() - 0.5) * 0.55,
+              gy + 0.32 + Math.random() * 0.25,
+              pos.z + (Math.random() - 0.5) * 0.55
+            );
+            d.vel.set(vx * (1.8 + Math.random() * 1.6), 0.7 + Math.random() * 0.8, vz * (1.8 + Math.random() * 1.6));
+            d.scale = 0.75 + Math.random() * 0.55;
+            spawned++;
+            if (spawned >= count) break;
+          }
         },
       }),
       [
@@ -2068,6 +2346,104 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           }
         }
       }
+
+      // Update pooled Hero-Space Flash Assault Slashes
+      for (let i = 0; i < HERO_SLASH_POOL_SIZE; i++) {
+        const hs = heroSlashesRef.current[i];
+        const mesh = heroSlashMeshRefs.current[i];
+        if (!mesh) continue;
+        if (!hs.active) {
+          mesh.visible = false;
+          continue;
+        }
+        hs.life -= dt;
+        if (hs.life <= 0) {
+          hs.active = false;
+          mesh.visible = false;
+          continue;
+        }
+        const p = 1 - hs.life / hs.maxLife;
+        mesh.visible = true;
+        mesh.position.copy(hs.pos);
+        // Orient flat crescent into character yaw & configurable diagonal/horizontal roll
+        mesh.rotation.set(Math.PI * 0.5, hs.yaw, -Math.PI * 0.5 + hs.roll, 'YXZ');
+        const s = hs.scale * (0.85 + p * 0.38);
+        mesh.scale.set(s, s, s);
+        const mat = heroSlashMaterials[i];
+        mat.uniforms.uTime.value = tNow;
+        mat.uniforms.uProgress.value = p;
+        mat.uniforms.uErosion.value = p * 0.92;
+        mat.uniforms.uColorEdge.value.copy(hs.color);
+        mat.uniforms.uOpacity.value = Math.max(0, (1 - p * p) * 1.0);
+      }
+
+      // Update pooled Sonic Thrust Cones (Flash Assault Stage 4)
+      for (let i = 0; i < SONIC_CONE_POOL_SIZE; i++) {
+        const sc = sonicConesRef.current[i];
+        const grp = sonicConeGroupRefs.current[i];
+        if (!grp) continue;
+        if (!sc.active) {
+          grp.visible = false;
+          continue;
+        }
+        sc.life -= dt;
+        if (sc.life <= 0) {
+          sc.active = false;
+          grp.visible = false;
+          continue;
+        }
+        const p = 1 - sc.life / sc.maxLife;
+        grp.visible = true;
+        grp.position.copy(sc.pos);
+        // Point +Y beam geometry horizontally along sc.yaw
+        grp.rotation.set(Math.PI * 0.5, sc.yaw, 0, 'YXZ');
+        const mat = sonicConeMaterials[i];
+        mat.uniforms.uTime.value = tNow;
+        mat.uniforms.uProgress.value = p;
+        mat.uniforms.uOpacity.value = Math.max(0, 1 - p * p);
+        mat.uniforms.uColor.value.copy(sc.color);
+
+        const coneA = grp.children[0] as THREE.Mesh | undefined;
+        const coneB = grp.children[1] as THREE.Mesh | undefined;
+        const ring = grp.children[2] as THREE.Mesh | undefined;
+        const widthScale = 1.0 - p * 0.35;
+        const lenScale = 0.55 + p * 0.65;
+        if (coneA) coneA.scale.set(widthScale, lenScale, 1);
+        if (coneB) coneB.scale.set(widthScale, lenScale, 1);
+        if (ring) {
+          const rs = 0.7 + p * 2.8;
+          ring.scale.set(rs, rs, 1);
+          ring.position.y = p * 2.4;
+          (ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - p) * 0.85);
+        }
+      }
+
+      // Update pooled Ground Dust puffs
+      for (let i = 0; i < DUST_POOL_SIZE; i++) {
+        const d = dustRef.current[i];
+        const mesh = dustMeshRefs.current[i];
+        if (!mesh) continue;
+        if (!d.active) {
+          mesh.visible = false;
+          continue;
+        }
+        d.life -= dt;
+        if (d.life <= 0) {
+          d.active = false;
+          mesh.visible = false;
+          continue;
+        }
+        const p = 1 - d.life / d.maxLife;
+        d.pos.addScaledVector(d.vel, dt);
+        d.vel.multiplyScalar(Math.exp(-4.5 * dt));
+        mesh.visible = true;
+        mesh.position.copy(d.pos);
+        mesh.lookAt(activeCam.position);
+        mesh.scale.setScalar(d.scale * (0.7 + p * 0.9));
+        const mat = dustMaterials[i];
+        mat.uniforms.uProgress.value = p;
+        mat.uniforms.uOpacity.value = Math.max(0, (1 - p) * 0.5);
+      }
     });
 
     return (
@@ -2317,6 +2693,61 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             />
           </group>
         </group>
+
+        {/* Pooled Hero-Space Flash Assault Crescent Slashes */}
+        {Array.from({ length: HERO_SLASH_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`hero-slash-${i}`}
+            ref={(el) => {
+              heroSlashMeshRefs.current[i] = el;
+            }}
+            geometry={heroSlashGeo}
+            material={heroSlashMaterials[i]}
+            visible={false}
+          />
+        ))}
+
+        {/* Pooled Sonic Thrust Cones (Flash Assault Stage 4) */}
+        {Array.from({ length: SONIC_CONE_POOL_SIZE }).map((_, i) => (
+          <group
+            key={`sonic-${i}`}
+            ref={(el) => {
+              sonicConeGroupRefs.current[i] = el;
+            }}
+            visible={false}
+          >
+            <mesh geometry={sonicConeGeo} material={sonicConeMaterials[i]} />
+            <mesh
+              geometry={sonicConeGeo}
+              material={sonicConeMaterials[i]}
+              rotation={[0, Math.PI / 2, 0]}
+            />
+            <mesh geometry={sonicRingGeo} rotation={[-Math.PI / 2, 0, 0]}>
+              <meshBasicMaterial
+                color="#e0f2fe"
+                toneMapped={false}
+                transparent
+                opacity={0.85}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Pooled Soft Ground Dust Puffs */}
+        {Array.from({ length: DUST_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`dust-${i}`}
+            ref={(el) => {
+              dustMeshRefs.current[i] = el;
+            }}
+            geometry={dustGeo}
+            material={dustMaterials[i]}
+            visible={false}
+          />
+        ))}
       </group>
     );
   }

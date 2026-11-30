@@ -286,4 +286,32 @@ describe('VRM animation & dual-arm IK verification', () => {
     // Arms hang naturally downward below the shoulder instead of sticking out in a T-pose
     expect(hPos.y).toBeLessThan(sPos.y - 0.15);
   });
+
+  it('generates Flash Assault IK clips and retargets Mixamo FlashAssault override clips cleanly', () => {
+    const cwd = getCwd();
+    const hunterPath = path.resolve(cwd, 'public/models/hunter.glb');
+    const mixamoPath = path.resolve(cwd, 'public/models/animations_mixamo.glb');
+    if (!fs.existsSync(hunterPath) || !fs.existsSync(mixamoPath)) return;
+
+    const vrm = parseGlbHierarchy(hunterPath);
+    const ikClips = buildAdventurerAnimationClips(vrm.scene);
+    const expectedNames = ['FlashDash', 'FlashSlashH', 'FlashDiag', 'FlashThrust'];
+    for (const clipName of expectedNames) {
+      const found = ikClips.find((c) => c.name === clipName);
+      expect(found).toBeDefined();
+      expect(found!.tracks.length).toBeGreaterThan(5);
+    }
+
+    // Simulate future mocap additions in animations_mixamo.glb overriding Flash Assault clips
+    const mixamo = parseGlbHierarchy(mixamoPath);
+    const baseClip = mixamo.animations[0];
+    if (!baseClip) return;
+    const mockOverrides = ['flash_dash', 'FlashSlashH', 'flash_diag', 'FlashThrust'].map(
+      (n) => new THREE.AnimationClip(n, Math.max(0.25, baseClip.duration), baseClip.tracks)
+    );
+    const retargeted = retargetMixamoToVrm(vrm.scene, mixamo.scene, mockOverrides);
+    expect(retargeted.map((c) => c.name).sort()).toEqual(
+      ['FlashDash', 'FlashDiag', 'FlashSlashH', 'FlashThrust']
+    );
+  });
 });

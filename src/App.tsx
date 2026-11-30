@@ -1319,6 +1319,7 @@ export function App() {
                   isAtomicTransforming={isAtomicTransforming}
                   isShadowSovereign={isShadowSovereign}
                   atomicRemainingSec={atomicDomainTimer}
+                  isCardCastingLocked={isAtomicTransforming}
                   initialSpawn={mpLocalSpawn}
                   characterName={isMultiplayerActive ? mpCharacterName : null}
                   onLocalStateBroadcast={isMultiplayerActive ? handleLocalStateBroadcast : undefined}
@@ -1371,6 +1372,7 @@ export function App() {
                 isAtomicTransforming={isAtomicTransforming}
                 isShadowSovereign={isShadowSovereign}
                 atomicRemainingSec={atomicDomainTimer}
+                isCardCastingLocked={isAtomicTransforming}
                 initialSpawn={mpLocalSpawn}
                 characterName={isMultiplayerActive ? mpCharacterName : null}
                 onLocalStateBroadcast={isMultiplayerActive ? handleLocalStateBroadcast : undefined}

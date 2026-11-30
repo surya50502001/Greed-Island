@@ -872,7 +872,9 @@ export const HUD: React.FC<HUDProps> = ({
           >
             {isGrimoireOpen
               ? '1–4 Equip Slot  •  Enter Cast  •  G Close'
-              : 'Press [1–4] Cast  •  [G] Grimoire  •  [M] Map'}
+              : hasWeapon
+                ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [G] Grimoire  •  [M] Map'
+                : 'Press [1–4] Cast  •  [G] Grimoire  •  [M] Map'}
           </div>
         )}
       </div>

@@ -6,6 +6,7 @@ export type GameActionId =
   | 'jump'
   | 'descend'
   | 'attack'
+  | 'flashAssault'
   | 'block'
   | 'dodge'
   | 'toggleGrimoire'
@@ -54,6 +55,12 @@ export const PC_TO_MOBILE_CONTROLS: readonly ControlMappingEntry[] = [
     pcInput: 'Left Mouse Click',
     description: 'Basic attack & 4-hit sword combo (PvE & PvP)',
     mobileEquivalent: 'Attack button (when weapon summoned)',
+  },
+  {
+    action: 'flashAssault',
+    pcInput: 'E / Quick Right-Click',
+    description: 'Signature Flash Assault 4-stage dash-slash-thrust art',
+    mobileEquivalent: 'Flash button (when weapon summoned)',
   },
   {
     action: 'block',

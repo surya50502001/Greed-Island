@@ -15,6 +15,19 @@ const CLIP_NAME_MAP: Record<string, string> = {
   walk: 'Walk',
   run: 'Run',
   sneak_pose: 'Sneak',
+  // Flash Assault mocap override hooks (used automatically once added to animations_mixamo.glb)
+  flash_dash: 'FlashDash',
+  flashdash: 'FlashDash',
+  FlashDash: 'FlashDash',
+  flash_slash_h: 'FlashSlashH',
+  flashslashh: 'FlashSlashH',
+  FlashSlashH: 'FlashSlashH',
+  flash_diag: 'FlashDiag',
+  flashdiag: 'FlashDiag',
+  FlashDiag: 'FlashDiag',
+  flash_thrust: 'FlashThrust',
+  flashthrust: 'FlashThrust',
+  FlashThrust: 'FlashThrust',
 };
 
 const VRM_TO_MIXAMO_BONE: Record<string, string> = {
@@ -183,7 +196,8 @@ export function retargetMixamoToVrm(
   const srcHipsPos = new THREE.Vector3();
 
   for (const rawClip of mixamoAnimations) {
-    const outName = CLIP_NAME_MAP[rawClip.name];
+    const outName =
+      CLIP_NAME_MAP[rawClip.name] ?? CLIP_NAME_MAP[rawClip.name.toLowerCase()];
     if (!outName || rawClip.duration <= 0) continue;
 
     const action = mixer.clipAction(rawClip);

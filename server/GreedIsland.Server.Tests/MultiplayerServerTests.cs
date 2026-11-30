@@ -412,6 +412,53 @@ public class MultiplayerServerTests
         Assert.Equal(ws.SummonEvent.WeaponType, itachiSnap.WeaponType);
     }
 
+    [Fact]
+    public void FlashAssault_MovementStatesAndServerCombatStages_ResolveCleanly()
+    {
+        var sessions = new PlayerSessionManager();
+        var world = new WorldManager();
+        var gameState = new GameStateManager();
+        var combat = new CombatManager();
+
+        var s1 = sessions.CreateSession("conn-fa1", "Shadow");
+        var s2 = sessions.CreateSession("conn-fa2", "Zenon");
+        var attacker = world.EnterWorld(s1);
+        var target = world.EnterWorld(s2);
+
+        attacker.X = 0; attacker.Y = 2.06; attacker.Z = 0; attacker.Yaw = 0; attacker.HasWeapon = true;
+        target.X = 0; target.Y = 2.06; target.Z = 2.4;
+
+        var dashMove = new MovementInputDto
+        {
+            X = 0,
+            Y = 2.06,
+            Z = 1.1,
+            Yaw = 0,
+            LocomotionState = "FlashDash",
+            HorizSpeed = 28.0,
+            HasWeapon = true,
+            ComboStep = 4
+        };
+        Assert.True(gameState.TryApplyMovement(world, s1, dashMove, 1000, out var updatedDash));
+        Assert.Equal("FlashDash", updatedDash!.LocomotionState);
+
+        var stage1 = combat.TryResolveAttack(world, s1, new AttackRequestDto { TargetPlayerId = target.PlayerId, ComboStep = 5 }, 2000);
+        Assert.True(stage1.Success);
+        Assert.Equal(14, stage1.Damaged!.Damage);
+
+        // Flash Assault rapid stage hits allow 110ms spacing (rejected at 50ms, accepted at 150ms)
+        var tooSoon = combat.TryResolveAttack(world, s1, new AttackRequestDto { TargetPlayerId = target.PlayerId, ComboStep = 6 }, 2050);
+        Assert.False(tooSoon.Success);
+
+        var stage2 = combat.TryResolveAttack(world, s1, new AttackRequestDto { TargetPlayerId = target.PlayerId, ComboStep = 6 }, 2150);
+        Assert.True(stage2.Success);
+        Assert.Equal(24, stage2.Damaged!.Damage);
+
+        var stage4 = combat.TryResolveAttack(world, s1, new AttackRequestDto { TargetPlayerId = target.PlayerId, ComboStep = 8 }, 2350);
+        Assert.True(stage4.Success);
+        Assert.Equal(58, stage4.Damaged!.Damage);
+    }
+
     private sealed class HubTestHarness
     {
         public PlayerSessionManager Sessions { get; } = new();

@@ -34,6 +34,10 @@ public sealed class GameStateManager
         "Attack2",
         "Attack3",
         "Attack4",
+        "FlashDash",
+        "FlashSlashH",
+        "FlashDiag",
+        "FlashThrust",
         "Block",
         "Dodge",
         "HitReaction",
@@ -102,7 +106,7 @@ public sealed class GameStateManager
             }
 
             var elapsedSec = Math.Max(0.05, (nowMs - current.TimestampMs) / 1000.0);
-            var maxAllowedSpeed = input.IsFlying ? 30.0 : 18.0;
+            var maxAllowedSpeed = input.IsFlying || input.LocomotionState == "FlashDash" ? 30.0 : 18.0;
             var maxStepDistance = Math.Max(10.0, maxAllowedSpeed * elapsedSec * 1.85);
 
             var stepDist = Math.Sqrt(

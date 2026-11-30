@@ -7,6 +7,83 @@ export const ENEMY_ATTACK_DAMAGE = 15;
 export type ComboStep = 0 | 1 | 2 | 3 | 4;
 export type ActiveComboStep = 1 | 2 | 3 | 4;
 
+export type SignatureArtId = 'flash_assault';
+export type FlashAssaultStage = 0 | 1 | 2 | 3 | 4;
+export type ActiveFlashStage = 1 | 2 | 3 | 4;
+
+export interface FlashAssaultStageSpec {
+  name: string;
+  animState: 'FlashDash' | 'FlashSlashH' | 'FlashDiag' | 'FlashThrust';
+  duration: number;
+  activeWindow: [number, number];
+  dashSpeed: number;
+  damage: number;
+  knockback: number;
+  reach: number;
+  hitStop: number;
+  fovImpulse: number;
+  /** Mapped server CombatManager ComboSpec key (5..8) for PvP sync. */
+  serverComboStep: 5 | 6 | 7 | 8;
+}
+
+export const FLASH_ASSAULT_COOLDOWN = 3.5;
+export const FLASH_ASSAULT_MAGNET_RANGE = 10.5;
+
+export const FLASH_ASSAULT_STAGES: Record<ActiveFlashStage, FlashAssaultStageSpec> = {
+  1: {
+    name: 'Flash Step Rush',
+    animState: 'FlashDash',
+    duration: 0.22,
+    activeWindow: [0.35, 0.92],
+    dashSpeed: 28.0,
+    damage: 14,
+    knockback: 4,
+    reach: 3.6,
+    hitStop: 0.025,
+    fovImpulse: 10.0,
+    serverComboStep: 5,
+  },
+  2: {
+    name: 'Twin Horizon Cross',
+    animState: 'FlashSlashH',
+    duration: 0.26,
+    activeWindow: [0.16, 0.78],
+    dashSpeed: 7.5,
+    damage: 24,
+    knockback: 7,
+    reach: 4.8,
+    hitStop: 0.042,
+    fovImpulse: 4.0,
+    serverComboStep: 6,
+  },
+  3: {
+    name: 'Rising Gale Diagonal',
+    animState: 'FlashDiag',
+    duration: 0.28,
+    activeWindow: [0.18, 0.78],
+    dashSpeed: 6.5,
+    damage: 30,
+    knockback: 10,
+    reach: 5.0,
+    hitStop: 0.048,
+    fovImpulse: 5.0,
+    serverComboStep: 7,
+  },
+  4: {
+    name: 'Piercing Sonic Thrust',
+    animState: 'FlashThrust',
+    duration: 0.44,
+    activeWindow: [0.22, 0.68],
+    dashSpeed: 15.0,
+    damage: 58,
+    knockback: 26,
+    reach: 6.2,
+    hitStop: 0.095,
+    fovImpulse: -4.5,
+    serverComboStep: 8,
+  },
+};
+
 export interface ComboAttackSpec {
   name: string;
   duration: number;

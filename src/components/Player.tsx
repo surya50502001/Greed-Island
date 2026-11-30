@@ -5,7 +5,14 @@ import * as THREE from 'three';
 import { getGroundHeight } from '../world/terrain';
 import { clampCameraAgainstColliders } from '../systems/worldCollision';
 import { EnemyEntity } from './Enemies';
-import { CharacterController, COMBO_SPECS, ActiveComboStep } from '../gameplay/character/CharacterController';
+import {
+  ActiveComboStep,
+  ActiveFlashStage,
+  CharacterController,
+  COMBO_SPECS,
+  FLASH_ASSAULT_MAGNET_RANGE,
+  FLASH_ASSAULT_STAGES,
+} from '../gameplay/character/CharacterController';
 import { CharacterAnimationController } from '../gameplay/character/CharacterAnimationController';
 import {
   buildAdventurerAnimationClips,
@@ -31,7 +38,10 @@ import { calculateMeleeDamage } from '../domain/combat/rules';
 import { Vec3 } from '../domain/math/vec3';
 import { MovementInputPayload } from '../network/SignalRClient';
 import { Nameplate } from './multiplayer/Nameplate';
-import { playSwordHitSound } from '../gameplay/combat/CombatAudio';
+import {
+  playFlashAssaultSound,
+  playSwordHitSound,
+} from '../gameplay/combat/CombatAudio';
 import { CharacterAppearanceConfig } from '../core/characterConfig';
 import { COMBAT_STYLES, CombatStyleId } from '../core/combatStyles';
 import {
@@ -68,6 +78,7 @@ export interface PlayerTouchBridge {
   setAction: (action: 'sprint' | 'jump' | 'descend' | 'block', pressed: boolean) => void;
   triggerAttack: () => void;
   triggerDodge: () => void;
+  triggerSignatureArt?: () => void;
 }
 
 export interface PlayerCombatBridge {
@@ -102,6 +113,7 @@ interface PlayerProps {
   isAtomicTransforming?: boolean;
   isShadowSovereign?: boolean;
   atomicRemainingSec?: number;
+  isCardCastingLocked?: boolean;
   initialSpawn?: { x: number; y: number; z: number; yaw: number } | null;
   characterName?: string | null;
   onLocalStateBroadcast?: (payload: MovementInputPayload) => void;
@@ -154,6 +166,7 @@ export function Player({
   isAtomicTransforming = false,
   isShadowSovereign = false,
   atomicRemainingSec = 0,
+  isCardCastingLocked = false,
   initialSpawn = null,
   characterName = null,
   onLocalStateBroadcast,
@@ -235,11 +248,29 @@ export function Player({
   const camYawRef = useRef(Math.PI);
   const camPitchRef = useRef(0.14);
   const isDraggingRef = useRef(false);
+  const rightDownTimeRef = useRef(0);
+  const rightDragDistRef = useRef(0);
   const hitEnemiesThisAttackRef = useRef<Set<string>>(new Set());
   const lastAttackIdRef = useRef<number>(0);
   const finisherShockwaveFiredRef = useRef<boolean>(false);
   const hitStopTimerRef = useRef<number>(0);
   const shakeIntensityRef = useRef<number>(0);
+  const fovImpulseRef = useRef<number>(0);
+  const prevFlashStageRef = useRef<number>(0);
+  const afterimageMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const afterimageSlotsRef = useRef<
+    Array<{ active: boolean; life: number; maxLife: number; pos: THREE.Vector3; yaw: number; color: THREE.Color }>
+  >(
+    Array.from({ length: 5 }, () => ({
+      active: false,
+      life: 0,
+      maxLife: 0.28,
+      pos: new THREE.Vector3(),
+      yaw: 0,
+      color: new THREE.Color('#38bdf8'),
+    }))
+  );
+  const afterimageSpawnAccumRef = useRef(0);
 
   // Reusable swept-blade & projection vectors (zero per-frame allocations)
   const bladeBaseRef = useRef(new THREE.Vector3());
@@ -266,21 +297,59 @@ export function Player({
   const formAlphaRef = useRef<number>(1.0);
   const transformSparkAccumRef = useRef<number>(0);
 
-  const { scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo } = useMemo(() => {
-    return {
-      scanRingOuterGeo: new THREE.RingGeometry(0.68, 0.94, 48),
-      scanRingInnerGeo: new THREE.RingGeometry(0.44, 0.56, 40),
-      scanCurtainGeo: new THREE.PlaneGeometry(1.5, 0.38),
-    };
-  }, []);
+  const { scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo, afterimageGeo, afterimageMats } =
+    useMemo(() => {
+      const ag = new THREE.PlaneGeometry(1.0, 1.85);
+      ag.translate(0, 0.92, 0);
+      const am = Array.from({ length: 5 }, () =>
+        new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          uniforms: {
+            uColor: { value: new THREE.Color('#38bdf8') },
+            uOpacity: { value: 0 },
+          },
+          vertexShader: /* glsl */ `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform vec3 uColor;
+            uniform float uOpacity;
+            varying vec2 vUv;
+            void main() {
+              vec2 p = vUv * 2.0 - 1.0;
+              float silhouette = exp(-pow(p.x * 1.9, 2.0)) * smoothstep(-0.98, -0.45, p.y) * (1.0 - smoothstep(0.65, 1.0, p.y));
+              float streaks = 0.65 + 0.35 * sin(vUv.y * 22.0);
+              gl_FragColor = vec4(uColor * 1.5, clamp(silhouette * streaks * uOpacity, 0.0, 0.65));
+            }
+          `,
+        })
+      );
+      return {
+        scanRingOuterGeo: new THREE.RingGeometry(0.68, 0.94, 48),
+        scanRingInnerGeo: new THREE.RingGeometry(0.44, 0.56, 40),
+        scanCurtainGeo: new THREE.PlaneGeometry(1.5, 0.38),
+        afterimageGeo: ag,
+        afterimageMats: am,
+      };
+    }, []);
 
   useEffect(() => {
     return () => {
       scanRingOuterGeo.dispose();
       scanRingInnerGeo.dispose();
       scanCurtainGeo.dispose();
+      afterimageGeo.dispose();
+      for (const m of afterimageMats) m.dispose();
     };
-  }, [scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo]);
+  }, [scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo, afterimageGeo, afterimageMats]);
 
   useEffect(() => {
     if (!isShadowSovereign) {
@@ -289,24 +358,43 @@ export function Player({
     }
   }, [scene, appearanceConfig, isShadowSovereign]);
 
-  const findNearestEnemyTarget = useCallback((): { x: number; z: number } | null => {
-    const ctrl = controllerRef.current;
-    let bestDistSq = 7.8 * 7.8;
-    let found = false;
-    for (const enemy of enemiesRef.current) {
-      if (!enemy.alive || enemy.hp <= 0) continue;
-      const dx = enemy.position.x - ctrl.position.x;
-      const dz = enemy.position.z - ctrl.position.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        assistTargetRef.current.x = enemy.position.x;
-        assistTargetRef.current.z = enemy.position.z;
-        found = true;
+  const findNearestEnemyTarget = useCallback(
+    (maxRange = 7.8): { x: number; z: number } | null => {
+      const ctrl = controllerRef.current;
+      let bestDistSq = maxRange * maxRange;
+      let found = false;
+      for (const enemy of enemiesRef.current) {
+        if (!enemy.alive || enemy.hp <= 0) continue;
+        const dx = enemy.position.x - ctrl.position.x;
+        const dz = enemy.position.z - ctrl.position.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          assistTargetRef.current.x = enemy.position.x;
+          assistTargetRef.current.z = enemy.position.z;
+          found = true;
+        }
       }
+      return found ? assistTargetRef.current : null;
+    },
+    [enemiesRef]
+  );
+
+  const tryStartFlashAssault = useCallback(() => {
+    const ctrl = controllerRef.current;
+    if (
+      ctrl.triggerSignatureArt('flash_assault', {
+        hasWeapon,
+        isFlying,
+        isGrimoireOpen,
+        isTraveling: Boolean(activeTravel),
+        isCardCastingLocked,
+        magnetTarget: findNearestEnemyTarget(FLASH_ASSAULT_MAGNET_RANGE),
+      })
+    ) {
+      hitEnemiesThisAttackRef.current.clear();
     }
-    return found ? assistTargetRef.current : null;
-  }, [enemiesRef]);
+  }, [hasWeapon, isFlying, isGrimoireOpen, activeTravel, isCardCastingLocked, findNearestEnemyTarget]);
 
   const slashRibbon = useMemo(() => new SwordSlashRibbon(), []);
 
@@ -347,12 +435,22 @@ export function Player({
         setMove: (x, y) => controllerRef.current.setTouchMove(x, y),
         setAction: (action, pressed) => controllerRef.current.setTouchAction(action, pressed),
         triggerAttack: () => {
-          if (controllerRef.current.triggerAttack(hasWeapon, isGrimoireOpen, findNearestEnemyTarget())) {
+          if (
+            controllerRef.current.triggerAttack(
+              hasWeapon,
+              isGrimoireOpen,
+              findNearestEnemyTarget(),
+              isCardCastingLocked || Boolean(activeTravel)
+            )
+          ) {
             hitEnemiesThisAttackRef.current.clear();
           }
         },
         triggerDodge: () => {
           controllerRef.current.triggerDodge(isFlying, isGrimoireOpen);
+        },
+        triggerSignatureArt: () => {
+          tryStartFlashAssault();
         },
       };
     }
@@ -360,7 +458,17 @@ export function Player({
       if (combatBridgeRef) combatBridgeRef.current = null;
       if (touchBridgeRef) touchBridgeRef.current = null;
     };
-  }, [combatBridgeRef, touchBridgeRef, hasWeapon, isFlying, isGrimoireOpen, findNearestEnemyTarget]);
+  }, [
+    combatBridgeRef,
+    touchBridgeRef,
+    hasWeapon,
+    isFlying,
+    isGrimoireOpen,
+    isCardCastingLocked,
+    activeTravel,
+    findNearestEnemyTarget,
+    tryStartFlashAssault,
+  ]);
 
   // Configure shadows, PBR lighting, normalize height to ~1.82m, and locate RightHand bone
   useEffect(() => {
@@ -572,6 +680,9 @@ export function Player({
       if (e.code === 'KeyQ' && !e.repeat && !isRadialOpen) {
         ctrl.triggerDodge(isFlying, isGrimoireOpen);
       }
+      if (e.code === 'KeyE' && !e.repeat && !isRadialOpen) {
+        tryStartFlashAssault();
+      }
       ctrl.setKey(e.code, true);
     };
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -597,6 +708,9 @@ export function Player({
           -0.55,
           Math.min(0.95, camPitchRef.current + e.movementY * 0.0028)
         );
+        if (isDraggingRef.current) {
+          rightDragDistRef.current += Math.abs(e.movementX) + Math.abs(e.movementY);
+        }
       }
     };
 
@@ -607,15 +721,33 @@ export function Player({
           dom.requestPointerLock?.();
           isDraggingRef.current = true;
         }
-        if (ctrl.triggerAttack(hasWeapon, isGrimoireOpen, findNearestEnemyTarget())) {
+        if (
+          ctrl.triggerAttack(
+            hasWeapon,
+            isGrimoireOpen,
+            findNearestEnemyTarget(),
+            isCardCastingLocked || Boolean(activeTravel)
+          )
+        ) {
           hitEnemiesThisAttackRef.current.clear();
         }
       } else if (e.button === 2) {
         isDraggingRef.current = true;
+        rightDownTimeRef.current = performance.now();
+        rightDragDistRef.current = 0;
       }
     };
 
-    const handleMouseUp = () => {
+    const handleMouseUp = (e: MouseEvent) => {
+      if (
+        e.button === 2 &&
+        !isGrimoireOpen &&
+        !isRadialOpen &&
+        performance.now() - rightDownTimeRef.current < 190 &&
+        rightDragDistRef.current < 10
+      ) {
+        tryStartFlashAssault();
+      }
       isDraggingRef.current = false;
     };
 
@@ -692,7 +824,18 @@ export function Player({
       dom.removeEventListener('touchcancel', handleTouchEnd);
       document.removeEventListener('pointerlockchange', handlePointerLock);
     };
-  }, [gl, hasWeapon, isFlying, isGrimoireOpen, isRadialOpen, onPointerLockChange, findNearestEnemyTarget]);
+  }, [
+    gl,
+    hasWeapon,
+    isFlying,
+    isGrimoireOpen,
+    isRadialOpen,
+    isCardCastingLocked,
+    activeTravel,
+    onPointerLockChange,
+    findNearestEnemyTarget,
+    tryStartFlashAssault,
+  ]);
 
   const weaponElement = useMemo(() => {
     if (!hasWeapon) return null;
@@ -1184,13 +1327,96 @@ export function Player({
       }
     }
 
-    if (step.comboStep > 0) {
-      const activeStep = step.comboStep as ActiveComboStep;
-      const spec = COMBO_SPECS[activeStep];
+    // Flash Assault stage transitions: trigger stage audio, VFX crescents/cones/dust, and FOV punch
+    if (step.flashStage !== prevFlashStageRef.current) {
+      prevFlashStageRef.current = step.flashStage;
+      if (step.flashStage > 0) {
+        const fs = step.flashStage as ActiveFlashStage;
+        const fSpec = FLASH_ASSAULT_STAGES[fs];
+        const fColor = isShadowSovereign ? '#a855f7' : '#38bdf8';
+        playFlashAssaultSound(fs);
+        fovImpulseRef.current = fSpec.fovImpulse;
+        const fwdX = Math.sin(ctrl.yaw);
+        const fwdZ = Math.cos(ctrl.yaw);
+
+        if (fs === 1) {
+          vfxRef?.current?.spawnGroundDust(ctrl.position, -fwdX, -fwdZ, 5);
+          vfxRef?.current?.spawnShockwave(ctrl.position, fColor, 2.8);
+          vfxRef?.current?.spawnSlashSpark(ctrl.position, -fwdX * 3, 1.2, -fwdZ * 3, fColor);
+        } else if (fs === 2) {
+          vfxRef?.current?.spawnFlashSlash(ctrl.position, ctrl.yaw, 0.08, fColor, 1.65);
+          vfxRef?.current?.spawnFlashSlash(ctrl.position, ctrl.yaw, -0.14, '#ffffff', 1.4);
+          vfxRef?.current?.spawnGroundDust(ctrl.position, -fwdX, -fwdZ, 3);
+        } else if (fs === 3) {
+          vfxRef?.current?.spawnFlashSlash(ctrl.position, ctrl.yaw, 0.62, isShadowSovereign ? '#c084fc' : '#67e8f9', 1.75);
+          vfxRef?.current?.spawnSlashSpark(ctrl.position, fwdX * 2, 2.4, fwdZ * 2, '#fef08a');
+        } else {
+          vfxRef?.current?.spawnFlashThrustBeam(ctrl.position, ctrl.yaw, fColor);
+          vfxRef?.current?.spawnGroundDust(ctrl.position, -fwdX, -fwdZ, 6);
+          shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.22);
+        }
+      }
+    }
+
+    // Spawn & decay pooled Ghost Afterimages during FlashDash (Stage 1) & FlashThrust (Stage 4)
+    if (step.flashStage === 1 || step.flashStage === 4) {
+      afterimageSpawnAccumRef.current += rawDt;
+      if (afterimageSpawnAccumRef.current >= 0.04) {
+        afterimageSpawnAccumRef.current = 0;
+        for (const slot of afterimageSlotsRef.current) {
+          if (slot.active) continue;
+          slot.active = true;
+          slot.maxLife = 0.26;
+          slot.life = slot.maxLife;
+          slot.pos.copy(ctrl.position);
+          slot.yaw = ctrl.yaw;
+          slot.color.set(isShadowSovereign ? '#a855f7' : '#38bdf8');
+          break;
+        }
+      }
+    } else {
+      afterimageSpawnAccumRef.current = 0.04;
+    }
+
+    for (let i = 0; i < afterimageSlotsRef.current.length; i++) {
+      const slot = afterimageSlotsRef.current[i];
+      const mesh = afterimageMeshRefs.current[i];
+      if (!mesh) continue;
+      if (!slot.active) {
+        mesh.visible = false;
+        continue;
+      }
+      slot.life -= rawDt;
+      if (slot.life <= 0) {
+        slot.active = false;
+        mesh.visible = false;
+        continue;
+      }
+      const alpha = (slot.life / slot.maxLife) * 0.6;
+      mesh.visible = true;
+      mesh.position.copy(slot.pos);
+      mesh.rotation.y = slot.yaw;
+      afterimageMats[i].uniforms.uColor.value.copy(slot.color);
+      afterimageMats[i].uniforms.uOpacity.value = alpha;
+    }
+
+    if (step.comboStep > 0 || step.flashStage > 0) {
+      const isFlash = step.flashStage > 0;
+      const activeStep = (isFlash ? step.flashStage : step.comboStep) as ActiveComboStep;
+      const flashSpec = isFlash ? FLASH_ASSAULT_STAGES[step.flashStage as ActiveFlashStage] : null;
+      const basicSpec = !isFlash ? COMBO_SPECS[activeStep] : null;
+      const specName = flashSpec ? flashSpec.name : basicSpec!.name;
+      const specDamage = flashSpec ? flashSpec.damage : basicSpec!.damage;
+      const specKnockback = flashSpec ? flashSpec.knockback : basicSpec!.knockback;
+      const specReach = flashSpec ? flashSpec.reach : basicSpec!.reach;
+      const specIsAoe360 = basicSpec ? basicSpec.isAoe360 : false;
+      const serverComboStep = flashSpec ? flashSpec.serverComboStep : activeStep;
+      const isFinisher = isFlash ? step.flashStage === 4 : activeStep === 4;
+      const customHitStop = flashSpec ? flashSpec.hitStop : isFinisher ? 0.082 : 0.048;
       const p = step.attackProgress;
 
       // Trigger Arcane Breaker ground shockwave at impact frame
-      if (activeStep === 4 && p >= 0.42 && !finisherShockwaveFiredRef.current) {
+      if (!isFlash && activeStep === 4 && p >= 0.42 && !finisherShockwaveFiredRef.current) {
         finisherShockwaveFiredRef.current = true;
         impactPointRef.current.set(
           ctrl.position.x + Math.sin(ctrl.yaw) * 2.1,
@@ -1202,10 +1428,10 @@ export function Player({
       }
 
       const trailColor = isShadowSovereign
-        ? activeStep === 4
+        ? isFinisher
           ? '#c084fc'
           : '#38bdf8'
-        : activeStep === 4
+        : isFinisher
           ? '#fbbf24'
           : '#38bdf8';
 
@@ -1241,7 +1467,7 @@ export function Player({
           groupRef.current.worldToLocal(localBladeTipRef.current);
           slashRibbon.pushSample(localBladeBaseRef.current, localBladeTipRef.current);
           slashRibbon.setStyle(
-            activeStep === 4 ? '#fef08a' : '#ffffff',
+            isFinisher ? '#fef08a' : '#ffffff',
             trailColor,
             1.0,
             clock.getElapsedTime()
@@ -1255,7 +1481,6 @@ export function Player({
       if (step.isAttackActiveHitWindow) {
         const pFwdX = Math.sin(ctrl.yaw);
         const pFwdZ = Math.cos(ctrl.yaw);
-        const isFinisher = activeStep === 4;
 
         if (onMeleeHitCheck) {
           const hitBoss = onMeleeHitCheck({
@@ -1263,16 +1488,16 @@ export function Player({
             playerPos: { x: ctrl.position.x, y: ctrl.position.y, z: ctrl.position.z },
             bladeBase: { x: bladeBaseRef.current.x, y: bladeBaseRef.current.y, z: bladeBaseRef.current.z },
             bladeTip: { x: bladeTipRef.current.x, y: bladeTipRef.current.y, z: bladeTipRef.current.z },
-            damage: calculateMeleeDamage(spec.damage, weaponAttackBonus),
-            reach: spec.reach + 1.4,
+            damage: calculateMeleeDamage(specDamage, weaponAttackBonus),
+            reach: specReach + 1.4,
             isFinisher,
-            comboStep: activeStep,
+            comboStep: serverComboStep as ActiveComboStep,
             color: trailColor,
           });
           if (hitBoss) {
-            hitStopTimerRef.current = Math.max(hitStopTimerRef.current, isFinisher ? 0.068 : 0.032);
-            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.22 : 0.09);
-            onComboHit?.(activeStep, spec.name);
+            hitStopTimerRef.current = Math.max(hitStopTimerRef.current, customHitStop);
+            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.24 : 0.10);
+            onComboHit?.(activeStep, specName);
           }
         }
 
@@ -1331,31 +1556,33 @@ export function Player({
             minBladeDist = Math.min(minBladeDist, sweptTipDist, sweptMidDist);
           }
 
-          // Match visual crescent arc & actual blade reach without invisible sphere fallback
+          // Match visual crescent arc & actual blade reach (or forward thrust/dash cone for Flash Assault)
           const dot = (dx * pFwdX + dz * pFwdZ) / (dist || 1);
-          const inFrontArc = spec.isAoe360
-            ? dist < spec.reach + hitboxRadius
-            : dist < spec.reach + hitboxRadius && (dot > -0.15 || dist < 1.2);
+          const inFrontArc = specIsAoe360
+            ? dist < specReach + hitboxRadius
+            : dist < specReach + hitboxRadius && (dot > -0.15 || dist < 1.2);
           const bladeTolerance = hitboxRadius + (isFinisher ? 0.65 : 0.48);
-          const bladeHit = minBladeDist <= bladeTolerance;
+          const flashForwardConeHit =
+            isFlash && (step.flashStage === 1 || step.flashStage === 4) && dot > 0.45 && dist <= specReach + hitboxRadius;
+          const bladeHit = minBladeDist <= bladeTolerance || flashForwardConeHit;
 
           if (inFrontArc && bladeHit) {
             hitEnemiesThisAttackRef.current.add(enemy.id);
             const invD = 1 / (dist || 1);
             const dirX = dx * invD;
             const dirZ = dz * invD;
-            const damage = calculateMeleeDamage(spec.damage, weaponAttackBonus);
+            const damage = calculateMeleeDamage(specDamage, weaponAttackBonus);
             const hitResult = applyEnemyDamage(
               enemy,
               damage,
               dirX,
               dirZ,
-              spec.knockback,
-              isFinisher ? 0.34 : 0.24
+              specKnockback,
+              isFinisher ? 0.36 : 0.24
             );
 
             // Combat feedback: hit-stop, camera shake, radial starburst + kill shatter embers
-            hitStopTimerRef.current = Math.max(hitStopTimerRef.current, isFinisher ? 0.082 : 0.048);
+            hitStopTimerRef.current = Math.max(hitStopTimerRef.current, customHitStop);
             shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.26 : 0.12);
             playSwordHitSound(isFinisher);
             vfxRef?.current?.spawnHitImpact(
@@ -1368,7 +1595,7 @@ export function Player({
             if (hitResult.killed) {
               vfxRef?.current?.spawnDeathShatter(enemy.position);
             }
-            onComboHit?.(activeStep, spec.name);
+            onComboHit?.(activeStep, specName);
 
             if (onDamageNumber) {
               projVecRef.current.set(enemy.position.x, enemy.position.y + 1.5, enemy.position.z);
@@ -1416,8 +1643,11 @@ export function Player({
       : camYawRef.current;
     const pitch = isAtomicTransforming ? 0.04 : camPitchRef.current;
     const isSprintingNow = step.state === 'Sprint' && step.horizSpeed > 8.0;
-    const isDashingNow = step.state === 'Dodge';
-    const isAttackingNow = step.comboStep > 0;
+    const isDashingNow = step.state === 'Dodge' || step.flashStage === 1;
+    const isAttackingNow = step.comboStep > 0 || step.flashStage > 1;
+    fovImpulseRef.current *= Math.exp(-8.5 * rawDt);
+    if (Math.abs(fovImpulseRef.current) < 0.05) fovImpulseRef.current = 0;
+
     const camDist = isAtomicTransforming
       ? 3.1
       : isFlying && step.horizSpeed > 18
@@ -1430,7 +1660,7 @@ export function Player({
               ? 3.34
               : 3.7;
     if (camera instanceof THREE.PerspectiveCamera) {
-      const targetFov = isAtomicTransforming
+      const baseFov = isAtomicTransforming
         ? 67
         : isFlying && step.horizSpeed > 18
           ? 72
@@ -1441,6 +1671,7 @@ export function Player({
               : isAttackingNow
                 ? 64.5
                 : 60;
+      const targetFov = THREE.MathUtils.clamp(baseFov + fovImpulseRef.current, 54, 82);
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8.5 * rawDt));
         camera.updateProjectionMatrix();
@@ -1498,7 +1729,8 @@ export function Player({
   const styleAccent = COMBAT_STYLES[combatStyle].accentColor;
 
   return (
-    <group ref={groupRef} position={[0, getGroundHeight(0, 0), 0]}>
+    <>
+      <group ref={groupRef} position={[0, getGroundHeight(0, 0), 0]}>
       {characterName && <Nameplate name={characterName} accentColor={styleAccent} />}
       <group ref={tiltGroupRef}>
         <group
@@ -1609,6 +1841,21 @@ export function Player({
         </mesh>
       </group>
     </group>
+
+      {/* Pooled World-Space Flash Assault Dash Afterimages */}
+      {afterimageMats.map((mat, i) => (
+        <mesh
+          key={`flash-afterimg-${i}`}
+          ref={(el) => {
+            afterimageMeshRefs.current[i] = el;
+          }}
+          geometry={afterimageGeo}
+          material={mat}
+          visible={false}
+          frustumCulled={false}
+        />
+      ))}
+    </>
   );
 }
 

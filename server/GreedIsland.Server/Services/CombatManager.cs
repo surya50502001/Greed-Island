@@ -11,6 +11,7 @@ public sealed class CombatManager
 {
     public const int RespawnDelaySeconds = 5;
     private const long MinAttackCooldownMs = 300;
+    private const long MinFlashHitCooldownMs = 110;
 
     private static readonly Dictionary<int, (int Damage, double Reach, bool Is360)> ComboSpecs = new()
     {
@@ -18,6 +19,11 @@ public sealed class CombatManager
         [2] = (26, 5.6, false),
         [3] = (32, 6.0, true),
         [4] = (52, 6.4, false),
+        // Flash Assault signature sword art stages (5..8)
+        [5] = (14, 4.5, false),
+        [6] = (24, 5.6, false),
+        [7] = (30, 5.8, false),
+        [8] = (58, 7.0, false),
     };
 
     public sealed record AttackResolution(
@@ -43,8 +49,9 @@ public sealed class CombatManager
             return new AttackResolution(false, "Invalid combo step.", null, null);
         }
 
+        var minCooldownMs = request.ComboStep >= 5 ? MinFlashHitCooldownMs : MinAttackCooldownMs;
         if (attackerSession.LastAttackAcceptedMs > 0 &&
-            nowMs - attackerSession.LastAttackAcceptedMs < MinAttackCooldownMs)
+            nowMs - attackerSession.LastAttackAcceptedMs < minCooldownMs)
         {
             return new AttackResolution(false, "Attack on cooldown.", null, null);
         }

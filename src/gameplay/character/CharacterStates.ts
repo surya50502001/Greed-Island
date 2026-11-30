@@ -20,6 +20,10 @@ export type CharacterLocomotionState =
   | 'Attack2'
   | 'Attack3'
   | 'Attack4'
+  | 'FlashDash'
+  | 'FlashSlashH'
+  | 'FlashDiag'
+  | 'FlashThrust'
   | 'Block'
   | 'Dodge'
   | 'HitReaction'
@@ -63,6 +67,10 @@ export const STATE_CLIP_CANDIDATES: Record<CharacterLocomotionState, string[]> =
   Attack2: ['Attack2', 'Attack', 'SwordSlash', 'Slash'],
   Attack3: ['Attack3', 'Attack', 'SwordSlash', 'Slash'],
   Attack4: ['Attack4', 'Attack3', 'Attack', 'SwordSlash', 'Slash'],
+  FlashDash: ['FlashDash', 'Dodge', 'Run'],
+  FlashSlashH: ['FlashSlashH', 'Attack1', 'Attack', 'SwordSlash'],
+  FlashDiag: ['FlashDiag', 'Attack2', 'Attack', 'SwordSlash'],
+  FlashThrust: ['FlashThrust', 'Attack4', 'Attack3', 'SwordSlash'],
   Block: ['Block', 'SwordBlock', 'Guard'],
   Dodge: ['Dodge', 'Roll', 'Evade'],
   HitReaction: ['HitReaction', 'Hit', 'Damage'],
@@ -85,6 +93,10 @@ const ONE_SHOT_STATES = new Set<CharacterLocomotionState>([
   'Attack2',
   'Attack3',
   'Attack4',
+  'FlashDash',
+  'FlashSlashH',
+  'FlashDiag',
+  'FlashThrust',
   'Dodge',
   'HitReaction',
   'Death',

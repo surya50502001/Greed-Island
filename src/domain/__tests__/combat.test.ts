@@ -5,7 +5,9 @@ import {
   calculateMeleeDamage,
   COMBO_SPECS,
   createDefaultPlayerStats,
+  FLASH_ASSAULT_COOLDOWN,
 } from '../combat/rules';
+import { CharacterController } from '../../gameplay/character/CharacterController';
 
 describe('combat rules & progression', () => {
   it('blocks incoming damage when blocking unless ignoreBlock is set', () => {
@@ -37,5 +39,66 @@ describe('combat rules & progression', () => {
     expect(leveled.xp).toBe(50);
     expect(leveled.maxHp).toBe(110);
     expect(leveled.attackBonus).toBe(2);
+  });
+
+  it('gates Flash Assault against travel/card locks and chains all 4 stages cleanly', () => {
+    const ctrl = new CharacterController(0, 0);
+
+    // Locked without weapon, during travel, during card cast, or while flying
+    expect(
+      ctrl.triggerSignatureArt('flash_assault', {
+        hasWeapon: false,
+        isFlying: false,
+        isGrimoireOpen: false,
+        isTraveling: false,
+        isCardCastingLocked: false,
+      })
+    ).toBe(false);
+    expect(
+      ctrl.triggerSignatureArt('flash_assault', {
+        hasWeapon: true,
+        isFlying: false,
+        isGrimoireOpen: false,
+        isTraveling: true,
+        isCardCastingLocked: false,
+      })
+    ).toBe(false);
+    expect(
+      ctrl.triggerSignatureArt('flash_assault', {
+        hasWeapon: true,
+        isFlying: false,
+        isGrimoireOpen: false,
+        isTraveling: false,
+        isCardCastingLocked: true,
+      })
+    ).toBe(false);
+
+    // Valid activation starts Stage 1 (FlashDash)
+    expect(
+      ctrl.triggerSignatureArt('flash_assault', {
+        hasWeapon: true,
+        isFlying: false,
+        isGrimoireOpen: false,
+        isTraveling: false,
+        isCardCastingLocked: false,
+      })
+    ).toBe(true);
+
+    const seenStages = new Set<number>();
+    const seenStates = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const step = ctrl.update(0.04, 0, 0.2, false, true, false, 1);
+      if (step.flashStage > 0) {
+        seenStages.add(step.flashStage);
+        seenStates.add(step.state);
+      }
+    }
+
+    expect(Array.from(seenStages).sort()).toEqual([1, 2, 3, 4]);
+    expect(seenStates.has('FlashDash')).toBe(true);
+    expect(seenStates.has('FlashSlashH')).toBe(true);
+    expect(seenStates.has('FlashDiag')).toBe(true);
+    expect(seenStates.has('FlashThrust')).toBe(true);
+    expect(ctrl.getFlashCooldown()).toBeGreaterThan(FLASH_ASSAULT_COOLDOWN - 1);
   });
 });

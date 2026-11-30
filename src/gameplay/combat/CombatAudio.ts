@@ -247,3 +247,59 @@ export function playAtomicExplosionSound(): void {
     // Ignore audio errors
   }
 }
+
+export function playFlashAssaultSound(stage: 1 | 2 | 3 | 4): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    if (stage === 1) {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(920, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.14);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    } else if (stage === 2) {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(780, now);
+      osc.frequency.exponentialRampToValueAtTime(260, now + 0.14);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    } else if (stage === 3) {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(640, now);
+      osc.frequency.exponentialRampToValueAtTime(1020, now + 0.07);
+      osc.frequency.exponentialRampToValueAtTime(290, now + 0.18);
+      gain.gain.setValueAtTime(0.17, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(195, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.28);
+      gain.gain.setValueAtTime(0.28, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+      const lance = ctx.createOscillator();
+      const lanceGain = ctx.createGain();
+      lance.type = 'triangle';
+      lance.frequency.setValueAtTime(1480, now);
+      lance.frequency.exponentialRampToValueAtTime(380, now + 0.22);
+      lanceGain.gain.setValueAtTime(0.15, now);
+      lanceGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      lance.connect(lanceGain);
+      lanceGain.connect(ctx.destination);
+      lance.start(now);
+      lance.stop(now + 0.25);
+    }
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  } catch {
+    // Ignore audio errors
+  }
+}

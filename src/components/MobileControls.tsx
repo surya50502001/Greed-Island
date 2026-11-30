@@ -526,6 +526,24 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                   </button>
                 )}
 
+                {/* Flash Assault Signature Art [E / RMB Tap] */}
+                {hasWeapon && !isFlying && (
+                  <button
+                    type="button"
+                    aria-label="Flash Assault"
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      touchBridgeRef.current?.triggerSignatureArt?.();
+                    }}
+                    style={actionBtnStyle('rgba(168, 85, 247, 0.8)')}
+                  >
+                    <span style={{ fontSize: '16px', lineHeight: 1 }}>⚡</span>
+                    <span style={{ fontSize: '10px' }}>Flash</span>
+                  </button>
+                )}
+
                 {/* Block [F] (when weapon summoned & grounded) */}
                 {hasWeapon && !isFlying && (
                   <button
