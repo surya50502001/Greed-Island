@@ -155,21 +155,107 @@
   cursor: pointer;
 }
 
-.full-grimoire-quickbtn {
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: #181a22;
-  border: 1px solid rgba(150, 124, 75, 0.42);
-  color: #eab338;
-  font-size: 10.5px;
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
+.full-grimoire-loadout-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 9px;
 }
 
-.full-grimoire-quickbtn:hover {
-  border-color: #f7c948;
-  background: #20232e;
+.full-grimoire-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(150, 124, 75, 0.32);
+  background: #121319;
+  color: #e7e5e4;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
+}
+
+.full-grimoire-slot:hover:not(:disabled) {
+  border-color: rgba(234, 179, 56, 0.7);
+  background: #191b24;
+  transform: translateY(-1px);
+}
+
+.full-grimoire-slot.is-selected-card {
+  border-color: #eab338;
+  background: rgba(234, 179, 56, 0.14);
+  box-shadow: 0 0 12px rgba(234, 179, 56, 0.18);
+}
+
+.full-grimoire-slot:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.full-grimoire-slot-thumb {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid rgba(150, 124, 75, 0.35);
+  background: #0d0e14;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  color: #57534e;
+}
+
+.full-grimoire-slot-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.full-grimoire-slot-key {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #eab338;
+  line-height: 1;
+}
+
+.full-grimoire-slot-name {
+  font-size: 10px;
+  font-weight: 600;
+  color: #f5efe2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.15;
+}
+
+.full-grimoire-keyhints {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  margin-top: 4px;
+  border-top: 1px solid rgba(150, 124, 75, 0.18);
+  font-size: 10px;
+  color: #a8a29e;
+}
+
+.full-grimoire-keycap {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #1b1d26;
+  border: 1px solid rgba(150, 124, 75, 0.38);
+  color: #eab338;
+  font-weight: 700;
+  font-size: 9.5px;
 }
 
 .full-grimoire-body {
@@ -318,6 +404,10 @@
     top: 52px;
     bottom: 12px;
     padding: 18px 10px 10px;
+  }
+
+  .full-grimoire-loadout-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .full-grimoire-body {

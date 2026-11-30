@@ -1,8 +1,31 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getGroundHeight } from '../world/terrain';
 import { Vec3 } from '../domain/math/vec3';
+import { EnemyDomainState } from '../domain/enemies/types';
+import { applyEnemyDamage } from '../domain/enemies/ai';
+
+function getEnemyHitboxRadius(species: EnemyDomainState['species']): number {
+  return species === 'wolf' ? 0.78 : 0.85;
+}
+import { playSpellCastSound, playSpellExplosionSound } from '../gameplay/combat/CombatAudio';
+import type { FloatingDamageEvent } from './Player';
+
+export interface CombatVFXProps {
+  enemiesRef?: React.MutableRefObject<EnemyDomainState[]>;
+  playerPosRef?: React.MutableRefObject<THREE.Vector3>;
+  shieldActive?: boolean;
+  windstepActive?: boolean;
+  onDamageNumber?: (ev: FloatingDamageEvent) => void;
+  onHitBossAt?: (
+    pos: Vec3,
+    radius: number,
+    damage: number,
+    label: string,
+    isCrit?: boolean
+  ) => boolean;
+}
 
 export interface CombatVFXHandle {
   spawnHitImpact: (
@@ -22,6 +45,24 @@ export interface CombatVFXHandle {
   spawnDeathShatter: (pos: Vec3) => void;
   spawnFinisherShockwave: (pos: Vec3) => void;
   spawnShockwave: (pos: Vec3, colorHex?: string, maxRadius?: number) => void;
+  castIgnisBolt: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
+  castCrimsonCleave: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
+  castBlazeNova: (origin: Vec3, power: number, searingMult?: number) => void;
+  castTitanSurge: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
+  castSearingBrand: (origin: Vec3, yaw: number, power: number) => void;
+  castGravitySnare: (origin: Vec3, yaw: number, power: number) => void;
+  castHookTether: (origin: Vec3, yaw: number, power: number) => void;
+  castMendPulse: (origin: Vec3) => void;
+  castSanctuaryDome: (origin: Vec3, durationSec?: number) => void;
+  castMirageDecoy: (origin: Vec3, yaw: number, durationSec?: number) => void;
+  castPulseWave: (
+    origin: Vec3,
+    radius: number,
+    power: number,
+    knockback: number,
+    colorHex: string,
+    sound?: 'fire' | 'slash' | 'shield' | 'heal' | 'gravity' | 'dash'
+  ) => void;
 }
 
 interface SparkSlot {
@@ -53,9 +94,62 @@ interface ShockwaveSlot {
   maxRadius: number;
 }
 
-const SPARK_POOL_SIZE = 64;
-const BURST_POOL_SIZE = 8;
-const SHOCKWAVE_POOL_SIZE = 4;
+interface FireLanceSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  power: number;
+  trailAccum: number;
+}
+
+interface CleaveWaveSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  dir: THREE.Vector3;
+  yaw: number;
+  power: number;
+  hitBoss: boolean;
+  hitEnemyIds: Set<string>;
+}
+
+interface ZoneSlot {
+  active: boolean;
+  kind: 'gravity' | 'sanctuary' | 'decoy';
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  power: number;
+  tickAccum: number;
+  hitBoss: boolean;
+}
+
+interface TetherSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+}
+
+interface DelayedSlamSlot {
+  active: boolean;
+  timer: number;
+  power: number;
+}
+
+const SPARK_POOL_SIZE = 128;
+const BURST_POOL_SIZE = 12;
+const SHOCKWAVE_POOL_SIZE = 8;
+const FIRE_LANCE_POOL_SIZE = 6;
+const CLEAVE_WAVE_POOL_SIZE = 4;
+const ZONE_POOL_SIZE = 4;
+const TETHER_POOL_SIZE = 4;
+const SLAM_POOL_SIZE = 4;
 
 /**
  * Builds a tapered anime crescent blade-arc geometry with UVs (u = arc 0..1, v = inner 0..outer 1).
@@ -188,145 +282,447 @@ function createStarburstMaterial(): THREE.ShaderMaterial {
   });
 }
 
-export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
-  const sparkMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const burstMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const shockwaveGroupRefs = useRef<Array<THREE.Group | null>>([]);
-
-  const sparksRef = useRef<SparkSlot[]>(
-    Array.from({ length: SPARK_POOL_SIZE }, () => ({
-      active: false,
-      life: 0,
-      maxLife: 0.28,
-      pos: new THREE.Vector3(),
-      vel: new THREE.Vector3(),
-      color: new THREE.Color('#67e8f9'),
-      scale: 1,
-      gravity: 18,
-    }))
-  );
-
-  const burstsRef = useRef<BurstSlot[]>(
-    Array.from({ length: BURST_POOL_SIZE }, () => ({
-      active: false,
-      life: 0,
-      maxLife: 0.22,
-      pos: new THREE.Vector3(),
-      color: new THREE.Color('#fef08a'),
-      maxScale: 1.8,
-    }))
-  );
-
-  const shockwavesRef = useRef<ShockwaveSlot[]>(
-    Array.from({ length: SHOCKWAVE_POOL_SIZE }, () => ({
-      active: false,
-      life: 0,
-      maxLife: 0.5,
-      pos: new THREE.Vector3(),
-      color: new THREE.Color('#fde047'),
-      maxRadius: 4.4,
-    }))
-  );
-
-  const {
-    sparkGeo,
-    burstGeo,
-    burstMaterials,
-    shockRingGeo,
-    shockDiscGeo,
-    shockPillarGeo,
-  } = useMemo(() => {
-    const sg = new THREE.OctahedronGeometry(0.08, 0);
-    sg.scale(0.38, 2.4, 0.38);
-    const bg = new THREE.PlaneGeometry(1.4, 1.4);
-    const bmats = Array.from({ length: BURST_POOL_SIZE }, () => createStarburstMaterial());
-    const srg = new THREE.RingGeometry(0.65, 1.0, 40);
-    const sdg = new THREE.CircleGeometry(0.95, 36);
-    const spg = new THREE.CylinderGeometry(0.18, 0.55, 2.6, 16, 1, true);
-    spg.translate(0, 1.3, 0);
-    return {
-      sparkGeo: sg,
-      burstGeo: bg,
-      burstMaterials: bmats,
-      shockRingGeo: srg,
-      shockDiscGeo: sdg,
-      shockPillarGeo: spg,
-    };
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      sparkGeo.dispose();
-      burstGeo.dispose();
-      for (const m of burstMaterials) m.dispose();
-      shockRingGeo.dispose();
-      shockDiscGeo.dispose();
-      shockPillarGeo.dispose();
-    };
-  }, [sparkGeo, burstGeo, burstMaterials, shockRingGeo, shockDiscGeo, shockPillarGeo]);
-
-  useImperativeHandle(ref, () => ({
-    spawnHitImpact(pos, dirX, dirZ, colorHex, isFinisher) {
-      const count = isFinisher ? 20 : 12;
-      let spawned = 0;
-      for (const slot of sparksRef.current) {
-        if (slot.active) continue;
-        slot.active = true;
-        slot.maxLife = isFinisher ? 0.38 : 0.28;
-        slot.life = slot.maxLife;
-        slot.gravity = 18;
-        slot.pos.set(pos.x, pos.y + 0.78 + (Math.random() - 0.5) * 0.45, pos.z);
-        const spread = (Math.random() - 0.5) * 2.4;
-        const speed = (isFinisher ? 11.5 : 8.2) + Math.random() * 5.0;
-        slot.vel.set(
-          (dirX + spread * 0.7) * speed,
-          3.2 + Math.random() * (isFinisher ? 5.8 : 3.8),
-          (dirZ + spread * 0.7) * speed
-        );
-        slot.color.set(spawned % 3 === 0 ? '#fef9c3' : colorHex);
-        slot.scale = isFinisher ? 1.55 : 1.1;
-        spawned++;
-        if (spawned >= count) break;
-      }
-
-      for (const burst of burstsRef.current) {
-        if (burst.active) continue;
-        burst.active = true;
-        burst.maxLife = isFinisher ? 0.30 : 0.22;
-        burst.life = burst.maxLife;
-        burst.pos.set(pos.x, pos.y + 0.88, pos.z);
-        burst.color.set(isFinisher ? '#fef08a' : colorHex);
-        burst.maxScale = isFinisher ? 2.8 : 1.9;
-        break;
-      }
+/** Incandescent crossed fire-lance ribbon shader (uv.y = 0 tail -> 1 white-hot spearhead). */
+function createFireLanceMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
     },
-
-    spawnSlashSpark(pos, velDirX, velDirY, velDirZ, colorHex = '#67e8f9') {
-      let spawned = 0;
-      for (const slot of sparksRef.current) {
-        if (slot.active) continue;
-        slot.active = true;
-        slot.maxLife = 0.22 + Math.random() * 0.14;
-        slot.life = slot.maxLife;
-        slot.gravity = 9;
-        slot.pos.set(
-          pos.x + (Math.random() - 0.5) * 0.14,
-          pos.y + (Math.random() - 0.5) * 0.14,
-          pos.z + (Math.random() - 0.5) * 0.14
-        );
-        slot.vel.set(
-          velDirX * 2.5 + (Math.random() - 0.5) * 3.4,
-          velDirY * 2.5 + 1.2 + Math.random() * 2.4,
-          velDirZ * 2.5 + (Math.random() - 0.5) * 3.4
-        );
-        slot.color.set(spawned === 0 ? '#fef9c3' : colorHex);
-        slot.scale = 0.72;
-        spawned++;
-        if (spawned >= 2) break;
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
-    },
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
 
-    spawnDeathShatter(pos) {
+      void main() {
+        float xDist = abs(vUv.x - 0.5) * 2.0;
+        float headTaper = smoothstep(1.0, 0.58, vUv.y);
+        float coreWidth = mix(0.28, 0.62, headTaper) * smoothstep(0.0, 0.25, vUv.y);
+        float radial = exp(-pow(xDist / max(coreWidth, 0.06), 2.0) * 3.0);
+        float ripple = 0.78 + 0.22 * sin(vUv.y * 22.0 - uTime * 34.0 + xDist * 4.0);
+        float tailFade = smoothstep(0.0, 0.72, vUv.y);
+        float tipFade = 1.0 - smoothstep(0.92, 1.0, vUv.y);
+        float alpha = clamp(radial * ripple * tailFade * tipFade * 1.4, 0.0, 1.0);
+        vec3 outerFlame = vec3(1.5, 0.36, 0.06);
+        vec3 innerCore = vec3(2.4, 1.95, 1.15);
+        vec3 col = mix(outerFlame, innerCore, pow(radial, 1.6) * smoothstep(0.35, 0.9, vUv.y));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** Swirling ground rune shader for Gravity Snare, Veil Sanctuary, and Mirage Decoy zones. */
+function createRuneZoneMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uColorOuter: { value: new THREE.Color('#7c3aed') },
+      uColorInner: { value: new THREE.Color('#e9d5ff') },
+      uSwirlSpeed: { value: 3.5 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uColorOuter;
+      uniform vec3 uColorInner;
+      uniform float uSwirlSpeed;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        float ang = atan(p.y, p.x);
+        float spiral = sin(ang * 5.0 + r * 12.0 - uTime * uSwirlSpeed) * 0.5 + 0.5;
+        float outerRing = exp(-pow((r - 0.86) * 14.0, 2.0));
+        float midRing = exp(-pow((r - 0.52) * 16.0, 2.0)) * (0.65 + 0.35 * sin(ang * 8.0 + uTime * 4.0));
+        float coreGlow = exp(-r * r * 6.5) * 0.7;
+        float edgeMask = 1.0 - smoothstep(0.88, 1.0, r);
+        float intensity = clamp((outerRing * 1.15 + midRing * 0.85 + spiral * 0.45 * (1.0 - r) + coreGlow) * edgeMask, 0.0, 1.8);
+        vec3 col = mix(uColorOuter, uColorInner, clamp(coreGlow + outerRing * 0.65, 0.0, 1.0)) * 1.5;
+        gl_FragColor = vec4(col, clamp(intensity * uOpacity, 0.0, 1.0));
+      }
+    `,
+  });
+}
+
+/** Energy beam shader for Hook Tether & Mirage Decoy hologram flares. */
+function createTetherBeamMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uColor: { value: new THREE.Color('#38bdf8') },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+
+      void main() {
+        float edge = abs(vUv.x - 0.5) * 2.0;
+        float core = exp(-edge * edge * 7.5);
+        float pulse = 0.7 + 0.3 * sin(vUv.y * 28.0 - uTime * 36.0);
+        float ends = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
+        float alpha = clamp(core * pulse * ends * uOpacity, 0.0, 1.0);
+        vec3 col = mix(uColor, vec3(1.0), pow(core, 2.0)) * 1.8;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
+  (
+    {
+      enemiesRef,
+      playerPosRef,
+      shieldActive = false,
+      windstepActive = false,
+      onDamageNumber,
+      onHitBossAt,
+    },
+    ref
+  ) => {
+    const { camera } = useThree();
+    const cameraRef = useRef(camera);
+    cameraRef.current = camera;
+
+    const enemiesLatestRef = useRef(enemiesRef);
+    enemiesLatestRef.current = enemiesRef;
+    const onDamageLatestRef = useRef(onDamageNumber);
+    onDamageLatestRef.current = onDamageNumber;
+    const onHitBossLatestRef = useRef(onHitBossAt);
+    onHitBossLatestRef.current = onHitBossAt;
+
+    const sparkMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const burstMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const shockwaveGroupRefs = useRef<Array<THREE.Group | null>>([]);
+    const lanceGroupRefs = useRef<Array<THREE.Group | null>>([]);
+    const cleaveMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const zoneGroupRefs = useRef<Array<THREE.Group | null>>([]);
+    const tetherMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const auraGroupRef = useRef<THREE.Group | null>(null);
+    const shieldRing1Ref = useRef<THREE.Mesh | null>(null);
+    const shieldRing2Ref = useRef<THREE.Mesh | null>(null);
+    const windRingRef = useRef<THREE.Mesh | null>(null);
+
+    const sparksRef = useRef<SparkSlot[]>(
+      Array.from({ length: SPARK_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 0.28,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        color: new THREE.Color('#67e8f9'),
+        scale: 1,
+        gravity: 18,
+      }))
+    );
+
+    const burstsRef = useRef<BurstSlot[]>(
+      Array.from({ length: BURST_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 0.22,
+        pos: new THREE.Vector3(),
+        color: new THREE.Color('#fef08a'),
+        maxScale: 1.8,
+      }))
+    );
+
+    const shockwavesRef = useRef<ShockwaveSlot[]>(
+      Array.from({ length: SHOCKWAVE_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 0.5,
+        pos: new THREE.Vector3(),
+        color: new THREE.Color('#fde047'),
+        maxRadius: 4.4,
+      }))
+    );
+
+    const fireLancesRef = useRef<FireLanceSlot[]>(
+      Array.from({ length: FIRE_LANCE_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 1.35,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        power: 38,
+        trailAccum: 0,
+      }))
+    );
+
+    const cleaveWavesRef = useRef<CleaveWaveSlot[]>(
+      Array.from({ length: CLEAVE_WAVE_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 0.44,
+        pos: new THREE.Vector3(),
+        dir: new THREE.Vector3(0, 0, 1),
+        yaw: 0,
+        power: 44,
+        hitBoss: false,
+        hitEnemyIds: new Set<string>(),
+      }))
+    );
+
+    const zonesRef = useRef<ZoneSlot[]>(
+      Array.from({ length: ZONE_POOL_SIZE }, () => ({
+        active: false,
+        kind: 'gravity',
+        life: 0,
+        maxLife: 3.2,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        power: 0,
+        tickAccum: 0,
+        hitBoss: false,
+      }))
+    );
+
+    const tethersRef = useRef<TetherSlot[]>(
+      Array.from({ length: TETHER_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 0.28,
+        start: new THREE.Vector3(),
+        end: new THREE.Vector3(),
+      }))
+    );
+
+    const slamsRef = useRef<DelayedSlamSlot[]>(
+      Array.from({ length: SLAM_POOL_SIZE }, () => ({
+        active: false,
+        timer: 0,
+        power: 36,
+      }))
+    );
+
+    const {
+      sparkGeo,
+      burstGeo,
+      burstMaterials,
+      shockRingGeo,
+      shockDiscGeo,
+      shockFlareGeo,
+      lancePlaneGeo,
+      lanceMaterial,
+      cleaveGeo,
+      cleaveMaterials,
+      zoneGeo,
+      zoneMaterials,
+      decoyHologramGeo,
+      tetherGeo,
+      tetherMaterials,
+      auraRingGeo,
+    } = useMemo(() => {
+      const sg = new THREE.OctahedronGeometry(0.08, 0);
+      sg.scale(0.38, 2.4, 0.38);
+      const bg = new THREE.PlaneGeometry(1.4, 1.4);
+      const bmats = Array.from({ length: BURST_POOL_SIZE }, () => createStarburstMaterial());
+      const srg = new THREE.RingGeometry(0.65, 1.0, 40);
+      const sdg = new THREE.CircleGeometry(0.95, 36);
+      const sfg = new THREE.PlaneGeometry(1.3, 2.7);
+      sfg.translate(0, 1.35, 0);
+
+      const lpg = new THREE.PlaneGeometry(0.75, 2.8);
+      const lm = createFireLanceMaterial();
+
+      const cg = createCrescentArcGeometry(0.7, 2.1, Math.PI * 0.9, 36);
+      const cmats = Array.from({ length: CLEAVE_WAVE_POOL_SIZE }, () => {
+        const m = createAnimeSlashMaterial();
+        m.uniforms.uColorCore.value.set('#fef08a');
+        m.uniforms.uColorEdge.value.set('#dc2626');
+        return m;
+      });
+
+      const zg = new THREE.PlaneGeometry(12, 12);
+      const zmats = Array.from({ length: ZONE_POOL_SIZE }, () => createRuneZoneMaterial());
+      const dhg = new THREE.PlaneGeometry(1.2, 2.2);
+      dhg.translate(0, 1.15, 0);
+
+      const tg = new THREE.PlaneGeometry(0.55, 1.0);
+      const tmats = Array.from({ length: TETHER_POOL_SIZE }, () => createTetherBeamMaterial());
+
+      const arg = new THREE.RingGeometry(0.92, 1.06, 40);
+
+      return {
+        sparkGeo: sg,
+        burstGeo: bg,
+        burstMaterials: bmats,
+        shockRingGeo: srg,
+        shockDiscGeo: sdg,
+        shockFlareGeo: sfg,
+        lancePlaneGeo: lpg,
+        lanceMaterial: lm,
+        cleaveGeo: cg,
+        cleaveMaterials: cmats,
+        zoneGeo: zg,
+        zoneMaterials: zmats,
+        decoyHologramGeo: dhg,
+        tetherGeo: tg,
+        tetherMaterials: tmats,
+        auraRingGeo: arg,
+      };
+    }, []);
+
+    useEffect(() => {
+      return () => {
+        sparkGeo.dispose();
+        burstGeo.dispose();
+        for (const m of burstMaterials) m.dispose();
+        shockRingGeo.dispose();
+        shockDiscGeo.dispose();
+        shockFlareGeo.dispose();
+        lancePlaneGeo.dispose();
+        lanceMaterial.dispose();
+        cleaveGeo.dispose();
+        for (const m of cleaveMaterials) m.dispose();
+        zoneGeo.dispose();
+        for (const m of zoneMaterials) m.dispose();
+        decoyHologramGeo.dispose();
+        tetherGeo.dispose();
+        for (const m of tetherMaterials) m.dispose();
+        auraRingGeo.dispose();
+      };
+    }, [
+      sparkGeo,
+      burstGeo,
+      burstMaterials,
+      shockRingGeo,
+      shockDiscGeo,
+      shockFlareGeo,
+      lancePlaneGeo,
+      lanceMaterial,
+      cleaveGeo,
+      cleaveMaterials,
+      zoneGeo,
+      zoneMaterials,
+      decoyHologramGeo,
+      tetherGeo,
+      tetherMaterials,
+      auraRingGeo,
+    ]);
+
+    const tempLook = useRef(new THREE.Vector3());
+    const projVecRef = useRef(new THREE.Vector3());
+    const tempUp = useRef(new THREE.Vector3(0, 1, 0));
+    const tempDir = useRef(new THREE.Vector3());
+    const tempQuat = useRef(new THREE.Quaternion());
+    const windTrailAccumRef = useRef(0);
+
+    const emitHitImpact = useCallback(
+      (pos: Vec3, dirX: number, dirZ: number, colorHex: string, isFinisher: boolean) => {
+        const count = isFinisher ? 22 : 12;
+        let spawned = 0;
+        for (const slot of sparksRef.current) {
+          if (slot.active) continue;
+          slot.active = true;
+          slot.maxLife = isFinisher ? 0.42 : 0.28;
+          slot.life = slot.maxLife;
+          slot.gravity = 18;
+          slot.pos.set(pos.x, pos.y + 0.78 + (Math.random() - 0.5) * 0.45, pos.z);
+          const spread = (Math.random() - 0.5) * 2.4;
+          const speed = (isFinisher ? 12.2 : 8.2) + Math.random() * 5.2;
+          slot.vel.set(
+            (dirX + spread * 0.7) * speed,
+            3.2 + Math.random() * (isFinisher ? 6.2 : 3.8),
+            (dirZ + spread * 0.7) * speed
+          );
+          slot.color.set(spawned % 3 === 0 ? '#fef9c3' : colorHex);
+          slot.scale = isFinisher ? 1.55 : 1.1;
+          spawned++;
+          if (spawned >= count) break;
+        }
+
+        for (const burst of burstsRef.current) {
+          if (burst.active) continue;
+          burst.active = true;
+          burst.maxLife = isFinisher ? 0.32 : 0.22;
+          burst.life = burst.maxLife;
+          burst.pos.set(pos.x, pos.y + 0.9, pos.z);
+          burst.color.set(isFinisher ? '#fef08a' : colorHex);
+          burst.maxScale = isFinisher ? 3.1 : 1.9;
+          break;
+        }
+      },
+      []
+    );
+
+    const emitSlashSpark = useCallback(
+      (
+        pos: Vec3,
+        velDirX: number,
+        velDirY: number,
+        velDirZ: number,
+        colorHex = '#67e8f9',
+        count = 2
+      ) => {
+        let spawned = 0;
+        for (const slot of sparksRef.current) {
+          if (slot.active) continue;
+          slot.active = true;
+          slot.maxLife = 0.24 + Math.random() * 0.16;
+          slot.life = slot.maxLife;
+          slot.gravity = 8.5;
+          slot.pos.set(
+            pos.x + (Math.random() - 0.5) * 0.18,
+            pos.y + (Math.random() - 0.5) * 0.18,
+            pos.z + (Math.random() - 0.5) * 0.18
+          );
+          slot.vel.set(
+            velDirX * 2.4 + (Math.random() - 0.5) * 3.4,
+            velDirY * 2.4 + 1.2 + Math.random() * 2.4,
+            velDirZ * 2.4 + (Math.random() - 0.5) * 3.4
+          );
+          slot.color.set(spawned === 0 ? '#fef9c3' : colorHex);
+          slot.scale = 0.76;
+          spawned++;
+          if (spawned >= count) break;
+        }
+      },
+      []
+    );
+
+    const emitDeathShatter = useCallback((pos: Vec3) => {
       let spawned = 0;
       for (const slot of sparksRef.current) {
         if (slot.active) continue;
@@ -334,7 +730,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
         slot.maxLife = 0.52 + Math.random() * 0.26;
         slot.life = slot.maxLife;
         const isDarkAsh = spawned % 3 === 0;
-        slot.gravity = isDarkAsh ? 14 : -4.5; // luminous soul embers float upward!
+        slot.gravity = isDarkAsh ? 14 : -4.5;
         slot.pos.set(
           pos.x + (Math.random() - 0.5) * 0.75,
           pos.y + 0.25 + Math.random() * 1.15,
@@ -363,221 +759,1121 @@ export const CombatVFX = forwardRef<CombatVFXHandle>((_, ref) => {
         burst.maxScale = 2.6;
         break;
       }
-    },
+    }, []);
 
-    spawnFinisherShockwave(pos) {
+    const emitShockwave = useCallback((pos: Vec3, colorHex = '#fde047', maxRadius = 4.6) => {
       for (const sw of shockwavesRef.current) {
         if (sw.active) continue;
         sw.active = true;
-        sw.maxLife = 0.5;
+        sw.maxLife = 0.48;
         sw.life = sw.maxLife;
-        sw.pos.set(pos.x, getGroundHeight(pos.x, pos.z) + 0.08, pos.z);
-        sw.color.set('#fde047');
-        sw.maxRadius = 4.6;
-        break;
-      }
-    },
-
-    spawnShockwave(pos, colorHex = '#fde047', maxRadius = 4.6) {
-      for (const sw of shockwavesRef.current) {
-        if (sw.active) continue;
-        sw.active = true;
-        sw.maxLife = 0.45;
-        sw.life = sw.maxLife;
-        sw.pos.set(pos.x, getGroundHeight(pos.x, pos.z) + 0.08, pos.z);
+        sw.pos.set(pos.x, getGroundHeight(pos.x, pos.z) + 0.09, pos.z);
         sw.color.set(colorHex);
         sw.maxRadius = maxRadius;
         break;
       }
-    },
-  }));
+    }, []);
 
-  const tempLook = useRef(new THREE.Vector3());
+    const emitDamagePopup = useCallback((pos: Vec3, amount: number, isFinisher: boolean) => {
+      const cb = onDamageLatestRef.current;
+      if (!cb) return;
+      projVecRef.current.set(pos.x, pos.y + 1.55, pos.z).project(cameraRef.current);
+      if (projVecRef.current.z < 1) {
+        cb({
+          x: (projVecRef.current.x * 0.5 + 0.5) * 100,
+          y: (-projVecRef.current.y * 0.5 + 0.5) * 100,
+          amount,
+          isFinisher,
+          comboStep: isFinisher ? 4 : 1,
+        });
+      }
+    }, []);
 
-  useFrame(({ camera }, delta) => {
-    const dt = Math.min(delta, 0.05);
-
-    // Update pooled sparks & soul-shatter shards
-    for (let i = 0; i < SPARK_POOL_SIZE; i++) {
-      const slot = sparksRef.current[i];
-      const mesh = sparkMeshRefs.current[i];
-      if (!mesh) continue;
-      if (!slot.active) {
-        mesh.visible = false;
-        continue;
-      }
-      slot.life -= dt;
-      if (slot.life <= 0) {
-        slot.active = false;
-        mesh.visible = false;
-        continue;
-      }
-      slot.vel.y -= slot.gravity * dt;
-      slot.pos.addScaledVector(slot.vel, dt);
-      const t = slot.life / slot.maxLife;
-      mesh.visible = true;
-      mesh.position.copy(slot.pos);
-      tempLook.current.copy(slot.pos).add(slot.vel);
-      mesh.lookAt(tempLook.current);
-      mesh.rotateX(Math.PI / 2);
-      mesh.scale.setScalar(slot.scale * (0.4 + 0.85 * t));
-      const mat = mesh.material as THREE.MeshBasicMaterial;
-      mat.color.copy(slot.color);
-      mat.opacity = Math.min(1, t * 1.45);
-    }
-
-    // Update pooled starburst hit flashes
-    for (let i = 0; i < BURST_POOL_SIZE; i++) {
-      const burst = burstsRef.current[i];
-      const mesh = burstMeshRefs.current[i];
-      if (!mesh) continue;
-      if (!burst.active) {
-        mesh.visible = false;
-        continue;
-      }
-      burst.life -= dt;
-      if (burst.life <= 0) {
-        burst.active = false;
-        mesh.visible = false;
-        continue;
-      }
-      const p = 1 - burst.life / burst.maxLife;
-      mesh.visible = true;
-      mesh.position.copy(burst.pos);
-      mesh.lookAt(camera.position);
-      mesh.scale.setScalar(0.5 + p * burst.maxScale);
-      const mat = burstMaterials[i];
-      mat.uniforms.uColor.value.copy(burst.color);
-      mat.uniforms.uOpacity.value = Math.max(0, 1.0 - p);
-    }
-
-    // Update pooled ground shockwaves
-    for (let i = 0; i < SHOCKWAVE_POOL_SIZE; i++) {
-      const sw = shockwavesRef.current[i];
-      const group = shockwaveGroupRefs.current[i];
-      if (!group) continue;
-      if (!sw.active) {
-        group.visible = false;
-        continue;
-      }
-      sw.life -= dt;
-      if (sw.life <= 0) {
-        sw.active = false;
-        group.visible = false;
-        continue;
-      }
-      const p = 1 - sw.life / sw.maxLife;
-      group.visible = true;
-      group.position.copy(sw.pos);
-
-      const ringMesh = group.children[0] as THREE.Mesh | undefined;
-      const discMesh = group.children[1] as THREE.Mesh | undefined;
-      const pillarMesh = group.children[2] as THREE.Mesh | undefined;
-
-      if (ringMesh) {
-        const s = 0.6 + p * sw.maxRadius;
-        ringMesh.scale.set(s, s, 1);
-        const rm = ringMesh.material as THREE.MeshBasicMaterial;
-        rm.color.copy(sw.color);
-        rm.opacity = (1 - p) * 0.92;
-      }
-      if (discMesh) {
-        const s = 0.4 + p * (sw.maxRadius * 0.72);
-        discMesh.scale.set(s, s, 1);
-        const dm = discMesh.material as THREE.MeshBasicMaterial;
-        dm.color.copy(sw.color);
-        dm.opacity = (1 - p) * 0.34;
-      }
-      if (pillarMesh) {
-        const ps = 1 - p * 0.65;
-        pillarMesh.scale.set(0.7 + p * 1.4, 0.4 + (1 - p) * 1.1, 0.7 + p * 1.4);
-        (pillarMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(
-          0,
-          (1 - p * 1.35) * 0.55 * ps
+    const damageEnemy = useCallback(
+      (
+        enemy: EnemyDomainState,
+        rawDamage: number,
+        dirX: number,
+        dirZ: number,
+        knockback: number,
+        colorHex: string,
+        isFinisher: boolean
+      ) => {
+        const dmg = Math.max(1, Math.round(rawDamage));
+        const res = applyEnemyDamage(
+          enemy,
+          dmg,
+          dirX,
+          dirZ,
+          knockback,
+          isFinisher ? 0.34 : 0.24
         );
+        if (!res.damaged) return;
+        emitHitImpact(enemy.position, dirX, dirZ, colorHex, isFinisher);
+        if (res.killed) {
+          emitDeathShatter(enemy.position);
+        }
+        emitDamagePopup(enemy.position, dmg, isFinisher);
+      },
+      [emitHitImpact, emitDeathShatter, emitDamagePopup]
+    );
+
+    const damageRadiusAt = useCallback(
+      (
+        center: Vec3,
+        radius: number,
+        damage: number,
+        knockback: number,
+        colorHex: string,
+        label: string,
+        isCrit: boolean
+      ) => {
+        const enemies = enemiesLatestRef.current?.current;
+        if (enemies) {
+          for (const enemy of enemies) {
+            if (!enemy.alive || enemy.hp <= 0) continue;
+            const hitbox = getEnemyHitboxRadius(enemy.species);
+            const dx = enemy.position.x - center.x;
+            const dz = enemy.position.z - center.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist <= radius + hitbox) {
+              const inv = dist > 0.001 ? 1 / dist : 0;
+              const nx = dist > 0.001 ? dx * inv : 0;
+              const nz = dist > 0.001 ? dz * inv : 1;
+              damageEnemy(enemy, damage, nx, nz, knockback, colorHex, isCrit);
+            }
+          }
+        }
+        onHitBossLatestRef.current?.(center, radius + 1.2, Math.round(damage), label, isCrit);
+      },
+      [damageEnemy]
+    );
+
+    const findBestTargetInCone = useCallback(
+      (origin: Vec3, fwdX: number, fwdZ: number, maxRange: number, minCos: number) => {
+        const enemies = enemiesLatestRef.current?.current;
+        if (!enemies) return null;
+        let best: EnemyDomainState | null = null;
+        let bestScore = Infinity;
+        for (const enemy of enemies) {
+          if (!enemy.alive || enemy.hp <= 0) continue;
+          const dx = enemy.position.x - origin.x;
+          const dz = enemy.position.z - origin.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.2 || dist > maxRange) continue;
+          const cos = (dx * fwdX + dz * fwdZ) / dist;
+          if (cos < minCos) continue;
+          const score = dist * (1.35 - cos * 0.45);
+          if (score < bestScore) {
+            bestScore = score;
+            best = enemy;
+          }
+        }
+        return best;
+      },
+      []
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        spawnHitImpact: emitHitImpact,
+        spawnSlashSpark(pos, velDirX, velDirY, velDirZ, colorHex = '#67e8f9') {
+          emitSlashSpark(pos, velDirX, velDirY, velDirZ, colorHex, 2);
+        },
+        spawnDeathShatter: emitDeathShatter,
+        spawnFinisherShockwave(pos) {
+          emitShockwave(pos, '#fde047', 4.6);
+        },
+        spawnShockwave: emitShockwave,
+
+        castIgnisBolt(origin, yaw, power, searingMult = 1) {
+          playSpellCastSound('fire');
+          const fwdX = Math.sin(yaw);
+          const fwdZ = Math.cos(yaw);
+          const lockedTarget = findBestTargetInCone(origin, fwdX, fwdZ, 30, 0.74);
+
+          const startPos = new THREE.Vector3(
+            origin.x + fwdX * 0.9,
+            origin.y + 1.18,
+            origin.z + fwdZ * 0.9
+          );
+
+          let dirX = fwdX;
+          let dirY = -0.02;
+          let dirZ = fwdZ;
+          if (lockedTarget) {
+            const tx = lockedTarget.position.x - startPos.x;
+            const ty = lockedTarget.position.y + 0.95 - startPos.y;
+            const tz = lockedTarget.position.z - startPos.z;
+            const len = Math.hypot(tx, ty, tz) || 1;
+            dirX = tx / len;
+            dirY = ty / len;
+            dirZ = tz / len;
+          }
+
+          emitShockwave(origin, '#f97316', 2.4);
+          emitSlashSpark(startPos, -dirX, 0.6, -dirZ, '#fef08a', 6);
+
+          for (const slot of fireLancesRef.current) {
+            if (slot.active) continue;
+            slot.active = true;
+            slot.maxLife = 1.35;
+            slot.life = slot.maxLife;
+            slot.pos.copy(startPos);
+            slot.vel.set(dirX * 34, dirY * 34, dirZ * 34);
+            slot.power = Math.round(power * searingMult);
+            slot.trailAccum = 0;
+            break;
+          }
+        },
+
+        castCrimsonCleave(origin, yaw, power, searingMult = 1) {
+          playSpellCastSound('slash');
+          const fwdX = Math.sin(yaw);
+          const fwdZ = Math.cos(yaw);
+          emitShockwave(origin, '#dc2626', 3.1);
+
+          for (const wave of cleaveWavesRef.current) {
+            if (wave.active) continue;
+            wave.active = true;
+            wave.maxLife = 0.44;
+            wave.life = wave.maxLife;
+            wave.pos.set(origin.x + fwdX * 1.1, origin.y + 1.05, origin.z + fwdZ * 1.1);
+            wave.dir.set(fwdX, 0, fwdZ);
+            wave.yaw = yaw;
+            wave.power = Math.round(power * searingMult);
+            wave.hitBoss = false;
+            wave.hitEnemyIds.clear();
+            break;
+          }
+        },
+
+        castBlazeNova(origin, power, searingMult = 1) {
+          playSpellExplosionSound(1.3);
+          const finalDmg = Math.round(power * searingMult);
+          emitShockwave(origin, '#f43f5e', 8.2);
+          emitShockwave(origin, '#fde047', 5.4);
+          emitHitImpact(origin, 0, 1, '#fb7185', true);
+
+          for (let k = 0; k < 28; k++) {
+            const ang = (k / 28) * Math.PI * 2;
+            emitSlashSpark(
+              { x: origin.x, y: origin.y + 0.9, z: origin.z },
+              Math.cos(ang) * 4.5,
+              1.6 + Math.random() * 2.2,
+              Math.sin(ang) * 4.5,
+              k % 2 === 0 ? '#f43f5e' : '#fbbf24',
+              1
+            );
+          }
+          damageRadiusAt(origin, 7.8, finalDmg, 11.5, '#f43f5e', 'Blaze Nova', true);
+        },
+
+        castTitanSurge(origin, yaw, power, searingMult = 1) {
+          playSpellCastSound('dash');
+          const fwdX = Math.sin(yaw);
+          const fwdZ = Math.cos(yaw);
+          emitShockwave(origin, '#ea580c', 3.0);
+          emitSlashSpark(
+            { x: origin.x, y: origin.y + 0.9, z: origin.z },
+            -fwdX * 3.5,
+            1.4,
+            -fwdZ * 3.5,
+            '#fdba74',
+            10
+          );
+
+          for (const slam of slamsRef.current) {
+            if (slam.active) continue;
+            slam.active = true;
+            slam.timer = 0.22;
+            slam.power = Math.round(power * searingMult);
+            break;
+          }
+        },
+
+        castSearingBrand(origin, yaw, power) {
+          playSpellCastSound('fire');
+          const fwdX = Math.sin(yaw);
+          const fwdZ = Math.cos(yaw);
+          emitShockwave(origin, '#f59e0b', 4.8);
+
+          const enemies = enemiesLatestRef.current?.current;
+          if (enemies) {
+            for (const enemy of enemies) {
+              if (!enemy.alive || enemy.hp <= 0) continue;
+              const dx = enemy.position.x - origin.x;
+              const dz = enemy.position.z - origin.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist > 11.5 || dist < 0.01) continue;
+              const cos = (dx * fwdX + dz * fwdZ) / dist;
+              if (cos > 0.35) {
+                emitShockwave(enemy.position, '#f59e0b', 2.4);
+                damageEnemy(enemy, power, dx / dist, dz / dist, 3.0, '#fde047', false);
+              }
+            }
+          }
+          onHitBossLatestRef.current?.(origin, 11.5, Math.round(power), 'Searing Brand', false);
+        },
+
+        castGravitySnare(origin, yaw, power) {
+          playSpellCastSound('gravity');
+          const fwdX = Math.sin(yaw);
+          const fwdZ = Math.cos(yaw);
+          const target = findBestTargetInCone(origin, fwdX, fwdZ, 12, 0.45);
+          const gx = target ? target.position.x : origin.x + fwdX * 5.2;
+          const gz = target ? target.position.z : origin.z + fwdZ * 5.2;
+          const gy = getGroundHeight(gx, gz) + 0.12;
+          const gPos = { x: gx, y: gy, z: gz };
+          emitShockwave(gPos, '#7c3aed', 5.5);
+
+          for (const z of zonesRef.current) {
+            if (z.active) continue;
+            z.active = true;
+            z.kind = 'gravity';
+            z.maxLife = 3.2;
+            z.life = z.maxLife;
+            z.pos.set(gx, gy, gz);
+            z.vel.set(0, 0, 0);
+            z.power = power;
+            z.tickAccum = 0;
+            z.hitBoss = false;
+            break;
+          }
+        },
+
+        castHookTether(origin, yaw, power) {
+          playSpellCastSound('dash');
+          const fwdX = Math.sin(yaw);
+          const fwdZ = Math.cos(yaw);
+          const target = findBestTargetInCone(origin, fwdX, fwdZ, 17, 0.55);
+
+          const startPos = { x: origin.x + fwdX * 0.7, y: origin.y + 1.15, z: origin.z + fwdZ * 0.7 };
+          const endPos = target
+            ? { x: target.position.x, y: target.position.y + 0.9, z: target.position.z }
+            : { x: origin.x + fwdX * 12, y: origin.y + 1.0, z: origin.z + fwdZ * 12 };
+
+          for (const t of tethersRef.current) {
+            if (t.active) continue;
+            t.active = true;
+            t.maxLife = 0.28;
+            t.life = t.maxLife;
+            t.start.set(startPos.x, startPos.y, startPos.z);
+            t.end.set(endPos.x, endPos.y, endPos.z);
+            break;
+          }
+
+          if (target) {
+            const pullX = origin.x + fwdX * 1.9;
+            const pullZ = origin.z + fwdZ * 1.9;
+            target.position.x = THREE.MathUtils.lerp(target.position.x, pullX, 0.85);
+            target.position.z = THREE.MathUtils.lerp(target.position.z, pullZ, 0.85);
+            target.position.y = getGroundHeight(target.position.x, target.position.z);
+            emitShockwave(target.position, '#38bdf8', 2.8);
+            damageEnemy(target, power, -fwdX, -fwdZ, 1.0, '#38bdf8', false);
+          } else {
+            emitShockwave(endPos, '#38bdf8', 2.2);
+            onHitBossLatestRef.current?.(origin, 14, Math.round(power), 'Hook Tether', false);
+          }
+        },
+
+        castMendPulse(origin) {
+          playSpellCastSound('heal');
+          emitShockwave(origin, '#10b981', 4.4);
+          emitHitImpact(origin, 0, 1, '#6ee7b7', false);
+          for (let k = 0; k < 18; k++) {
+            const ang = (k / 18) * Math.PI * 2;
+            emitSlashSpark(
+              {
+                x: origin.x + Math.cos(ang) * 0.95,
+                y: origin.y + 0.35,
+                z: origin.z + Math.sin(ang) * 0.95,
+              },
+              Math.cos(ang) * 0.4,
+              2.6 + Math.random() * 1.6,
+              Math.sin(ang) * 0.4,
+              '#6ee7b7',
+              1
+            );
+          }
+        },
+
+        castSanctuaryDome(origin, durationSec = 8) {
+          playSpellCastSound('shield');
+          const gy = getGroundHeight(origin.x, origin.z) + 0.1;
+          emitShockwave(origin, '#6366f1', 5.8);
+          for (const z of zonesRef.current) {
+            if (z.active) continue;
+            z.active = true;
+            z.kind = 'sanctuary';
+            z.maxLife = durationSec;
+            z.life = durationSec;
+            z.pos.set(origin.x, gy, origin.z);
+            z.vel.set(0, 0, 0);
+            z.power = 0;
+            z.tickAccum = 0;
+            z.hitBoss = false;
+            break;
+          }
+        },
+
+        castMirageDecoy(origin, yaw, durationSec = 5.5) {
+          playSpellCastSound('dash');
+          const fwdX = Math.sin(yaw);
+          const fwdZ = Math.cos(yaw);
+          const gy = getGroundHeight(origin.x, origin.z) + 0.1;
+          emitShockwave(origin, '#d946ef', 2.8);
+          for (const z of zonesRef.current) {
+            if (z.active) continue;
+            z.active = true;
+            z.kind = 'decoy';
+            z.maxLife = durationSec;
+            z.life = durationSec;
+            z.pos.set(origin.x + fwdX * 1.2, gy, origin.z + fwdZ * 1.2);
+            z.vel.set(fwdX * 3.8, 0, fwdZ * 3.8);
+            z.power = 0;
+            z.tickAccum = 0;
+            z.hitBoss = false;
+            break;
+          }
+        },
+
+        castPulseWave(origin, radius, power, knockback, colorHex, sound = 'shield') {
+          playSpellCastSound(sound);
+          emitShockwave(origin, colorHex, radius);
+          emitHitImpact(origin, 0, 1, colorHex, power > 0);
+          if (power > 0 || knockback > 0) {
+            damageRadiusAt(origin, radius, power, knockback, colorHex, 'Spell Counter', false);
+          }
+        },
+      }),
+      [
+        emitHitImpact,
+        emitSlashSpark,
+        emitDeathShatter,
+        emitShockwave,
+        damageEnemy,
+        damageRadiusAt,
+        findBestTargetInCone,
+      ]
+    );
+
+    useFrame(({ camera: activeCam, clock }, delta) => {
+      cameraRef.current = activeCam;
+      const dt = Math.min(delta, 0.05);
+      const tNow = clock.elapsedTime;
+      lanceMaterial.uniforms.uTime.value = tNow;
+
+      // Update pooled sparks
+      for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+        const slot = sparksRef.current[i];
+        const mesh = sparkMeshRefs.current[i];
+        if (!mesh) continue;
+        if (!slot.active) {
+          mesh.visible = false;
+          continue;
+        }
+        slot.life -= dt;
+        if (slot.life <= 0) {
+          slot.active = false;
+          mesh.visible = false;
+          continue;
+        }
+        slot.vel.y -= slot.gravity * dt;
+        slot.pos.addScaledVector(slot.vel, dt);
+        const t = slot.life / slot.maxLife;
+        mesh.visible = true;
+        mesh.position.copy(slot.pos);
+        tempLook.current.copy(slot.pos).add(slot.vel);
+        mesh.lookAt(tempLook.current);
+        mesh.rotateX(Math.PI / 2);
+        mesh.scale.setScalar(slot.scale * (0.4 + 0.85 * t));
+        const mat = mesh.material as THREE.MeshBasicMaterial;
+        mat.color.copy(slot.color);
+        mat.opacity = Math.min(1, t * 1.45);
       }
-    }
-  });
 
-  return (
-    <group>
-      {Array.from({ length: SPARK_POOL_SIZE }).map((_, i) => (
-        <mesh
-          key={`spark-${i}`}
-          ref={(el) => {
-            sparkMeshRefs.current[i] = el;
-          }}
-          geometry={sparkGeo}
-          visible={false}
-        >
-          <meshBasicMaterial
-            color="#67e8f9"
-            toneMapped={false}
-            transparent
-            opacity={0.95}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
+      // Update pooled starburst hit flashes
+      for (let i = 0; i < BURST_POOL_SIZE; i++) {
+        const burst = burstsRef.current[i];
+        const mesh = burstMeshRefs.current[i];
+        if (!mesh) continue;
+        if (!burst.active) {
+          mesh.visible = false;
+          continue;
+        }
+        burst.life -= dt;
+        if (burst.life <= 0) {
+          burst.active = false;
+          mesh.visible = false;
+          continue;
+        }
+        const p = 1 - burst.life / burst.maxLife;
+        mesh.visible = true;
+        mesh.position.copy(burst.pos);
+        mesh.lookAt(activeCam.position);
+        mesh.scale.setScalar(0.5 + p * burst.maxScale);
+        const mat = burstMaterials[i];
+        mat.uniforms.uColor.value.copy(burst.color);
+        mat.uniforms.uOpacity.value = Math.max(0, 1.0 - p);
+      }
+
+      // Update pooled ground shockwaves (Ring + Disc + Crossed Vertical Shader Flare)
+      for (let i = 0; i < SHOCKWAVE_POOL_SIZE; i++) {
+        const sw = shockwavesRef.current[i];
+        const group = shockwaveGroupRefs.current[i];
+        if (!group) continue;
+        if (!sw.active) {
+          group.visible = false;
+          continue;
+        }
+        sw.life -= dt;
+        if (sw.life <= 0) {
+          sw.active = false;
+          group.visible = false;
+          continue;
+        }
+        const p = 1 - sw.life / sw.maxLife;
+        group.visible = true;
+        group.position.copy(sw.pos);
+
+        const ringMesh = group.children[0] as THREE.Mesh | undefined;
+        const discMesh = group.children[1] as THREE.Mesh | undefined;
+        const flareA = group.children[2] as THREE.Mesh | undefined;
+        const flareB = group.children[3] as THREE.Mesh | undefined;
+
+        if (ringMesh) {
+          const s = 0.6 + p * sw.maxRadius;
+          ringMesh.scale.set(s, s, 1);
+          const rm = ringMesh.material as THREE.MeshBasicMaterial;
+          rm.color.copy(sw.color);
+          rm.opacity = (1 - p) * 0.92;
+        }
+        if (discMesh) {
+          const s = 0.4 + p * (sw.maxRadius * 0.72);
+          discMesh.scale.set(s, s, 1);
+          const dm = discMesh.material as THREE.MeshBasicMaterial;
+          dm.color.copy(sw.color);
+          dm.opacity = (1 - p) * 0.34;
+        }
+        const flareOpacity = Math.max(0, (1 - p * 1.35) * 0.52);
+        const flareScaleXZ = 0.65 + p * 1.45;
+        const flareScaleY = 0.4 + (1 - p) * 1.1;
+        for (const fm of [flareA, flareB]) {
+          if (!fm) continue;
+          fm.scale.set(flareScaleXZ, flareScaleY, flareScaleXZ);
+          (fm.material as THREE.MeshBasicMaterial).color.copy(sw.color);
+          (fm.material as THREE.MeshBasicMaterial).opacity = flareOpacity;
+        }
+      }
+
+      // Update pooled Ignis Bolt Fire Lances
+      const enemies = enemiesLatestRef.current?.current;
+      for (let i = 0; i < FIRE_LANCE_POOL_SIZE; i++) {
+        const slot = fireLancesRef.current[i];
+        const grp = lanceGroupRefs.current[i];
+        if (!grp) continue;
+        if (!slot.active) {
+          grp.visible = false;
+          continue;
+        }
+
+        slot.life -= dt;
+        slot.pos.addScaledVector(slot.vel, dt);
+        slot.trailAccum += dt;
+        if (slot.trailAccum >= 0.022) {
+          slot.trailAccum = 0;
+          emitSlashSpark(
+            slot.pos,
+            -slot.vel.x * 0.08,
+            0.7,
+            -slot.vel.z * 0.08,
+            Math.random() > 0.4 ? '#f97316' : '#fef08a',
+            2
+          );
+        }
+
+        let detonated = slot.life <= 0;
+        const groundY = getGroundHeight(slot.pos.x, slot.pos.z);
+        if (!detonated && slot.pos.y <= groundY + 0.18) {
+          slot.pos.y = groundY + 0.2;
+          detonated = true;
+        }
+
+        if (!detonated && enemies) {
+          for (const enemy of enemies) {
+            if (!enemy.alive || enemy.hp <= 0) continue;
+            const hitbox = getEnemyHitboxRadius(enemy.species);
+            const dx = enemy.position.x - slot.pos.x;
+            const dy = enemy.position.y + 0.95 - slot.pos.y;
+            const dz = enemy.position.z - slot.pos.z;
+            if (dx * dx + dz * dz <= (1.2 + hitbox) * (1.2 + hitbox) && Math.abs(dy) < 2.2) {
+              detonated = true;
+              break;
+            }
+          }
+        }
+
+        if (
+          !detonated &&
+          onHitBossLatestRef.current?.(slot.pos, 2.3, slot.power, 'Ignis Bolt', true)
+        ) {
+          detonated = true;
+          slot.power = Math.round(slot.power * 0.45); // still allow nearby mob splash
+        }
+
+        if (detonated) {
+          slot.active = false;
+          grp.visible = false;
+          playSpellExplosionSound(1.0);
+          emitShockwave(slot.pos, '#f97316', 4.2);
+          emitHitImpact(slot.pos, 0, 1, '#f97316', true);
+          for (let k = 0; k < 14; k++) {
+            const a = (k / 14) * Math.PI * 2;
+            emitSlashSpark(
+              slot.pos,
+              Math.cos(a) * 3.4,
+              1.8 + Math.random() * 2,
+              Math.sin(a) * 3.4,
+              k % 2 === 0 ? '#f97316' : '#fef08a',
+              1
+            );
+          }
+          damageRadiusAt(slot.pos, 3.0, slot.power, 8.5, '#f97316', 'Ignis Bolt', true);
+          continue;
+        }
+
+        grp.visible = true;
+        grp.position.copy(slot.pos);
+        tempDir.current.copy(slot.vel).normalize();
+        tempQuat.current.setFromUnitVectors(tempUp.current, tempDir.current);
+        grp.quaternion.copy(tempQuat.current);
+      }
+
+      // Update pooled Crimson Cleave waves
+      for (let i = 0; i < CLEAVE_WAVE_POOL_SIZE; i++) {
+        const wave = cleaveWavesRef.current[i];
+        const mesh = cleaveMeshRefs.current[i];
+        if (!mesh) continue;
+        if (!wave.active) {
+          mesh.visible = false;
+          continue;
+        }
+        wave.life -= dt;
+        if (wave.life <= 0) {
+          wave.active = false;
+          mesh.visible = false;
+          continue;
+        }
+
+        wave.pos.addScaledVector(wave.dir, 24 * dt);
+        wave.pos.y = getGroundHeight(wave.pos.x, wave.pos.z) + 1.05;
+
+        const p = 1 - wave.life / wave.maxLife;
+        mesh.visible = true;
+        mesh.position.copy(wave.pos);
+        mesh.rotation.set(Math.PI * 0.5 - 0.22, wave.yaw, -Math.PI * 0.5);
+        const s = 1.65 + p * 1.15;
+        mesh.scale.set(s, s, s);
+        const mat = cleaveMaterials[i];
+        mat.uniforms.uTime.value = tNow;
+        mat.uniforms.uOpacity.value = Math.max(0, (1 - p * p) * 0.95);
+
+        emitSlashSpark(wave.pos, -wave.dir.x, 0.5, -wave.dir.z, '#f87171', 1);
+
+        if (enemies) {
+          for (const enemy of enemies) {
+            if (!enemy.alive || enemy.hp <= 0 || wave.hitEnemyIds.has(enemy.id)) continue;
+            const hitbox = getEnemyHitboxRadius(enemy.species);
+            const d = Math.hypot(
+              enemy.position.x - wave.pos.x,
+              enemy.position.z - wave.pos.z
+            );
+            if (d <= 2.65 + hitbox) {
+              wave.hitEnemyIds.add(enemy.id);
+              damageEnemy(
+                enemy,
+                wave.power,
+                wave.dir.x,
+                wave.dir.z,
+                9.2,
+                '#dc2626',
+                true
+              );
+            }
+          }
+        }
+        if (
+          !wave.hitBoss &&
+          onHitBossLatestRef.current?.(wave.pos, 3.0, wave.power, 'Crimson Cleave', true)
+        ) {
+          wave.hitBoss = true;
+        }
+      }
+
+      // Update pooled Zone effects (Gravity Snare, Veil Sanctuary, Mirage Decoy)
+      for (let i = 0; i < ZONE_POOL_SIZE; i++) {
+        const z = zonesRef.current[i];
+        const grp = zoneGroupRefs.current[i];
+        if (!grp) continue;
+        if (!z.active) {
+          grp.visible = false;
+          continue;
+        }
+        z.life -= dt;
+        if (z.life <= 0) {
+          z.active = false;
+          grp.visible = false;
+          if (z.kind === 'decoy') {
+            emitShockwave(z.pos, '#d946ef', 3.4);
+          }
+          continue;
+        }
+
+        if (z.kind === 'decoy') {
+          z.pos.addScaledVector(z.vel, dt);
+          z.vel.multiplyScalar(Math.exp(-1.1 * dt));
+          z.pos.y = getGroundHeight(z.pos.x, z.pos.z) + 0.1;
+        }
+
+        const fadeIn = Math.min(1, (z.maxLife - z.life) * 4);
+        const fadeOut = Math.min(1, z.life * 2.2);
+        const opacity = Math.min(fadeIn, fadeOut) * 0.92;
+
+        grp.visible = true;
+        grp.position.copy(z.pos);
+
+        const groundMesh = grp.children[0] as THREE.Mesh | undefined;
+        const decoyHoloA = grp.children[1] as THREE.Mesh | undefined;
+        const decoyHoloB = grp.children[2] as THREE.Mesh | undefined;
+        const mat = zoneMaterials[i];
+        mat.uniforms.uTime.value = tNow;
+        mat.uniforms.uOpacity.value = opacity;
+
+        if (z.kind === 'gravity') {
+          mat.uniforms.uColorOuter.value.set('#7c3aed');
+          mat.uniforms.uColorInner.value.set('#ddd6fe');
+          mat.uniforms.uSwirlSpeed.value = 5.4;
+          if (groundMesh) groundMesh.scale.set(0.9, 0.9, 1);
+          if (decoyHoloA) decoyHoloA.visible = false;
+          if (decoyHoloB) decoyHoloB.visible = false;
+
+          if (Math.random() < 0.55) {
+            const ang = Math.random() * Math.PI * 2;
+            const r = 3.2 + Math.random() * 2.4;
+            emitSlashSpark(
+              {
+                x: z.pos.x + Math.cos(ang) * r,
+                y: z.pos.y + 0.65,
+                z: z.pos.z + Math.sin(ang) * r,
+              },
+              -Math.cos(ang) * 2.5,
+              0.3,
+              -Math.sin(ang) * 2.5,
+              '#c4b5fd',
+              1
+            );
+          }
+
+          z.tickAccum += dt;
+          const doTick = z.tickAccum >= 0.45;
+          if (doTick) z.tickAccum -= 0.45;
+          const tickDmg = Math.max(2, Math.round(z.power * 0.2));
+
+          if (enemies) {
+            for (const enemy of enemies) {
+              if (!enemy.alive || enemy.hp <= 0) continue;
+              const dx = z.pos.x - enemy.position.x;
+              const dz = z.pos.z - enemy.position.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist <= 8.5) {
+                if (dist > 0.7) {
+                  const pull = Math.min(dist - 0.5, 5.2 * dt);
+                  enemy.position.x += (dx / dist) * pull;
+                  enemy.position.z += (dz / dist) * pull;
+                  enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
+                }
+                if (doTick) {
+                  damageEnemy(
+                    enemy,
+                    tickDmg,
+                    0,
+                    0,
+                    0.4,
+                    '#a78bfa',
+                    false
+                  );
+                }
+              }
+            }
+          }
+          if (!z.hitBoss && onHitBossLatestRef.current?.(z.pos, 7.5, Math.round(z.power), 'Gravity Snare', false)) {
+            z.hitBoss = true;
+          }
+        } else if (z.kind === 'sanctuary') {
+          mat.uniforms.uColorOuter.value.set('#4f46e5');
+          mat.uniforms.uColorInner.value.set('#a5b4fc');
+          mat.uniforms.uSwirlSpeed.value = 1.8;
+          if (groundMesh) groundMesh.scale.set(1.0, 1.0, 1);
+          if (decoyHoloA) decoyHoloA.visible = false;
+          if (decoyHoloB) decoyHoloB.visible = false;
+
+          if (enemies) {
+            for (const enemy of enemies) {
+              if (!enemy.alive || enemy.hp <= 0) continue;
+              const dx = enemy.position.x - z.pos.x;
+              const dz = enemy.position.z - z.pos.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist < 5.6 && dist > 0.05) {
+                const push = 4.2 * dt;
+                enemy.position.x += (dx / dist) * push;
+                enemy.position.z += (dz / dist) * push;
+              }
+            }
+          }
+        } else {
+          mat.uniforms.uColorOuter.value.set('#d946ef');
+          mat.uniforms.uColorInner.value.set('#f5d0fe');
+          mat.uniforms.uSwirlSpeed.value = 3.2;
+          if (groundMesh) groundMesh.scale.set(0.35, 0.35, 1);
+          for (const hm of [decoyHoloA, decoyHoloB]) {
+            if (!hm) continue;
+            hm.visible = true;
+            hm.position.y = Math.sin(tNow * 4.5) * 0.12;
+            (hm.material as THREE.MeshBasicMaterial).opacity = opacity * 0.65;
+          }
+          if (enemies) {
+            for (const enemy of enemies) {
+              if (!enemy.alive || enemy.hp <= 0) continue;
+              const dx = z.pos.x - enemy.position.x;
+              const dz = z.pos.z - enemy.position.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist > 1.2 && dist < 11) {
+                enemy.position.x += (dx / dist) * 2.4 * dt;
+                enemy.position.z += (dz / dist) * 2.4 * dt;
+                enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
+              }
+            }
+          }
+        }
+      }
+
+      // Update pooled Hook Tether energy beams
+      for (let i = 0; i < TETHER_POOL_SIZE; i++) {
+        const t = tethersRef.current[i];
+        const mesh = tetherMeshRefs.current[i];
+        if (!mesh) continue;
+        if (!t.active) {
+          mesh.visible = false;
+          continue;
+        }
+        t.life -= dt;
+        if (t.life <= 0) {
+          t.active = false;
+          mesh.visible = false;
+          continue;
+        }
+        const len = t.start.distanceTo(t.end);
+        if (len < 0.05) {
+          mesh.visible = false;
+          continue;
+        }
+        mesh.visible = true;
+        mesh.position.copy(t.start).add(t.end).multiplyScalar(0.5);
+        tempDir.current.copy(t.end).sub(t.start).normalize();
+        tempQuat.current.setFromUnitVectors(tempUp.current, tempDir.current);
+        mesh.quaternion.copy(tempQuat.current);
+        mesh.scale.set(1, len, 1);
+        const mat = tetherMaterials[i];
+        mat.uniforms.uTime.value = tNow;
+        mat.uniforms.uOpacity.value = t.life / t.maxLife;
+      }
+
+      // Update Titan Surge delayed landing slams
+      for (let i = 0; i < SLAM_POOL_SIZE; i++) {
+        const slam = slamsRef.current[i];
+        if (!slam.active) continue;
+        slam.timer -= dt;
+        if (slam.timer <= 0) {
+          slam.active = false;
+          const pPos = playerPosRef?.current;
+          if (pPos) {
+            playSpellExplosionSound(1.1);
+            emitShockwave(pPos, '#ea580c', 5.6);
+            emitHitImpact(pPos, 0, 1, '#fdba74', true);
+            damageRadiusAt(pPos, 5.2, slam.power, 12.0, '#ea580c', 'Titan Surge', true);
+          }
+        }
+      }
+
+      // Active player buff aura rings (Aegis Barrier / Iron Resolve / Windstep)
+      if (auraGroupRef.current && playerPosRef?.current) {
+        const hasAnyAura = shieldActive || windstepActive;
+        auraGroupRef.current.visible = hasAnyAura;
+        if (hasAnyAura) {
+          auraGroupRef.current.position.copy(playerPosRef.current);
+          if (shieldRing1Ref.current) {
+            shieldRing1Ref.current.visible = shieldActive;
+            shieldRing1Ref.current.rotation.z = tNow * 2.1;
+            shieldRing1Ref.current.rotation.x = Math.PI * 0.5 + Math.sin(tNow * 2.4) * 0.25;
+            shieldRing1Ref.current.position.y = 1.05 + Math.sin(tNow * 3.1) * 0.08;
+          }
+          if (shieldRing2Ref.current) {
+            shieldRing2Ref.current.visible = shieldActive;
+            shieldRing2Ref.current.rotation.z = -tNow * 2.8;
+            shieldRing2Ref.current.rotation.y = Math.cos(tNow * 2.1) * 0.35;
+            shieldRing2Ref.current.rotation.x = Math.PI * 0.5 - Math.cos(tNow * 2.4) * 0.28;
+            shieldRing2Ref.current.position.y = 1.05 - Math.sin(tNow * 3.1) * 0.08;
+          }
+          if (windRingRef.current) {
+            windRingRef.current.visible = windstepActive;
+            windRingRef.current.rotation.z = tNow * 6.0;
+            const pulse = 0.88 + Math.sin(tNow * 8.0) * 0.1;
+            windRingRef.current.scale.set(pulse, pulse, 1);
+          }
+          if (windstepActive) {
+            windTrailAccumRef.current += dt;
+            if (windTrailAccumRef.current >= 0.09) {
+              windTrailAccumRef.current = 0;
+              emitSlashSpark(
+                {
+                  x: playerPosRef.current.x,
+                  y: playerPosRef.current.y + 0.3,
+                  z: playerPosRef.current.z,
+                },
+                0,
+                1.4,
+                0,
+                '#22d3ee',
+                1
+              );
+            }
+          }
+        }
+      }
+    });
+
+    return (
+      <group>
+        {/* Pooled hit & spell sparks */}
+        {Array.from({ length: SPARK_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`spark-${i}`}
+            ref={(el) => {
+              sparkMeshRefs.current[i] = el;
+            }}
+            geometry={sparkGeo}
+            visible={false}
+          >
+            <meshBasicMaterial
+              color="#67e8f9"
+              toneMapped={false}
+              transparent
+              opacity={0.95}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+            />
+          </mesh>
+        ))}
+
+        {/* Pooled starburst impact flashes */}
+        {Array.from({ length: BURST_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`burst-${i}`}
+            ref={(el) => {
+              burstMeshRefs.current[i] = el;
+            }}
+            geometry={burstGeo}
+            material={burstMaterials[i]}
+            visible={false}
           />
-        </mesh>
-      ))}
+        ))}
 
-      {Array.from({ length: BURST_POOL_SIZE }).map((_, i) => (
-        <mesh
-          key={`burst-${i}`}
-          ref={(el) => {
-            burstMeshRefs.current[i] = el;
-          }}
-          geometry={burstGeo}
-          material={burstMaterials[i]}
-          visible={false}
-        />
-      ))}
+        {/* Pooled ground shockwaves */}
+        {Array.from({ length: SHOCKWAVE_POOL_SIZE }).map((_, i) => (
+          <group
+            key={`sw-${i}`}
+            ref={(el) => {
+              shockwaveGroupRefs.current[i] = el;
+            }}
+            visible={false}
+          >
+            <mesh geometry={shockRingGeo} rotation={[-Math.PI / 2, 0, 0]}>
+              <meshBasicMaterial
+                color="#fde047"
+                toneMapped={false}
+                transparent
+                opacity={0.9}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            <mesh geometry={shockDiscGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
+              <meshBasicMaterial
+                color="#f97316"
+                toneMapped={false}
+                transparent
+                opacity={0.35}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            <mesh geometry={shockFlareGeo}>
+              <meshBasicMaterial
+                color="#fb923c"
+                toneMapped={false}
+                transparent
+                opacity={0.5}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            <mesh geometry={shockFlareGeo} rotation={[0, Math.PI / 2, 0]}>
+              <meshBasicMaterial
+                color="#fb923c"
+                toneMapped={false}
+                transparent
+                opacity={0.5}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          </group>
+        ))}
 
-      {Array.from({ length: SHOCKWAVE_POOL_SIZE }).map((_, i) => (
-        <group
-          key={`sw-${i}`}
-          ref={(el) => {
-            shockwaveGroupRefs.current[i] = el;
-          }}
-          visible={false}
-        >
-          <mesh geometry={shockRingGeo} rotation={[-Math.PI / 2, 0, 0]}>
+        {/* Pooled Ignis Bolt fire-lance projectiles */}
+        {Array.from({ length: FIRE_LANCE_POOL_SIZE }).map((_, i) => (
+          <group
+            key={`lance-${i}`}
+            ref={(el) => {
+              lanceGroupRefs.current[i] = el;
+            }}
+            visible={false}
+          >
+            <mesh geometry={lancePlaneGeo} material={lanceMaterial} />
+            <mesh
+              geometry={lancePlaneGeo}
+              material={lanceMaterial}
+              rotation={[0, Math.PI / 2, 0]}
+            />
+          </group>
+        ))}
+
+        {/* Pooled Crimson Cleave advancing slash waves */}
+        {Array.from({ length: CLEAVE_WAVE_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`cleave-${i}`}
+            ref={(el) => {
+              cleaveMeshRefs.current[i] = el;
+            }}
+            geometry={cleaveGeo}
+            material={cleaveMaterials[i]}
+            visible={false}
+          />
+        ))}
+
+        {/* Pooled Zone Spells (Gravity Snare, Veil Sanctuary, Mirage Decoy) */}
+        {Array.from({ length: ZONE_POOL_SIZE }).map((_, i) => (
+          <group
+            key={`zone-${i}`}
+            ref={(el) => {
+              zoneGroupRefs.current[i] = el;
+            }}
+            visible={false}
+          >
+            <mesh
+              geometry={zoneGeo}
+              material={zoneMaterials[i]}
+              rotation={[-Math.PI / 2, 0, 0]}
+            />
+            <mesh geometry={decoyHologramGeo} visible={false}>
+              <meshBasicMaterial
+                color="#e879f9"
+                toneMapped={false}
+                transparent
+                opacity={0.55}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+            <mesh geometry={decoyHologramGeo} rotation={[0, Math.PI / 2, 0]} visible={false}>
+              <meshBasicMaterial
+                color="#f5d0fe"
+                toneMapped={false}
+                transparent
+                opacity={0.55}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Pooled Hook Tether arcane beams */}
+        {Array.from({ length: TETHER_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`tether-${i}`}
+            ref={(el) => {
+              tetherMeshRefs.current[i] = el;
+            }}
+            geometry={tetherGeo}
+            material={tetherMaterials[i]}
+            visible={false}
+          />
+        ))}
+
+        {/* Persistent Active Player Buff Rings */}
+        <group ref={auraGroupRef} visible={false}>
+          <mesh ref={shieldRing1Ref} geometry={auraRingGeo} visible={false}>
             <meshBasicMaterial
-              color="#fde047"
+              color="#818cf8"
               toneMapped={false}
               transparent
-              opacity={0.9}
+              opacity={0.78}
               blending={THREE.AdditiveBlending}
               depthWrite={false}
               side={THREE.DoubleSide}
             />
           </mesh>
-          <mesh geometry={shockDiscGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
+          <mesh ref={shieldRing2Ref} geometry={auraRingGeo} visible={false}>
             <meshBasicMaterial
-              color="#f97316"
+              color="#eab338"
               toneMapped={false}
               transparent
-              opacity={0.35}
+              opacity={0.62}
               blending={THREE.AdditiveBlending}
               depthWrite={false}
               side={THREE.DoubleSide}
             />
           </mesh>
-          <mesh geometry={shockPillarGeo}>
+          <mesh
+            ref={windRingRef}
+            geometry={auraRingGeo}
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[0, 0.16, 0]}
+            visible={false}
+          >
             <meshBasicMaterial
-              color="#fb923c"
+              color="#22d3ee"
               toneMapped={false}
               transparent
-              opacity={0.5}
+              opacity={0.72}
               blending={THREE.AdditiveBlending}
               depthWrite={false}
               side={THREE.DoubleSide}
             />
           </mesh>
         </group>
-      ))}
-    </group>
-  );
-});
+      </group>
+    );
+  }
+);
 
 CombatVFX.displayName = 'CombatVFX';

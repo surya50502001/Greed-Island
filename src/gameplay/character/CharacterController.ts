@@ -94,6 +94,8 @@ export class CharacterController {
   private attackId = 0;
   private dodgeTimer = 0;
   private dodgeCooldown = 0;
+  private spellDashTimer = 0;
+  private spellDashSpeed = 0;
   private hitReactionTimer = 0;
   private readonly dodgeDuration = 0.36;
 
@@ -254,6 +256,31 @@ export class CharacterController {
     return true;
   }
 
+  public triggerSpellDash(speed = 20): void {
+    if (this.isDead) return;
+    this.spellDashTimer = 0.24;
+    this.spellDashSpeed = speed;
+    this.velocity.x = Math.sin(this.yaw) * speed;
+    this.velocity.z = Math.cos(this.yaw) * speed;
+  }
+
+  public blinkForward(distance = 13): void {
+    if (this.isDead) return;
+    const stepX = Math.sin(this.yaw) * (distance / 4);
+    const stepZ = Math.cos(this.yaw) * (distance / 4);
+    for (let s = 0; s < 4; s++) {
+      this.position.x += stepX;
+      this.position.z += stepZ;
+      resolveWorldCollision(this.position, this.velocity, 0.44, 1.82);
+    }
+    const groundY = getGroundHeight(this.position.x, this.position.z);
+    if (this.position.y < groundY) {
+      this.position.y = groundY;
+      this.velocity.y = 0;
+      this.grounded = true;
+    }
+  }
+
   public triggerHitReaction(hasWeapon: boolean, isGrimoireOpen: boolean): void {
     if (this.isDead) return;
     const input = this.readInputs(isGrimoireOpen);
@@ -375,7 +402,8 @@ export class CharacterController {
     isFlying: boolean,
     hasWeapon: boolean,
     isGrimoireOpen: boolean,
-    flightSpeedMultiplier = 1
+    flightSpeedMultiplier = 1,
+    groundSpeedMultiplier = 1
   ): CharacterStepResult {
     const safeDt = Math.min(dt, 0.05);
     this.elapsedTime += safeDt;
@@ -411,6 +439,7 @@ export class CharacterController {
 
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - safeDt);
     if (this.dodgeTimer > 0) this.dodgeTimer = Math.max(0, this.dodgeTimer - safeDt);
+    if (this.spellDashTimer > 0) this.spellDashTimer = Math.max(0, this.spellDashTimer - safeDt);
     if (this.hitReactionTimer > 0) this.hitReactionTimer = Math.max(0, this.hitReactionTimer - safeDt);
     if (this.jumpStartHoldTimer > 0) {
       this.jumpStartHoldTimer = Math.max(0, this.jumpStartHoldTimer - safeDt);
@@ -532,7 +561,9 @@ export class CharacterController {
       const isPureStrafe = forwardInput === 0 && strafeInput !== 0;
 
       let targetSpeed = 0;
-      if (isSwimming) {
+      if (this.spellDashTimer > 0) {
+        targetSpeed = this.spellDashSpeed;
+      } else if (isSwimming) {
         targetSpeed = hasMoveInput ? (input.sprint ? 4.8 : 3.4) : 0;
       } else if (this.dodgeTimer > 0) {
         const dodgeProgress = 1 - this.dodgeTimer / this.dodgeDuration;
@@ -553,13 +584,14 @@ export class CharacterController {
         } else {
           targetSpeed = 4.8;
         }
+        targetSpeed *= groundSpeedMultiplier;
       }
 
       // Viscous wading water drag & real terrain slope effort/downhill momentum
       if (inWater && !isSwimming) {
         const wadeFactor = Math.max(0.55, 1 - 0.35 * (submersion / SWIM_SUBMERSION_DEPTH));
         targetSpeed *= wadeFactor;
-      } else if (!isSwimming && this.grounded && hasMoveInput) {
+      } else if (!isSwimming && this.grounded && hasMoveInput && this.spellDashTimer <= 0) {
         const slopeAlongMove = this.moveDir.x * this.normalVec.x + this.moveDir.z * this.normalVec.z;
         if (slopeAlongMove < 0) {
           targetSpeed *= Math.max(0.68, 1 + slopeAlongMove * 0.72);
@@ -568,8 +600,14 @@ export class CharacterController {
         }
       }
 
-      const dodgeDirX = this.dodgeTimer > 0 && !hasMoveInput ? Math.sin(this.yaw) : this.moveDir.x;
-      const dodgeDirZ = this.dodgeTimer > 0 && !hasMoveInput ? Math.cos(this.yaw) : this.moveDir.z;
+      const dodgeDirX =
+        this.spellDashTimer > 0 || (this.dodgeTimer > 0 && !hasMoveInput)
+          ? Math.sin(this.yaw)
+          : this.moveDir.x;
+      const dodgeDirZ =
+        this.spellDashTimer > 0 || (this.dodgeTimer > 0 && !hasMoveInput)
+          ? Math.cos(this.yaw)
+          : this.moveDir.z;
 
       let targetVx = dodgeDirX * targetSpeed;
       let targetVz = dodgeDirZ * targetSpeed;
@@ -589,19 +627,22 @@ export class CharacterController {
       }
 
       // Real inertia: weighted ground traction, fluid water inertia, and conserved air momentum
-      const accelRate = isSwimming
-        ? 4.2
-        : this.grounded
-          ? this.dodgeTimer > 0
-            ? 20.0
-            : onSteepSlope
-              ? 2.8
-              : hasMoveInput
-                ? input.sprint
-                  ? 10.5
-                  : 8.5
-                : 7.5
-          : 1.35;
+      const accelRate =
+        this.spellDashTimer > 0
+          ? 28.0
+          : isSwimming
+            ? 4.2
+            : this.grounded
+              ? this.dodgeTimer > 0
+                ? 20.0
+                : onSteepSlope
+                  ? 2.8
+                  : hasMoveInput
+                    ? input.sprint
+                      ? 10.5
+                      : 8.5
+                    : 7.5
+              : 1.35;
 
       this.velocity.x = THREE.MathUtils.lerp(
         this.velocity.x,
@@ -623,6 +664,7 @@ export class CharacterController {
         !hasMoveInput &&
         !onSteepSlope &&
         this.dodgeTimer <= 0 &&
+        this.spellDashTimer <= 0 &&
         this.attackTimer <= 0 &&
         Math.hypot(this.velocity.x, this.velocity.z) < 0.05
       ) {

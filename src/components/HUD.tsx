@@ -4,7 +4,6 @@ import {
   ActiveCardLoadout,
   AnyCardId,
   CardCooldownMap,
-  CardInventory,
 } from '../domain/cards/types';
 import { FloatingDamageEvent } from './Player';
 import { ConnectionStatus } from '../network/SignalRClient';
@@ -27,6 +26,11 @@ interface HUDProps {
   playerName?: string;
   hp: number;
   maxHp?: number;
+  shieldHp?: number;
+  windstepActive?: boolean;
+  ironResolveActive?: boolean;
+  searingActive?: boolean;
+  stoneBulwarkActive?: boolean;
   isDead: boolean;
   isFlying: boolean;
   hasWeapon: boolean;
@@ -38,7 +42,6 @@ interface HUDProps {
   comboStep?: number;
   comboAttackName?: string;
   comboTimer?: number;
-  inventory?: CardInventory;
   loadout?: ActiveCardLoadout;
   cooldowns?: CardCooldownMap;
   onActivateSlotCard?: (cardId: AnyCardId) => void;
@@ -53,6 +56,11 @@ export const HUD: React.FC<HUDProps> = ({
   playerName = 'Hunter',
   hp,
   maxHp = PLAYER_MAX_HP,
+  shieldHp = 0,
+  windstepActive = false,
+  ironResolveActive = false,
+  searingActive = false,
+  stoneBulwarkActive = false,
   isDead,
   isFlying,
   hasWeapon,
@@ -149,6 +157,7 @@ export const HUD: React.FC<HUDProps> = ({
             </span>
             <span>
               {hp} / {maxHp}
+              {shieldHp > 0 ? ` (+${shieldHp})` : ''}
             </span>
           </div>
           {activeStyle && (
@@ -184,6 +193,7 @@ export const HUD: React.FC<HUDProps> = ({
               borderRadius: '2px',
               background: 'rgba(255, 255, 255, 0.1)',
               overflow: 'hidden',
+              position: 'relative',
             }}
           >
             <div
@@ -194,6 +204,19 @@ export const HUD: React.FC<HUDProps> = ({
                 transition: 'width 0.18s ease-out, background 0.2s ease',
               }}
             />
+            {shieldHp > 0 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  right: 0,
+                  height: '100%',
+                  width: `${Math.min(100, (shieldHp / maxHp) * 100)}%`,
+                  background: 'rgba(129, 140, 248, 0.85)',
+                  transition: 'width 0.15s ease-out',
+                }}
+              />
+            )}
           </div>
         </div>
 
@@ -302,6 +325,70 @@ export const HUD: React.FC<HUDProps> = ({
                   transition: 'width 0.1s linear',
                 }}
               />
+            </div>
+          )}
+
+          {windstepActive && (
+            <div
+              style={{
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.82)',
+                border: '1px solid rgba(34, 211, 238, 0.55)',
+                color: '#a5f3fc',
+                fontSize: '11px',
+                fontWeight: 600,
+              }}
+            >
+              Windstep +40%
+            </div>
+          )}
+
+          {ironResolveActive && (
+            <div
+              style={{
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.82)',
+                border: '1px solid rgba(148, 163, 184, 0.55)',
+                color: '#e2e8f0',
+                fontSize: '11px',
+                fontWeight: 600,
+              }}
+            >
+              Iron Resolve
+            </div>
+          )}
+
+          {searingActive && (
+            <div
+              style={{
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.82)',
+                border: '1px solid rgba(245, 158, 11, 0.6)',
+                color: '#fde68a',
+                fontSize: '11px',
+                fontWeight: 600,
+              }}
+            >
+              Searing +30%
+            </div>
+          )}
+
+          {stoneBulwarkActive && (
+            <div
+              style={{
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.82)',
+                border: '1px solid rgba(168, 162, 158, 0.55)',
+                color: '#e7e5e4',
+                fontSize: '11px',
+                fontWeight: 600,
+              }}
+            >
+              Bulwark Ready
             </div>
           )}
         </div>
@@ -738,8 +825,8 @@ export const HUD: React.FC<HUDProps> = ({
             }}
           >
             {isGrimoireOpen
-              ? 'Press [A–F, H–Z] Quick-Cast  •  1–4 Equip  •  Tab Full Book  •  G Close'
-              : 'Press [G] Combat Dial  •  [M] World Map'}
+              ? '1–4 Equip Slot  •  Enter Cast  •  G Close'
+              : 'Press [1–4] Cast  •  [G] Grimoire  •  [M] Map'}
           </div>
         )}
       </div>

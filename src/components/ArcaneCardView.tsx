@@ -1,12 +1,13 @@
 /**
  * ArcaneCardView.tsx
- * Dark-obsidian matte Greed Island spell cards with crisp antique-gold hairline rims,
- * corner element diamond gem, plain top-right Lv.X readout, centered spotlight spell emblems,
- * and wide inspector banner artwork matching the Full Grimoire visual style.
+ * Self-explanatory kinetic anime spell cards: each card features an unmistakable
+ * looping micro-animation showing what the spell actually does at a glance,
+ * with zero shortcut-letter or badge clutter.
  */
 
 import React, { useId } from 'react';
 import { ChargeIcon, LockIcon } from './GameIcons';
+import './CardArtAnimations.css';
 
 export interface ArcaneCardVisualProps {
   cardId: string;
@@ -25,9 +26,7 @@ export interface ArcaneCardVisualProps {
   isActive?: boolean;
   isSelected?: boolean;
   isLocked?: boolean;
-  shortcut?: string;
   compact?: boolean;
-  usageCount?: number;
   onClick?: () => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
@@ -90,6 +89,7 @@ export function resolveArtTheme(cardId: string, category: string): CardArtTheme 
     cardId === 'accompany' ||
     cardId === 'return' ||
     cardId === 'drift' ||
+    cardId === 'magnetic_force' ||
     cardId === 'gravity_snare' ||
     cardId === 'spell_nullifier' ||
     cardId === 'arcane_siphon' ||
@@ -116,9 +116,483 @@ const THEME_ACCENT: Record<CardArtTheme, { gem: string; gemLight: string; glow: 
   arcane: { gem: '#e8b948', gemLight: '#fef3c7', glow: '#c084fc' },
 };
 
+/** Renders the kinetic spell scene inside a normalized 120×120 viewBox. */
+function renderKineticArtwork(cardId: string, category: string, accent: { gem: string; gemLight: string; glow: string }) {
+  switch (cardId) {
+    // ── WEAPON / SUMMON ENERGY SWORD: Sweeping crescent blade slash ──
+    case 'weapon':
+      return (
+        <g>
+          <path
+            d="M24 72 C32 32, 74 22, 96 44"
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth="5"
+            strokeLinecap="round"
+            className="ca-arc-flash"
+          />
+          <path
+            d="M28 74 C36 38, 74 28, 94 48"
+            fill="none"
+            stroke="#fef9c3"
+            strokeWidth="2"
+            strokeLinecap="round"
+            className="ca-arc-flash"
+          />
+          <g className="ca-slash-sweep">
+            <g transform="translate(60 66)">
+              <path d="M0 -40 L4.5 -27 L3.5 10 L-3.5 10 L-4.5 -27 Z" fill="#e0f2fe" stroke="#38bdf8" strokeWidth="1.2" />
+              <line x1="0" y1="-37" x2="0" y2="9" stroke="#ffffff" strokeWidth="1.4" />
+              <path d="M-12 10 Q0 15 12 10 L10 14 Q0 18 -10 14 Z" fill="#f59e0b" />
+              <rect x="-2.2" y="14" width="4.4" height="10" rx="1" fill="#451a03" />
+              <circle cx="0" cy="25.5" r="3" fill="#fbbf24" />
+            </g>
+          </g>
+          <circle cx="88" cy="36" r="2.2" fill="#fde047" className="ca-flare-pop" />
+        </g>
+      );
+
+    // ── GALE FLIGHT / FLIGHT: Beating wings & upward wind currents ──
+    case 'gale_flight':
+    case 'flight':
+      return (
+        <g>
+          <path d="M34 86 Q30 62 36 42" fill="none" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" className="ca-wind-rise-1" />
+          <path d="M86 86 Q90 62 84 42" fill="none" stroke="#bae6fd" strokeWidth="2" strokeLinecap="round" className="ca-wind-rise-2" />
+          <g className="ca-float-y">
+            {/* Left wing */}
+            <path
+              d="M56 58 C42 40, 22 36, 18 46 C26 52, 32 58, 26 65 C38 66, 48 64, 56 62 Z"
+              fill="#38bdf8"
+              stroke="#e0f2fe"
+              strokeWidth="1.2"
+              className="ca-wing-l"
+            />
+            {/* Right wing */}
+            <path
+              d="M64 58 C78 40, 98 36, 102 46 C94 52, 88 58, 94 65 C82 66, 72 64, 64 62 Z"
+              fill="#38bdf8"
+              stroke="#e0f2fe"
+              strokeWidth="1.2"
+              className="ca-wing-r"
+            />
+            {/* Hunter silhouette center */}
+            <circle cx="60" cy="52" r="5" fill="#f0f9ff" />
+            <path d="M55 59 L60 56 L65 59 L63 75 L57 75 Z" fill="#bae6fd" />
+          </g>
+        </g>
+      );
+
+    // ── PHANTOM CLOAK / INVISIBILITY: Fading shadow hunter + ghostly outline ──
+    case 'phantom_cloak':
+    case 'invisibility':
+      return (
+        <g>
+          {/* Dashed residual outline */}
+          <path
+            d="M60 27 C70 27, 77 35, 77 46 L86 88 L34 88 L43 46 C43 35, 50 27, 60 27 Z"
+            fill="none"
+            stroke="#c084fc"
+            strokeWidth="1.5"
+            strokeDasharray="4 4"
+            opacity="0.6"
+          />
+          <g className="ca-stealth-fade">
+            <path
+              d="M60 27 C70 27, 77 35, 77 46 L86 88 L34 88 L43 46 C43 35, 50 27, 60 27 Z"
+              fill="#1e1036"
+              stroke="#e9d5ff"
+              strokeWidth="1.6"
+            />
+            <circle cx="55.5" cy="46" r="2.2" fill="#f3e8ff" />
+            <circle cx="64.5" cy="46" r="2.2" fill="#f3e8ff" />
+          </g>
+          {/* Crossed-out detection eye at top-right */}
+          <g transform="translate(88 32)" opacity="0.9">
+            <path d="M-9 0 Q0 -6 9 0 Q0 6 -9 0 Z" fill="none" stroke="#c084fc" strokeWidth="1.5" />
+            <circle cx="0" cy="0" r="2.2" fill="#e9d5ff" />
+            <line x1="-8" y1="6" x2="8" y2="-6" stroke="#f43f5e" strokeWidth="2" strokeLinecap="round" />
+          </g>
+        </g>
+      );
+
+    // ── MEND PULSE: Beating emerald pulse + rising healing '+' motes ──
+    case 'mend_pulse':
+      return (
+        <g>
+          <circle cx="60" cy="60" r="24" fill="none" stroke="#4ade80" strokeWidth="2" className="ca-nova-ring" />
+          <g className="ca-pulse-beat">
+            <path
+              d="M60 80 C44 68, 36 58, 36 47 C36 39, 43 34, 50 34 C55 34, 58 37, 60 41 C62 37, 65 34, 70 34 C77 34, 84 39, 84 47 C84 58, 76 68, 60 80 Z"
+              fill="#16a34a"
+              stroke="#bbf7d0"
+              strokeWidth="1.8"
+            />
+            <path d="M60 47 V63 M52 55 H68" stroke="#ecfdf5" strokeWidth="3.2" strokeLinecap="round" />
+          </g>
+          <path d="M32 52 V60 M28 56 H36" stroke="#86efac" strokeWidth="2.2" strokeLinecap="round" className="ca-float-plus-1" />
+          <path d="M88 44 V52 M84 48 H92" stroke="#bbf7d0" strokeWidth="2.2" strokeLinecap="round" className="ca-float-plus-2" />
+        </g>
+      );
+
+    // ── IGNIS BOLT: High-velocity fire lance streaking diagonally + impact flare ──
+    case 'ignis_bolt':
+      return (
+        <g>
+          <line x1="22" y1="92" x2="72" y2="42" stroke="#f97316" strokeWidth="3" strokeDasharray="5 4" opacity="0.45" />
+          <g className="ca-lance-fly">
+            <path d="M24 88 L78 34 L88 28 L82 40 L34 94 Z" fill="#f97316" />
+            <path d="M40 74 L84 30 L68 50 Z" fill="#fde047" />
+            <path d="M68 38 L92 24 L80 48 Z" fill="#fef9c3" />
+          </g>
+          <g transform="translate(88 28)" className="ca-flare-pop">
+            <path d="M0 -14 L3 -3 L14 0 L3 3 L0 14 L-3 3 L-14 0 L-3 -3 Z" fill="#fef08a" />
+          </g>
+        </g>
+      );
+
+    // ── CRIMSON CLEAVE: Wide 180-degree forward crimson shockwave arc ──
+    case 'crimson_cleave':
+      return (
+        <g>
+          <g className="ca-cleave-wave">
+            <path
+              d="M28 76 C30 42, 66 24, 96 42 C72 34, 46 48, 40 78 Z"
+              fill="#dc2626"
+              stroke="#fca5a5"
+              strokeWidth="1.6"
+            />
+            <path
+              d="M34 74 C38 46, 68 32, 92 46"
+              fill="none"
+              stroke="#fef08a"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            />
+          </g>
+          <circle cx="78" cy="40" r="2.2" fill="#fca5a5" className="ca-flare-pop" />
+        </g>
+      );
+
+    // ── TITAN SURGE: Gap-closing dash figure + ground shockwave smash ──
+    case 'titan_surge':
+      return (
+        <g>
+          <line x1="18" y1="54" x2="46" y2="54" stroke="#fdba74" strokeWidth="2.2" strokeLinecap="round" className="ca-chevron-1" />
+          <line x1="20" y1="66" x2="42" y2="66" stroke="#ea580c" strokeWidth="2" strokeLinecap="round" className="ca-chevron-2" />
+          <g className="ca-dash-lunge">
+            <circle cx="56" cy="46" r="6" fill="#fed7aa" />
+            <path d="M46 76 L54 54 L66 56 L62 78 Z" fill="#ea580c" stroke="#fef3c7" strokeWidth="1.2" />
+          </g>
+          <ellipse cx="84" cy="76" rx="14" ry="5" fill="none" stroke="#fbbf24" strokeWidth="2.4" className="ca-flare-pop" />
+        </g>
+      );
+
+    // ── SEARING BRAND: Rotating flame reticle locking & branding target ──
+    case 'searing_brand':
+      return (
+        <g>
+          <circle cx="60" cy="58" r="24" fill="none" stroke="#f59e0b" strokeWidth="2.2" strokeDasharray="8 5" className="ca-spin-slow" />
+          <polygon points="60,30 84,58 60,86 36,58" fill="none" stroke="#fde68a" strokeWidth="1.6" className="ca-spin-rev" />
+          <path
+            d="M60 40 C67 49, 71 57, 68 66 C66 72, 63 75, 60 75 C57 75, 54 72, 52 66 C49 57, 53 49, 60 40 Z"
+            fill="#f97316"
+            className="ca-pulse-beat"
+          />
+          <circle cx="60" cy="61" r="4" fill="#fef9c3" />
+        </g>
+      );
+
+    // ── BLAZE NOVA: Radial 360° fiery eruption rings ──
+    case 'blaze_nova':
+      return (
+        <g>
+          <circle cx="60" cy="58" r="28" fill="none" stroke="#f43f5e" strokeWidth="3.2" className="ca-nova-ring" />
+          <circle cx="60" cy="58" r="24" fill="none" stroke="#fbbf24" strokeWidth="2.4" className="ca-nova-ring-delay" />
+          <g className="ca-pulse-beat">
+            <path
+              d="M60 32 L66 48 L84 44 L70 58 L84 72 L66 68 L60 84 L54 68 L36 72 L50 58 L36 44 L54 48 Z"
+              fill="#fb7185"
+              stroke="#fef08a"
+              strokeWidth="1.4"
+            />
+            <circle cx="60" cy="58" r="7" fill="#fef9c3" />
+          </g>
+        </g>
+      );
+
+    // ── ASTRAL PASSAGE: Figure warping through twin portals ──
+    case 'astral_passage':
+      return (
+        <g>
+          <ellipse cx="34" cy="60" rx="10" ry="20" fill="none" stroke="#a855f7" strokeWidth="2.6" />
+          <ellipse cx="86" cy="56" rx="10" ry="20" fill="none" stroke="#e9d5ff" strokeWidth="2.6" />
+          <path d="M36 58 Q60 32 84 54" fill="none" stroke="#c084fc" strokeWidth="2" strokeDasharray="4 3" />
+          <g className="ca-warp-blink">
+            <circle cx="60" cy="50" r="4.5" fill="#f3e8ff" />
+            <path d="M55 68 L60 55 L65 68 Z" fill="#c084fc" />
+          </g>
+        </g>
+      );
+
+    // ── WINDSTEP: Sprinter + racing cyan wind chevrons ──
+    case 'windstep':
+      return (
+        <g>
+          <g className="ca-chevron-1">
+            <path d="M26 44 L36 54 L26 64" fill="none" stroke="#22d3ee" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M40 44 L50 54 L40 64" fill="none" stroke="#a5f3fc" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+          <g className="ca-chevron-2">
+            <path d="M56 44 L66 54 L56 64" fill="none" stroke="#22d3ee" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+          <path d="M22 76 H96" stroke="#67e8f9" strokeWidth="2" strokeLinecap="round" opacity="0.65" />
+          <circle cx="78" cy="42" r="5" fill="#e0f2fe" className="ca-float-y" />
+          <path d="M68 72 L76 49 L85 52 L80 72 Z" fill="#06b6d4" stroke="#cffafe" strokeWidth="1.2" />
+        </g>
+      );
+
+    // ── HOOK TETHER: Energy grapple latching onto target & pulling ──
+    case 'hook_tether':
+      return (
+        <g>
+          <circle cx="88" cy="34" r="7" fill="none" stroke="#38bdf8" strokeWidth="2" opacity="0.75" />
+          <circle cx="88" cy="34" r="3" fill="#bae6fd" />
+          <g className="ca-hook-shoot">
+            <line x1="28" y1="86" x2="78" y2="40" stroke="#38bdf8" strokeWidth="2.8" strokeDasharray="5 3" />
+            <path d="M70 36 L82 36 L82 48" fill="none" stroke="#e0f2fe" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          </g>
+        </g>
+      );
+
+    // ── AEGIS BARRIER: Rotating hexagonal shield deflecting incoming bolts ──
+    case 'aegis_barrier':
+      return (
+        <g>
+          <polygon
+            points="60,26 86,42 86,74 60,90 34,74 34,42"
+            fill="rgba(59,130,246,0.18)"
+            stroke="#60a5fa"
+            strokeWidth="2.6"
+            className="ca-dome-shimmer"
+          />
+          <polygon
+            points="60,34 79,46 79,70 60,82 41,70 41,46"
+            fill="none"
+            stroke="#bae6fd"
+            strokeWidth="1.4"
+            strokeDasharray="6 4"
+            className="ca-spin-slow"
+          />
+          <circle cx="60" cy="50" r="5" fill="#e0f2fe" />
+          <path d="M53 72 L60 56 L67 72 Z" fill="#93c5fd" />
+          {/* Incoming red bolt deflecting off barrier */}
+          <path d="M84 42 L96 34" stroke="#f87171" strokeWidth="3" strokeLinecap="round" className="ca-bolt-deflect" />
+        </g>
+      );
+
+    // ── VEIL SANCTUARY: Protective dome blocking falling projectiles ──
+    case 'veil_sanctuary':
+      return (
+        <g>
+          <path
+            d="M24 82 C24 44, 42 32, 60 32 C78 32, 96 44, 96 82 Z"
+            fill="rgba(99,102,241,0.22)"
+            stroke="#818cf8"
+            strokeWidth="2.6"
+            className="ca-dome-shimmer"
+          />
+          <line x1="22" y1="82" x2="98" y2="82" stroke="#c7d2fe" strokeWidth="2" />
+          <circle cx="60" cy="60" r="4.5" fill="#e0e7ff" />
+          <path d="M54 80 L60 65 L66 80 Z" fill="#a5b4fc" />
+          <path d="M74 34 L86 24" stroke="#fb7185" strokeWidth="2.8" strokeLinecap="round" className="ca-bolt-deflect" />
+        </g>
+      );
+
+    // ── IRON RESOLVE: Heavy armored crest resisting shockwave ──
+    case 'iron_resolve':
+      return (
+        <g>
+          <circle cx="60" cy="58" r="29" fill="none" stroke="#94a3b8" strokeWidth="2" strokeDasharray="6 4" className="ca-spin-rev" />
+          <path
+            d="M60 30 L82 40 V62 C82 76, 70 86, 60 90 C50 86, 38 76, 38 62 V40 Z"
+            fill="#334155"
+            stroke="#e2e8f0"
+            strokeWidth="2.4"
+            className="ca-pulse-beat"
+          />
+          <path d="M60 38 V80 M46 52 H74" stroke="#fbbf24" strokeWidth="2.8" strokeLinecap="round" />
+        </g>
+      );
+
+    // ── STONE BULWARK: Counter shield bouncing attack backward ──
+    case 'stone_bulwark':
+      return (
+        <g>
+          <path
+            d="M36 34 H58 V78 L47 86 L36 78 Z"
+            fill="#57534e"
+            stroke="#e7e5e4"
+            strokeWidth="2.2"
+          />
+          <path d="M62 56 L84 44 M76 42 L85 43 L83 52" fill="none" stroke="#fbbf24" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="ca-reflect-arrow" />
+        </g>
+      );
+
+    // ── SPELL NULLIFIER: Shattering incoming magic orb with glowing X ──
+    case 'spell_nullifier':
+      return (
+        <g>
+          <circle cx="60" cy="58" r="18" fill="rgba(232,121,249,0.22)" stroke="#e879f9" strokeWidth="2" className="ca-pulse-beat" />
+          <path d="M40 38 L80 78 M80 38 L40 78" stroke="#f0abfc" strokeWidth="4.2" strokeLinecap="round" />
+          <circle cx="34" cy="60" r="2.2" fill="#f5d0fe" className="ca-flare-pop" />
+          <circle cx="86" cy="54" r="2.2" fill="#f5d0fe" className="ca-flare-pop" />
+        </g>
+      );
+
+    // ── BINDER INSIGHT: Sweeping golden eye beam scanning card silhouettes ──
+    case 'binder_insight':
+      return (
+        <g>
+          <rect x="28" y="64" width="16" height="22" rx="2" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.2" />
+          <rect x="52" y="64" width="16" height="22" rx="2" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.2" />
+          <rect x="76" y="64" width="16" height="22" rx="2" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.2" />
+          <polygon points="60,40 38,76 82,76" fill="rgba(251,191,36,0.2)" className="ca-eye-sweep" />
+          <path d="M42 36 Q60 22 78 36 Q60 50 42 36 Z" fill="#0f172a" stroke="#fbbf24" strokeWidth="2" />
+          <circle cx="60" cy="36" r="4.5" fill="#fef08a" />
+        </g>
+      );
+
+    // ── MIRAGE DECOY: Figure splitting into solid + ghostly twin ──
+    case 'mirage_decoy':
+      return (
+        <g>
+          <g transform="translate(46 58)">
+            <circle cx="0" cy="-14" r="5" fill="#f5d0fe" />
+            <path d="M-7 16 L0 -8 L7 16 Z" fill="#d946ef" />
+          </g>
+          <g transform="translate(56 58)" className="ca-decoy-split">
+            <circle cx="0" cy="-14" r="5" fill="none" stroke="#f0abfc" strokeWidth="1.6" strokeDasharray="3 2" />
+            <path d="M-7 16 L0 -8 L7 16 Z" fill="rgba(217,70,239,0.28)" stroke="#f0abfc" strokeWidth="1.4" strokeDasharray="3 2" />
+          </g>
+        </g>
+      );
+
+    // ── GRAVITY SNARE: Singularity vortex pulling particles inward ──
+    case 'gravity_snare':
+      return (
+        <g>
+          <g className="ca-spin-slow">
+            <circle cx="60" cy="58" r="28" fill="none" stroke="#7c3aed" strokeWidth="2" strokeDasharray="10 6" />
+            <circle cx="60" cy="58" r="18" fill="none" stroke="#c4b5fd" strokeWidth="1.8" strokeDasharray="6 5" />
+          </g>
+          <circle cx="60" cy="58" r="8" fill="#1e1b4b" stroke="#ddd6fe" strokeWidth="2" className="ca-pulse-beat" />
+          <circle cx="60" cy="58" r="3" fill="#c4b5fd" className="ca-suck-1" />
+          <circle cx="60" cy="58" r="3" fill="#a78bfa" className="ca-suck-2" />
+        </g>
+      );
+
+    // ── ARCANE SIPHON: Draining glowing energy stream from enemy to caster ──
+    case 'arcane_siphon':
+      return (
+        <g>
+          <circle cx="86" cy="58" r="11" fill="rgba(139,92,246,0.25)" stroke="#a78bfa" strokeWidth="2" />
+          <circle cx="34" cy="58" r="11" fill="rgba(250,204,21,0.25)" stroke="#fde047" strokeWidth="2" className="ca-pulse-beat" />
+          <line x1="46" y1="58" x2="74" y2="58" stroke="#c4b5fd" strokeWidth="1.6" strokeDasharray="3 3" />
+          <circle cx="60" cy="58" r="3.2" fill="#ddd6fe" className="ca-siphon-1" />
+          <circle cx="60" cy="58" r="2.6" fill="#fef08a" className="ca-siphon-2" />
+        </g>
+      );
+
+    // ── ACCOMPANY: Squad of 3 golden comets flying together to a town ──
+    case 'accompany':
+      return (
+        <g>
+          {/* Destination town beacon */}
+          <path d="M84 48 V34 L90 28 L96 34 V48 Z" fill="#fef08a" opacity="0.9" />
+          {/* 3 arcing light-ray comets */}
+          <path d="M22 80 Q50 34 86 38" fill="none" stroke="#f59e0b" strokeWidth="3.2" strokeLinecap="round" className="ca-comet-arc" />
+          <path d="M26 88 Q56 44 88 42" fill="none" stroke="#fef08a" strokeWidth="2.4" strokeLinecap="round" className="ca-comet-arc" />
+          <path d="M18 72 Q46 26 84 34" fill="none" stroke="#fbbf24" strokeWidth="2" strokeLinecap="round" className="ca-comet-arc" />
+        </g>
+      );
+
+    // ── RETURN: Single golden light beam recalling to home turret ──
+    case 'return':
+      return (
+        <g>
+          <path d="M52 78 V44 L60 32 L68 44 V78 Z" fill="#78350f" stroke="#fbbf24" strokeWidth="1.8" />
+          <path d="M24 88 Q42 52 60 34" fill="none" stroke="#fde047" strokeWidth="3.4" strokeLinecap="round" className="ca-comet-arc" />
+          <circle cx="60" cy="30" r="4.5" fill="#fef9c3" className="ca-pulse-beat" />
+        </g>
+      );
+
+    // ── DRIFT: Winding violet portal arc to an unknown '?' island ──
+    case 'drift':
+      return (
+        <g>
+          <path d="M24 84 C36 42, 62 76, 82 36" fill="none" stroke="#c084fc" strokeWidth="3" strokeLinecap="round" className="ca-comet-arc" />
+          <circle cx="84" cy="36" r="11" fill="rgba(94,234,212,0.18)" stroke="#5eead4" strokeWidth="1.8" className="ca-pulse-beat" />
+          <text x="84" y="41" textAnchor="middle" fill="#ccfbf1" fontSize="14" fontWeight="800">?</text>
+        </g>
+      );
+
+    // ── MAGNETIC FORCE: Blue-white lightning arc linking two hunter figures ──
+    case 'magnetic_force':
+      return (
+        <g>
+          <circle cx="32" cy="70" r="5" fill="#e0f2fe" />
+          <path d="M26 86 L32 76 L38 86 Z" fill="#38bdf8" />
+          <circle cx="88" cy="38" r="5" fill="#fef9c3" />
+          <path d="M82 54 L88 44 L94 54 Z" fill="#0ea5e9" />
+          <path d="M36 68 Q56 32 82 40" fill="none" stroke="#7dd3fc" strokeWidth="3.2" strokeLinecap="round" className="ca-comet-arc" />
+        </g>
+      );
+
+    // ── SUMMON WEAPON: Spinning golden rune ring cycling sword / axe / bow ──
+    case 'summon_weapon':
+      return (
+        <g>
+          <circle cx="60" cy="58" r="28" fill="none" stroke="#fbbf24" strokeWidth="1.8" strokeDasharray="5 4" className="ca-spin-slow" />
+          <circle cx="60" cy="58" r="20" fill="none" stroke="#38bdf8" strokeWidth="1.4" strokeDasharray="3 3" className="ca-spin-rev" />
+          {/* Weapon 1: Sword */}
+          <g className="ca-cycle-1" transform="translate(60 58) rotate(-30)">
+            <path d="M0 -24 L3 -16 L2.5 8 L-2.5 8 L-3 -16 Z" fill="#e0f2fe" />
+            <rect x="-8" y="8" width="16" height="3" fill="#fbbf24" />
+            <rect x="-2" y="11" width="4" height="7" fill="#78350f" />
+          </g>
+          {/* Weapon 2: Battle Axe */}
+          <g className="ca-cycle-2" transform="translate(60 58) rotate(12)">
+            <rect x="-2" y="-22" width="4" height="42" fill="#b45309" />
+            <path d="M2 -18 C14 -20, 18 -6, 12 2 C8 -2, 4 -4, 2 -4 Z" fill="#bae6fd" stroke="#38bdf8" strokeWidth="1" />
+          </g>
+          {/* Weapon 3: Arcane Bow */}
+          <g className="ca-cycle-3" transform="translate(60 58)">
+            <path d="M-6 -20 C12 -10, 12 10, -6 20" fill="none" stroke="#fde047" strokeWidth="2.8" strokeLinecap="round" />
+            <line x1="-6" y1="-20" x2="-6" y2="20" stroke="#e0f2fe" strokeWidth="1.2" />
+            <line x1="-10" y1="0" x2="14" y2="0" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" />
+          </g>
+        </g>
+      );
+
+    // ── FALLBACK (Relic / Custom Cards) ──
+    default: {
+      const theme = resolveArtTheme(cardId, category);
+      const tAcc = THEME_ACCENT[theme];
+      return (
+        <g>
+          <circle cx="60" cy="58" r="25" fill="none" stroke={tAcc.gem} strokeWidth="1.6" strokeDasharray="5 3" className="ca-spin-slow" />
+          <polygon points="60,30 82,58 60,86 38,58" fill="none" stroke={tAcc.gemLight} strokeWidth="1.8" className="ca-pulse-beat" />
+          <circle cx="60" cy="58" r="6" fill={accent.gem} />
+        </g>
+      );
+    }
+  }
+}
+
 /**
- * Clean centered focal spell emblem floating over matte obsidian (#121116)
- * with a restrained soft radial spotlight — zero busy gradients or cartoon backgrounds.
+ * Animated spell hologram floating over matte obsidian (#121116)
+ * so players immediately recognize what each card does visually.
  */
 export const CardArtScene: React.FC<{
   cardId: string;
@@ -140,170 +614,22 @@ export const CardArtScene: React.FC<{
     >
       <defs>
         <radialGradient id={radId} cx="50%" cy="48%" r="48%">
-          <stop offset="0%" stopColor={accent.glow} stopOpacity="0.36" />
-          <stop offset="44%" stopColor={accent.glow} stopOpacity="0.1" />
-          <stop offset="76%" stopColor="#121116" stopOpacity="0" />
+          <stop offset="0%" stopColor={accent.glow} stopOpacity="0.4" />
+          <stop offset="48%" stopColor={accent.glow} stopOpacity="0.12" />
+          <stop offset="80%" stopColor="#121116" stopOpacity="0" />
         </radialGradient>
       </defs>
 
       <rect width="120" height="120" fill="#121116" />
       <circle cx="60" cy="58" r="54" fill={`url(#${radId})`} />
-
-      {theme === 'sword' && (
-        <g transform="translate(60 58) rotate(-32)">
-          {/* Clean steel longsword with warm gold hilt */}
-          <path d="M0 -36 L5 -24 L4 14 L-4 14 L-5 -24 Z" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="0.9" />
-          <line x1="0" y1="-33" x2="0" y2="13" stroke="#ffffff" strokeWidth="1.4" />
-          <path d="M-13 14 Q0 19 13 14 L11 18 Q0 22 -11 18 Z" fill="#d4af37" />
-          <rect x="-2.4" y="18" width="4.8" height="12" rx="1" fill="#452719" />
-          <circle cx="0" cy="32" r="3.4" fill="#d4af37" />
-        </g>
-      )}
-
-      {theme === 'flight' && (
-        <g>
-          {/* Swirling cyan wind vortex */}
-          <path
-            d="M32 62 C32 42 50 32 68 36 C82 39 90 52 84 66 C78 79 62 84 50 77 C41 72 40 60 48 53 C55 47 67 49 71 57 C73 63 68 69 61 69 C56 69 53 65 55 60"
-            fill="none"
-            stroke="#38bdf8"
-            strokeWidth="3.2"
-            strokeLinecap="round"
-          />
-          <path
-            d="M27 52 C33 35 53 26 73 30 C90 34 97 51 90 67"
-            fill="none"
-            stroke="#bae6fd"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            opacity="0.85"
-          />
-          <circle cx="88" cy="36" r="2" fill="#e0f2fe" />
-          <circle cx="34" cy="76" r="1.8" fill="#7dd3fc" />
-          <circle cx="82" cy="80" r="1.6" fill="#38bdf8" />
-        </g>
-      )}
-
-      {theme === 'fire' && (
-        <g>
-          {/* Crisp layered teardrop flame + floating sparks */}
-          <path
-            d="M60 22 C74 39 83 54 79 73 C76 85 68 92 60 92 C52 92 44 85 41 73 C37 54 46 39 60 22 Z"
-            fill="#f97316"
-          />
-          <path
-            d="M60 36 C69 49 74 61 71 74 C69 83 65 87 60 87 C55 87 51 83 49 74 C46 61 51 49 60 36 Z"
-            fill="#fbbf24"
-          />
-          <path
-            d="M60 52 C65 61 67 69 65 77 C64 82 62 84 60 84 C58 84 56 82 55 77 C53 69 55 61 60 52 Z"
-            fill="#fef9c3"
-          />
-          <circle cx="42" cy="40" r="1.7" fill="#fde047" />
-          <circle cx="80" cy="44" r="1.5" fill="#fb923c" />
-          <circle cx="77" cy="29" r="1.3" fill="#fef08a" />
-        </g>
-      )}
-
-      {theme === 'portal' && (
-        <g>
-          {/* Luminous violet dimensional archway */}
-          <path
-            d="M36 90 V52 C36 36 46 27 60 27 C74 27 84 36 84 52 V90"
-            fill="none"
-            stroke="#c084fc"
-            strokeWidth="4.2"
-            strokeLinecap="round"
-          />
-          <path
-            d="M42 90 V54 C42 41 49 34 60 34 C71 34 78 41 78 54 V90 Z"
-            fill="#7e22ce"
-            opacity="0.72"
-          />
-          <path
-            d="M49 90 V57 C49 47 54 42 60 42 C66 42 71 47 71 57 V90 Z"
-            fill="#f3e8ff"
-            opacity="0.92"
-          />
-          <circle cx="32" cy="36" r="1.6" fill="#d8b4fe" />
-          <circle cx="88" cy="40" r="1.8" fill="#c084fc" />
-        </g>
-      )}
-
-      {theme === 'stealth' && (
-        <g>
-          {/* Hooded obsidian cloak with glowing twin eyes */}
-          <path
-            d="M60 25 C71 25 78 34 78 45 L87 90 L33 90 L42 45 C42 34 49 25 60 25 Z"
-            fill="#090710"
-            stroke="#c084fc"
-            strokeWidth="1.6"
-          />
-          <path
-            d="M60 33 C66 33 70 39 70 46 C70 53 66 58 60 58 C54 58 50 53 50 46 C50 39 54 33 60 33 Z"
-            fill="#040308"
-          />
-          <circle cx="55.5" cy="45" r="2.1" fill="#f3e8ff" />
-          <circle cx="64.5" cy="45" r="2.1" fill="#f3e8ff" />
-          <circle cx="35" cy="46" r="1.4" fill="#c084fc" opacity="0.85" />
-          <circle cx="85" cy="52" r="1.6" fill="#a855f7" opacity="0.85" />
-        </g>
-      )}
-
-      {theme === 'heal' && (
-        <g>
-          {/* Luminous emerald sprout */}
-          <path d="M60 88 V48" stroke="#4ade80" strokeWidth="2.8" strokeLinecap="round" />
-          <path
-            d="M60 58 C46 58 37 48 39 36 C51 36 60 45 60 58 Z"
-            fill="#22c55e"
-            stroke="#bbf7d0"
-            strokeWidth="1"
-          />
-          <path
-            d="M60 52 C60 39 69 30 81 30 C83 42 74 52 60 52 Z"
-            fill="#4ade80"
-            stroke="#dcfce7"
-            strokeWidth="1"
-          />
-          <circle cx="43" cy="70" r="1.6" fill="#86efac" />
-          <circle cx="78" cy="64" r="1.8" fill="#4ade80" />
-          <circle cx="60" cy="27" r="1.5" fill="#bbf7d0" />
-        </g>
-      )}
-
-      {theme === 'shield' && (
-        <g>
-          {/* Dark sapphire heraldic ward shield */}
-          <path
-            d="M60 26 L83 35 V57 C83 74 72 86 60 92 C48 86 37 74 37 57 V35 Z"
-            fill="#0f172a"
-            stroke="#93c5fd"
-            strokeWidth="2.2"
-          />
-          <path
-            d="M60 34 L75 40 V57 C75 69 68 78 60 83 C52 78 45 69 45 57 V40 Z"
-            fill="#1d4ed8"
-            opacity="0.55"
-          />
-          <path d="M60 41 V76 M48 56 H72" stroke="#dbeafe" strokeWidth="2.2" strokeLinecap="round" />
-        </g>
-      )}
-
-      {(theme === 'beast' || theme === 'arcane') && (
-        <g>
-          <circle cx="60" cy="58" r="24" fill="none" stroke={accent.gem} strokeWidth="1.5" strokeDasharray="5 3" />
-          <polygon points="60,30 80,58 60,86 40,58" fill="none" stroke={accent.gemLight} strokeWidth="1.8" />
-          <circle cx="60" cy="58" r="6" fill={accent.gem} />
-        </g>
-      )}
+      {renderKineticArtwork(cardId, category, accent)}
     </svg>
   );
 };
 
 /**
- * Wide dramatic dark-obsidian banner artwork rendered at the top of the
- * Full Grimoire right-hand Card Detail Inspector.
+ * Wide dramatic dark-obsidian kinetic banner artwork rendered at the top of the
+ * Grimoire Card Detail Inspector.
  */
 export const CardDetailBanner: React.FC<{
   cardId: string;
@@ -336,115 +662,9 @@ export const CardDetailBanner: React.FC<{
 
       <rect width="260" height="110" fill="#0e0f15" />
       <ellipse cx="136" cy="52" rx="115" ry="52" fill={`url(#${radId})`} />
-
-      {theme === 'fire' && (
-        <g>
-          {/* High-velocity diagonal fire lance matching Ignis Bolt reference */}
-          <path d="M56 96 L154 24 L172 16 L158 34 L72 102 Z" fill="#f97316" opacity="0.85" />
-          <path d="M90 76 L166 20 L146 42 Z" fill="#fef08a" />
-          <path d="M128 36 C144 24 166 15 184 12 C175 26 160 40 144 48 Z" fill="#fde047" />
-          <circle cx="88" cy="48" r="2" fill="#fde047" />
-          <circle cx="192" cy="44" r="2.2" fill="#fb923c" />
-          <circle cx="116" cy="82" r="1.6" fill="#fdba74" />
-          <circle cx="198" cy="24" r="1.4" fill="#fef9c3" />
-        </g>
-      )}
-
-      {theme === 'sword' && (
-        <g transform="translate(132 54) rotate(-52)">
-          <path d="M0 -62 L7 -42 L5.5 28 L-5.5 28 L-7 -42 Z" fill="#e2e8f0" stroke="#94a3b8" strokeWidth="1" />
-          <line x1="0" y1="-58" x2="0" y2="26" stroke="#ffffff" strokeWidth="1.6" />
-          <path d="M-18 28 Q0 34 18 28 L15 33 Q0 38 -15 33 Z" fill="#d4af37" />
-          <rect x="-3" y="33" width="6" height="18" rx="1.2" fill="#452719" />
-          <circle cx="0" cy="54" r="4" fill="#d4af37" />
-        </g>
-      )}
-
-      {theme === 'flight' && (
-        <g>
-          <path
-            d="M42 74 C76 42 128 24 196 36 C162 46 132 62 110 78"
-            fill="none"
-            stroke="#38bdf8"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-          />
-          <path
-            d="M66 86 C108 58 158 46 218 54"
-            fill="none"
-            stroke="#bae6fd"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <circle cx="176" cy="36" r="2.5" fill="#e0f2fe" />
-          <circle cx="96" cy="42" r="2" fill="#7dd3fc" />
-        </g>
-      )}
-
-      {theme === 'portal' && (
-        <g>
-          <path
-            d="M96 106 V48 C96 28 112 18 130 18 C148 18 164 28 164 48 V106"
-            fill="none"
-            stroke="#c084fc"
-            strokeWidth="4.5"
-          />
-          <path
-            d="M106 106 V50 C106 34 116 26 130 26 C144 26 154 34 154 50 V106 Z"
-            fill="#a855f7"
-            opacity="0.7"
-          />
-          <path
-            d="M118 106 V54 C118 42 123 36 130 36 C137 36 142 42 142 54 V106 Z"
-            fill="#f3e8ff"
-            opacity="0.9"
-          />
-        </g>
-      )}
-
-      {theme === 'stealth' && (
-        <g>
-          <path
-            d="M130 18 C145 18 155 30 155 46 L172 106 L88 106 L105 46 C105 30 115 18 130 18 Z"
-            fill="#07050c"
-            stroke="#c084fc"
-            strokeWidth="1.8"
-          />
-          <circle cx="122" cy="45" r="2.6" fill="#f3e8ff" />
-          <circle cx="138" cy="45" r="2.6" fill="#f3e8ff" />
-        </g>
-      )}
-
-      {theme === 'heal' && (
-        <g>
-          <path d="M130 98 V40" stroke="#4ade80" strokeWidth="3.2" strokeLinecap="round" />
-          <path d="M130 56 C108 56 96 42 100 26 C117 26 130 39 130 56 Z" fill="#22c55e" stroke="#bbf7d0" strokeWidth="1.2" />
-          <path d="M130 48 C130 32 143 20 160 20 C163 36 150 48 130 48 Z" fill="#4ade80" stroke="#dcfce7" strokeWidth="1.2" />
-          <circle cx="88" cy="64" r="2" fill="#86efac" />
-          <circle cx="174" cy="56" r="2.2" fill="#4ade80" />
-        </g>
-      )}
-
-      {theme === 'shield' && (
-        <g>
-          <path
-            d="M130 18 L166 31 V60 C166 82 149 96 130 103 C111 96 94 82 94 60 V31 Z"
-            fill="#0f172a"
-            stroke="#93c5fd"
-            strokeWidth="2.4"
-          />
-          <path d="M130 36 V84 M112 56 H148" stroke="#dbeafe" strokeWidth="2.6" strokeLinecap="round" />
-        </g>
-      )}
-
-      {(theme === 'beast' || theme === 'arcane') && (
-        <g>
-          <circle cx="130" cy="54" r="32" fill="none" stroke={accent.gem} strokeWidth="1.8" strokeDasharray="6 4" />
-          <polygon points="130,18 162,54 130,90 98,54" fill="none" stroke={accent.gemLight} strokeWidth="2" />
-          <circle cx="130" cy="54" r="8" fill={accent.gem} />
-        </g>
-      )}
-
+      <g transform="translate(70, -4)">
+        {renderKineticArtwork(cardId, category, accent)}
+      </g>
       <rect width="260" height="110" fill={`url(#${fadeId})`} />
     </svg>
   );
@@ -483,7 +703,6 @@ export const ArcaneCardView: React.FC<ArcaneCardVisualProps> = React.memo(
     isActive = false,
     isSelected = false,
     isLocked = false,
-    shortcut,
     compact = false,
     onClick,
     onMouseEnter,
@@ -531,12 +750,19 @@ export const ArcaneCardView: React.FC<ArcaneCardVisualProps> = React.memo(
           justifyContent: 'space-between',
         }}
       >
-        {/* Clean centered dark-spotlight vector artwork */}
+        {/* Kinetic animated spell scene */}
         <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
           <CardArtScene cardId={cardId} category={category} />
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'linear-gradient(180deg, rgba(12,11,16,0.35) 0%, rgba(12,11,16,0) 34%, rgba(12,11,16,0.85) 100%)',
+            }}
+          />
         </div>
 
-        {/* Top row: colored diamond + shortcut keycap (left) | Lv.X + right sub-line S-slot / charge pill */}
+        {/* Top row: element gem + optional slot badge (left) | Lv.X + charge count (right) */}
         <div
           style={{
             position: 'relative',
@@ -554,36 +780,20 @@ export const ArcaneCardView: React.FC<ArcaneCardVisualProps> = React.memo(
               <polygon points="5,0 10,5 5,10 0,5" fill={accent.gem} />
               <polygon points="5,1.6 8.4,5 5,5" fill={accent.gemLight} opacity="0.65" />
             </svg>
-            {shortcut ? (
+            {equippedSlot >= 0 && (
               <span
                 style={{
                   background: '#eab338',
                   color: '#141210',
                   borderRadius: '3px',
                   padding: '0 4px',
-                  fontSize: '9px',
+                  fontSize: compact ? '8px' : '9px',
                   fontWeight: 800,
                   lineHeight: 1.25,
                 }}
               >
-                {shortcut}
+                {equippedSlot + 1}
               </span>
-            ) : (
-              equippedSlot >= 0 && (
-                <span
-                  style={{
-                    background: '#eab338',
-                    color: '#141210',
-                    borderRadius: '3px',
-                    padding: '0 4px',
-                    fontSize: compact ? '7.5px' : '8.5px',
-                    fontWeight: 800,
-                    lineHeight: 1.25,
-                  }}
-                >
-                  {equippedSlot + 1}
-                </span>
-              )
             )}
           </span>
 
@@ -611,42 +821,23 @@ export const ArcaneCardView: React.FC<ArcaneCardVisualProps> = React.memo(
               <span>{isLocked ? 'Locked' : `Lv.${level}`}</span>
             </span>
 
-            {((shortcut && equippedSlot >= 0) || (!isLocked && isChargeBased && charges !== null)) && (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-                {shortcut && equippedSlot >= 0 && (
-                  <span
-                    style={{
-                      padding: '0 3px',
-                      borderRadius: '3px',
-                      background: 'rgba(14, 15, 21, 0.85)',
-                      color: '#eab338',
-                      fontSize: '7.5px',
-                      fontWeight: 700,
-                      lineHeight: 1.25,
-                    }}
-                  >
-                    S{equippedSlot + 1}
-                  </span>
-                )}
-                {!isLocked && isChargeBased && charges !== null && (
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '1.5px',
-                      padding: '0 3.5px',
-                      borderRadius: '3px',
-                      background: 'rgba(14, 15, 21, 0.85)',
-                      fontSize: '7.5px',
-                      fontWeight: 700,
-                      lineHeight: 1.25,
-                      color: charges > 0 ? '#7dd3fc' : '#f87171',
-                    }}
-                  >
-                    <ChargeIcon size={6.5} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
-                    <span>{charges}</span>
-                  </span>
-                )}
+            {!isLocked && isChargeBased && charges !== null && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '1.5px',
+                  padding: '0 3.5px',
+                  borderRadius: '3px',
+                  background: 'rgba(14, 15, 21, 0.85)',
+                  fontSize: '7.5px',
+                  fontWeight: 700,
+                  lineHeight: 1.25,
+                  color: charges > 0 ? '#7dd3fc' : '#f87171',
+                }}
+              >
+                <ChargeIcon size={6.5} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
+                <span>{charges}</span>
               </span>
             )}
           </div>

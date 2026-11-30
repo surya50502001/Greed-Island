@@ -1,0 +1,242 @@
+/* GPU-composited kinetic spell animations so every card communicates its mechanic visually at a glance */
+
+@keyframes ca-slash-sweep {
+  0%, 100% { transform: rotate(-28deg) scale(0.95); opacity: 0.78; }
+  45% { transform: rotate(34deg) scale(1.06); opacity: 1; }
+  75% { transform: rotate(18deg) scale(1); opacity: 0.9; }
+}
+
+@keyframes ca-arc-flash {
+  0%, 100% { opacity: 0.18; stroke-dashoffset: 68; }
+  45% { opacity: 1; stroke-dashoffset: 0; }
+  80% { opacity: 0.25; stroke-dashoffset: -42; }
+}
+
+@keyframes ca-wing-l {
+  0%, 100% { transform: rotate(0deg) scaleY(1); }
+  50% { transform: rotate(-16deg) scaleY(0.86); }
+}
+
+@keyframes ca-wing-r {
+  0%, 100% { transform: rotate(0deg) scaleY(1); }
+  50% { transform: rotate(16deg) scaleY(0.86); }
+}
+
+@keyframes ca-float-y {
+  0%, 100% { transform: translateY(3px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes ca-wind-rise {
+  0% { transform: translateY(14px); opacity: 0; }
+  35% { opacity: 0.85; }
+  100% { transform: translateY(-16px); opacity: 0; }
+}
+
+@keyframes ca-stealth-fade {
+  0%, 100% { opacity: 0.95; filter: drop-shadow(0 0 3px rgba(192,132,252,0.5)); }
+  50% { opacity: 0.16; filter: drop-shadow(0 0 8px rgba(192,132,252,0.9)); }
+}
+
+@keyframes ca-pulse-beat {
+  0%, 100% { transform: scale(0.92); opacity: 0.85; }
+  45% { transform: scale(1.1); opacity: 1; }
+}
+
+@keyframes ca-float-plus-1 {
+  0% { transform: translateY(10px) scale(0.7); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translateY(-14px) scale(1.08); opacity: 0; }
+}
+
+@keyframes ca-float-plus-2 {
+  0% { transform: translateY(14px) scale(0.6); opacity: 0; }
+  40% { opacity: 0.95; }
+  100% { transform: translateY(-12px) scale(1); opacity: 0; }
+}
+
+@keyframes ca-lance-fly {
+  0% { transform: translate(-18px, 18px) scale(0.85); opacity: 0.25; }
+  55% { transform: translate(8px, -8px) scale(1.06); opacity: 1; }
+  85% { transform: translate(12px, -12px) scale(0.95); opacity: 0.85; }
+  100% { transform: translate(-18px, 18px) scale(0.85); opacity: 0.25; }
+}
+
+@keyframes ca-flare-pop {
+  0%, 40%, 100% { transform: scale(0.35); opacity: 0; }
+  65% { transform: scale(1.22); opacity: 1; }
+  88% { transform: scale(1.45); opacity: 0; }
+}
+
+@keyframes ca-cleave-wave {
+  0% { transform: translate(-8px, 6px) scale(0.72); opacity: 0.2; }
+  50% { transform: translate(6px, -6px) scale(1.12); opacity: 1; }
+  100% { transform: translate(14px, -14px) scale(1.28); opacity: 0; }
+}
+
+@keyframes ca-dash-lunge {
+  0%, 100% { transform: translateX(-12px); opacity: 0.65; }
+  45% { transform: translateX(11px) scale(1.06); opacity: 1; }
+  75% { transform: translateX(6px); opacity: 0.85; }
+}
+
+@keyframes ca-nova-ring {
+  0% { transform: scale(0.28); opacity: 1; }
+  75% { transform: scale(1.28); opacity: 0.72; }
+  100% { transform: scale(1.52); opacity: 0; }
+}
+
+@keyframes ca-nova-ring-delay {
+  0%, 25% { transform: scale(0.25); opacity: 0; }
+  45% { opacity: 0.95; }
+  100% { transform: scale(1.48); opacity: 0; }
+}
+
+@keyframes ca-spin-slow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ca-spin-rev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes ca-bolt-deflect {
+  0% { transform: translate(18px, -12px); opacity: 0; }
+  35% { transform: translate(0px, 0px); opacity: 1; }
+  65% { transform: translate(14px, 12px) rotate(35deg); opacity: 0.7; }
+  100% { transform: translate(22px, 18px) rotate(45deg); opacity: 0; }
+}
+
+@keyframes ca-dome-shimmer {
+  0%, 100% { opacity: 0.45; transform: scale(0.98); }
+  50% { opacity: 0.92; transform: scale(1.03); }
+}
+
+@keyframes ca-chevron-race {
+  0% { transform: translateX(-14px); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translateX(14px); opacity: 0; }
+}
+
+@keyframes ca-hook-shoot {
+  0%, 100% { transform: translate(-12px, 10px) scale(0.8); opacity: 0.75; }
+  45% { transform: translate(8px, -8px) scale(1.08); opacity: 1; }
+  75% { transform: translate(-4px, 4px) scale(0.95); opacity: 0.95; }
+}
+
+@keyframes ca-suck-in-1 {
+  0% { transform: translate(18px, -14px) scale(1); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translate(0px, 0px) scale(0.35); opacity: 0; }
+}
+
+@keyframes ca-suck-in-2 {
+  0% { transform: translate(-18px, 14px) scale(1); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translate(0px, 0px) scale(0.35); opacity: 0; }
+}
+
+@keyframes ca-decoy-split {
+  0%, 100% { transform: translateX(0px); opacity: 0.25; }
+  50% { transform: translateX(13px); opacity: 0.85; }
+}
+
+@keyframes ca-eye-sweep {
+  0%, 100% { transform: rotate(-22deg); opacity: 0.55; }
+  50% { transform: rotate(22deg); opacity: 0.95; }
+}
+
+@keyframes ca-warp-blink {
+  0%, 100% { opacity: 1; transform: translateX(-12px) scale(1); }
+  35% { opacity: 0.15; transform: translateX(-12px) scale(0.6); }
+  55% { opacity: 0.15; transform: translateX(12px) scale(0.6); }
+  80% { opacity: 1; transform: translateX(12px) scale(1); }
+}
+
+@keyframes ca-comet-arc {
+  0% { stroke-dashoffset: 90; opacity: 0.2; }
+  55% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: -70; opacity: 0.2; }
+}
+
+@keyframes ca-cycle-1 {
+  0%, 30% { opacity: 1; transform: scale(1); }
+  35%, 95% { opacity: 0; transform: scale(0.75); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes ca-cycle-2 {
+  0%, 30% { opacity: 0; transform: scale(0.75); }
+  35%, 64% { opacity: 1; transform: scale(1); }
+  69%, 100% { opacity: 0; transform: scale(0.75); }
+}
+
+@keyframes ca-cycle-3 {
+  0%, 64% { opacity: 0; transform: scale(0.75); }
+  69%, 96% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.75); }
+}
+
+@keyframes ca-siphon-flow {
+  0% { transform: translateX(14px) scale(0.7); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translateX(-14px) scale(1.1); opacity: 0; }
+}
+
+@keyframes ca-reflect-arrow {
+  0% { transform: translate(16px, -10px); opacity: 0; }
+  40% { transform: translate(0px, 0px); opacity: 1; }
+  85% { transform: translate(18px, -14px) scaleX(-1); opacity: 0.9; }
+  100% { transform: translate(22px, -18px) scaleX(-1); opacity: 0; }
+}
+
+.ca-origin-center {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.ca-slash-sweep { transform-box: fill-box; transform-origin: 50% 80%; animation: ca-slash-sweep 1.8s ease-in-out infinite; }
+.ca-arc-flash { stroke-dasharray: 72; animation: ca-arc-flash 1.8s ease-in-out infinite; }
+.ca-wing-l { transform-box: fill-box; transform-origin: right center; animation: ca-wing-l 1.5s ease-in-out infinite; }
+.ca-wing-r { transform-box: fill-box; transform-origin: left center; animation: ca-wing-r 1.5s ease-in-out infinite; }
+.ca-float-y { transform-box: fill-box; transform-origin: center; animation: ca-float-y 2.1s ease-in-out infinite; }
+.ca-wind-rise-1 { animation: ca-wind-rise 1.6s linear infinite; }
+.ca-wind-rise-2 { animation: ca-wind-rise 1.6s linear 0.75s infinite; }
+.ca-stealth-fade { transform-box: fill-box; transform-origin: center; animation: ca-stealth-fade 2.4s ease-in-out infinite; }
+.ca-pulse-beat { transform-box: fill-box; transform-origin: center; animation: ca-pulse-beat 1.5s ease-in-out infinite; }
+.ca-float-plus-1 { transform-box: fill-box; transform-origin: center; animation: ca-float-plus-1 1.7s ease-out infinite; }
+.ca-float-plus-2 { transform-box: fill-box; transform-origin: center; animation: ca-float-plus-2 1.7s ease-out 0.8s infinite; }
+.ca-lance-fly { transform-box: fill-box; transform-origin: center; animation: ca-lance-fly 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+.ca-flare-pop { transform-box: fill-box; transform-origin: center; animation: ca-flare-pop 1.5s ease-out infinite; }
+.ca-cleave-wave { transform-box: fill-box; transform-origin: center; animation: ca-cleave-wave 1.55s ease-out infinite; }
+.ca-dash-lunge { transform-box: fill-box; transform-origin: center; animation: ca-dash-lunge 1.5s ease-in-out infinite; }
+.ca-nova-ring { transform-box: fill-box; transform-origin: center; animation: ca-nova-ring 1.7s ease-out infinite; }
+.ca-nova-ring-delay { transform-box: fill-box; transform-origin: center; animation: ca-nova-ring-delay 1.7s ease-out infinite; }
+.ca-spin-slow { transform-box: fill-box; transform-origin: center; animation: ca-spin-slow 7s linear infinite; }
+.ca-spin-rev { transform-box: fill-box; transform-origin: center; animation: ca-spin-rev 5.5s linear infinite; }
+.ca-bolt-deflect { transform-box: fill-box; transform-origin: center; animation: ca-bolt-deflect 1.7s ease-in-out infinite; }
+.ca-dome-shimmer { transform-box: fill-box; transform-origin: center; animation: ca-dome-shimmer 2.1s ease-in-out infinite; }
+.ca-chevron-1 { animation: ca-chevron-race 1.2s linear infinite; }
+.ca-chevron-2 { animation: ca-chevron-race 1.2s linear 0.4s infinite; }
+.ca-hook-shoot { transform-box: fill-box; transform-origin: center; animation: ca-hook-shoot 1.7s ease-in-out infinite; }
+.ca-suck-1 { animation: ca-suck-in-1 1.5s ease-in infinite; }
+.ca-suck-2 { animation: ca-suck-in-2 1.5s ease-in 0.55s infinite; }
+.ca-decoy-split { transform-box: fill-box; transform-origin: center; animation: ca-decoy-split 2.1s ease-in-out infinite; }
+.ca-eye-sweep { transform-box: fill-box; transform-origin: 50% 42%; animation: ca-eye-sweep 2.2s ease-in-out infinite; }
+.ca-warp-blink { transform-box: fill-box; transform-origin: center; animation: ca-warp-blink 2.0s ease-in-out infinite; }
+.ca-comet-arc { stroke-dasharray: 95; animation: ca-comet-arc 2.1s ease-in-out infinite; }
+.ca-cycle-1 { transform-box: fill-box; transform-origin: center; animation: ca-cycle-1 3.0s ease-in-out infinite; }
+.ca-cycle-2 { transform-box: fill-box; transform-origin: center; animation: ca-cycle-2 3.0s ease-in-out infinite; }
+.ca-cycle-3 { transform-box: fill-box; transform-origin: center; animation: ca-cycle-3 3.0s ease-in-out infinite; }
+.ca-siphon-1 { animation: ca-siphon-flow 1.4s ease-in-out infinite; }
+.ca-siphon-2 { animation: ca-siphon-flow 1.4s ease-in-out 0.65s infinite; }
+.ca-reflect-arrow { transform-box: fill-box; transform-origin: center; animation: ca-reflect-arrow 1.75s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  [class*="ca-"] {
+    animation: none !important;
+  }
+}
+

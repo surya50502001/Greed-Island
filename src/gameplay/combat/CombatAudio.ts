@@ -64,3 +64,93 @@ export function playSwordHitSound(isFinisher: boolean): void {
     // Ignore audio errors
   }
 }
+
+export type SpellAudioKind = 'fire' | 'slash' | 'shield' | 'heal' | 'gravity' | 'dash';
+
+export function playSpellCastSound(kind: SpellAudioKind): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    if (kind === 'fire') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.26);
+      gain.gain.setValueAtTime(0.16, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+    } else if (kind === 'slash') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(135, now + 0.21);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    } else if (kind === 'shield') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(480, now);
+      osc.frequency.exponentialRampToValueAtTime(740, now + 0.22);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    } else if (kind === 'heal') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(523, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.32);
+      gain.gain.setValueAtTime(0.13, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    } else if (kind === 'gravity') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(210, now);
+      osc.frequency.exponentialRampToValueAtTime(52, now + 0.42);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+    } else {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(780, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.18);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    }
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+export function playSpellExplosionSound(scale = 1): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(140 * Math.max(0.7, Math.min(1.3, scale)), now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.32);
+    subGain.gain.setValueAtTime(Math.min(0.32, 0.24 * scale), now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.35);
+
+    const crackle = ctx.createOscillator();
+    const crackleGain = ctx.createGain();
+    crackle.type = 'sawtooth';
+    crackle.frequency.setValueAtTime(280, now);
+    crackle.frequency.exponentialRampToValueAtTime(58, now + 0.2);
+    crackleGain.gain.setValueAtTime(0.14, now);
+    crackleGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    crackle.connect(crackleGain);
+    crackleGain.connect(ctx.destination);
+    crackle.start(now);
+    crackle.stop(now + 0.23);
+  } catch {
+    // Ignore audio errors
+  }
+}

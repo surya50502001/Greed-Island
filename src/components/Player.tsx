@@ -73,6 +73,8 @@ export interface PlayerCombatBridge {
   triggerDeath: () => void;
   reviveAtStartingPlaza: (x?: number, z?: number) => void;
   isBlocking: () => boolean;
+  triggerSpellDash?: (speed?: number) => void;
+  blinkForward?: (distance?: number) => void;
 }
 
 interface PlayerProps {
@@ -93,6 +95,7 @@ interface PlayerProps {
   activeTravel?: SpellTravelEvent | null;
   localPlayerId?: string;
   flightSpeedMultiplier?: number;
+  moveSpeedMultiplier?: number;
   weaponAttackBonus?: number;
   initialSpawn?: { x: number; y: number; z: number; yaw: number } | null;
   characterName?: string | null;
@@ -141,6 +144,7 @@ export function Player({
   activeTravel = null,
   localPlayerId = 'local-player',
   flightSpeedMultiplier = 1,
+  moveSpeedMultiplier = 1,
   weaponAttackBonus = 0,
   initialSpawn = null,
   characterName = null,
@@ -292,6 +296,12 @@ export function Player({
           controllerRef.current.reviveAt(x, z);
         },
         isBlocking: () => hasWeapon && controllerRef.current.getIsBlocking(),
+        triggerSpellDash: (speed = 20) => {
+          controllerRef.current.triggerSpellDash(speed);
+        },
+        blinkForward: (distance = 13) => {
+          controllerRef.current.blinkForward(distance);
+        },
       };
     }
     if (touchBridgeRef) {
@@ -845,7 +855,8 @@ export function Player({
       isFlying,
       hasWeapon,
       isGrimoireOpen,
-      flightSpeedMultiplier
+      flightSpeedMultiplier,
+      moveSpeedMultiplier
     );
 
     // Sync shared player position ref for Enemies & World
