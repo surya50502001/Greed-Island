@@ -155,94 +155,392 @@ export function playSpellExplosionSound(scale = 1): void {
   }
 }
 
+interface ActiveAtomicBus {
+  master: GainNode;
+  sources: AudioScheduledSourceNode[];
+}
+
+let activeAtomicBus: ActiveAtomicBus | null = null;
+let cachedNoiseBuffer: AudioBuffer | null = null;
+
+function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (cachedNoiseBuffer && cachedNoiseBuffer.sampleRate === ctx.sampleRate) {
+    return cachedNoiseBuffer;
+  }
+  const length = Math.floor(ctx.sampleRate * 2.5);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < length; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  cachedNoiseBuffer = buffer;
+  return buffer;
+}
+
+/** Immediately fades out and stops all active Atomic cinematic WebAudio nodes (death/cancel/unmount). */
+export function stopAtomicAudio(): void {
+  const bus = activeAtomicBus;
+  activeAtomicBus = null;
+  if (!bus) return;
+  try {
+    const ctx = getAudioContext();
+    if (ctx) {
+      const now = ctx.currentTime;
+      bus.master.gain.cancelScheduledValues(now);
+      bus.master.gain.setValueAtTime(Math.max(0.0001, bus.master.gain.value), now);
+      bus.master.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+      for (const src of bus.sources) {
+        try {
+          src.stop(now + 0.08);
+        } catch {
+          // Already stopped
+        }
+      }
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+function createAtomicBus(ctx: AudioContext): ActiveAtomicBus {
+  stopAtomicAudio();
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(1.0, ctx.currentTime);
+  master.connect(ctx.destination);
+  const bus: ActiveAtomicBus = { master, sources: [] };
+  activeAtomicBus = bus;
+  return bus;
+}
+
 /**
- * Iconic "I Am Atomic" charge buildup -> eerie vacuum silence gap (1.92s -> 2.25s).
+ * Phase 1 (0–10s): Shadow Sovereign dark-mana transformation buildup.
+ * Deep resonant hum, filtered dark-energy cloth-weaving wind, and rising crystalline shimmer.
  */
-export function playAtomicCastSequence(): void {
+export function playAtomicTransformAudio(): void {
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
+    const bus = createAtomicBus(ctx);
     const now = ctx.currentTime;
 
-    // 1. Rising compressed mana resonance
-    const base = ctx.createOscillator();
-    const baseGain = ctx.createGain();
-    base.type = 'sine';
-    base.frequency.setValueAtTime(165, now);
-    base.frequency.exponentialRampToValueAtTime(740, now + 1.88);
-    baseGain.gain.setValueAtTime(0.02, now);
-    baseGain.gain.exponentialRampToValueAtTime(0.24, now + 1.82);
-    baseGain.gain.exponentialRampToValueAtTime(0.0005, now + 1.92); // sharp cut into vacuum silence
-    base.connect(baseGain);
-    baseGain.connect(ctx.destination);
-    base.start(now);
-    base.stop(now + 1.94);
+    // 1. Deep resonant shadow hum (52Hz -> 96Hz over 10s)
+    const hum = ctx.createOscillator();
+    const humGain = ctx.createGain();
+    hum.type = 'sine';
+    hum.frequency.setValueAtTime(52, now);
+    hum.frequency.exponentialRampToValueAtTime(96, now + 10.0);
+    humGain.gain.setValueAtTime(0.001, now);
+    humGain.gain.linearRampToValueAtTime(0.18, now + 1.4);
+    humGain.gain.linearRampToValueAtTime(0.24, now + 9.4);
+    humGain.gain.exponentialRampToValueAtTime(0.001, now + 10.15);
+    hum.connect(humGain);
+    humGain.connect(bus.master);
+    hum.start(now);
+    hum.stop(now + 10.2);
+    bus.sources.push(hum);
 
-    // 2. High crystalline leg-to-head scanner shimmer
+    // 2. Rising crystalline fabric-reveal shimmer (210Hz -> 820Hz)
     const shimmer = ctx.createOscillator();
     const shimmerGain = ctx.createGain();
     shimmer.type = 'triangle';
-    shimmer.frequency.setValueAtTime(580, now);
-    shimmer.frequency.exponentialRampToValueAtTime(1760, now + 1.85);
-    shimmerGain.gain.setValueAtTime(0.015, now);
-    shimmerGain.gain.exponentialRampToValueAtTime(0.11, now + 1.75);
-    shimmerGain.gain.exponentialRampToValueAtTime(0.0005, now + 1.9);
+    shimmer.frequency.setValueAtTime(210, now);
+    shimmer.frequency.exponentialRampToValueAtTime(420, now + 3.0);
+    shimmer.frequency.exponentialRampToValueAtTime(840, now + 9.6);
+    shimmerGain.gain.setValueAtTime(0.005, now);
+    shimmerGain.gain.linearRampToValueAtTime(0.055, now + 3.0);
+    shimmerGain.gain.linearRampToValueAtTime(0.11, now + 9.2);
+    shimmerGain.gain.exponentialRampToValueAtTime(0.0005, now + 10.05);
     shimmer.connect(shimmerGain);
-    shimmerGain.connect(ctx.destination);
+    shimmerGain.connect(bus.master);
     shimmer.start(now);
-    shimmer.stop(now + 1.92);
+    shimmer.stop(now + 10.1);
+    bus.sources.push(shimmer);
+
+    // 3. Filtered dark-mana energy stream noise sweeping upward
+    const noise = ctx.createBufferSource();
+    noise.buffer = getNoiseBuffer(ctx);
+    noise.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(3.2, now);
+    filter.frequency.setValueAtTime(180, now);
+    filter.frequency.exponentialRampToValueAtTime(1150, now + 9.8);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.08, now + 2.5);
+    noiseGain.gain.linearRampToValueAtTime(0.12, now + 9.3);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0005, now + 10.05);
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(bus.master);
+    noise.start(now);
+    noise.stop(now + 10.1);
+    bus.sources.push(noise);
+
+    // 4. Subtle dark sub-fifth harmonic swell entering during full-body orbit (3s -> 10s)
+    const fifth = ctx.createOscillator();
+    const fifthGain = ctx.createGain();
+    fifth.type = 'sawtooth';
+    const fifthFilter = ctx.createBiquadFilter();
+    fifthFilter.type = 'lowpass';
+    fifthFilter.frequency.setValueAtTime(240, now + 3.0);
+    fifthFilter.frequency.exponentialRampToValueAtTime(620, now + 9.8);
+    fifth.frequency.setValueAtTime(78, now + 3.0);
+    fifth.frequency.exponentialRampToValueAtTime(144, now + 9.8);
+    fifthGain.gain.setValueAtTime(0.0005, now + 3.0);
+    fifthGain.gain.linearRampToValueAtTime(0.085, now + 7.5);
+    fifthGain.gain.exponentialRampToValueAtTime(0.0005, now + 10.05);
+    fifth.connect(fifthFilter);
+    fifthFilter.connect(fifthGain);
+    fifthGain.connect(bus.master);
+    fifth.start(now + 3.0);
+    fifth.stop(now + 10.1);
+    bus.sources.push(fifth);
   } catch {
     // Ignore audio errors
   }
 }
 
+/** Backwards-compatible entry alias for Phase 1 transformation audio. */
+export function playAtomicCastSequence(): void {
+  playAtomicTransformAudio();
+}
+
 /**
- * Heavy sub-bass Atomic detonation pressure wave following the vacuum silence.
+ * Phase 2 (10–14s, duration 4.0s): Original anime ultimate charging buildup.
+ *   0.0 – 3.5s: Deep hum + rising harmonic pulse cadence ("du-du-du-duuu") + layered rumble + electrical crackle
+ *   3.5 – 4.0s: Complete 0.5-second dramatic vacuum silence right before detonation.
+ */
+export function playAtomicChargeAudio(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const bus = createAtomicBus(ctx);
+    const now = ctx.currentTime;
+    const silenceCut = now + 3.48;
+
+    // 1. Deep escalating magical core hum (72Hz -> 240Hz -> vacuum cut at 3.48s)
+    const core = ctx.createOscillator();
+    const coreGain = ctx.createGain();
+    core.type = 'sine';
+    core.frequency.setValueAtTime(72, now);
+    core.frequency.exponentialRampToValueAtTime(150, now + 2.4);
+    core.frequency.exponentialRampToValueAtTime(255, silenceCut);
+    coreGain.gain.setValueAtTime(0.04, now);
+    coreGain.gain.linearRampToValueAtTime(0.32, now + 3.25);
+    coreGain.gain.exponentialRampToValueAtTime(0.0001, silenceCut);
+    core.connect(coreGain);
+    coreGain.connect(bus.master);
+    core.start(now);
+    core.stop(silenceCut + 0.02);
+    bus.sources.push(core);
+
+    // 2. Rising rhythmic harmonic cadence ("du-du-du-duuu") stepping upward in pitch
+    const pulseSteps: Array<{ start: number; dur: number; f0: number; f1: number; vol: number }> = [
+      { start: 0.05, dur: 0.45, f0: 220, f1: 260, vol: 0.14 },
+      { start: 0.72, dur: 0.45, f0: 293, f1: 340, vol: 0.17 },
+      { start: 1.35, dur: 0.45, f0: 392, f1: 455, vol: 0.2 },
+      { start: 1.92, dur: 1.54, f0: 523, f1: 1180, vol: 0.25 },
+    ];
+    for (const step of pulseSteps) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2400, now + step.start);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(step.f0, now + step.start);
+      osc.frequency.exponentialRampToValueAtTime(step.f1, now + step.start + step.dur);
+      gain.gain.setValueAtTime(0.001, now + step.start);
+      gain.gain.linearRampToValueAtTime(step.vol, now + step.start + 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + step.start + step.dur);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(bus.master);
+      osc.start(now + step.start);
+      osc.stop(now + step.start + step.dur + 0.02);
+      bus.sources.push(osc);
+    }
+
+    // 3. Layered ground-tremor rumble + electrical arc crackle noise
+    const rumbleNoise = ctx.createBufferSource();
+    rumbleNoise.buffer = getNoiseBuffer(ctx);
+    rumbleNoise.loop = true;
+    const rumbleLp = ctx.createBiquadFilter();
+    rumbleLp.type = 'lowpass';
+    rumbleLp.frequency.setValueAtTime(140, now);
+    rumbleLp.frequency.exponentialRampToValueAtTime(420, silenceCut);
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.03, now);
+    rumbleGain.gain.linearRampToValueAtTime(0.24, now + 3.25);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.0001, silenceCut);
+    rumbleNoise.connect(rumbleLp);
+    rumbleLp.connect(rumbleGain);
+    rumbleGain.connect(bus.master);
+    rumbleNoise.start(now);
+    rumbleNoise.stop(silenceCut + 0.02);
+    bus.sources.push(rumbleNoise);
+
+    // 4. High electrical energy sizzle rising sharply into the silence cutoff
+    const arcNoise = ctx.createBufferSource();
+    arcNoise.buffer = getNoiseBuffer(ctx);
+    arcNoise.loop = true;
+    const arcBp = ctx.createBiquadFilter();
+    arcBp.type = 'bandpass';
+    arcBp.Q.setValueAtTime(4.5, now);
+    arcBp.frequency.setValueAtTime(1600, now);
+    arcBp.frequency.exponentialRampToValueAtTime(4800, silenceCut);
+    const arcGain = ctx.createGain();
+    arcGain.gain.setValueAtTime(0.005, now);
+    arcGain.gain.linearRampToValueAtTime(0.13, now + 3.3);
+    arcGain.gain.exponentialRampToValueAtTime(0.0001, silenceCut);
+    arcNoise.connect(arcBp);
+    arcBp.connect(arcGain);
+    arcGain.connect(bus.master);
+    arcNoise.start(now);
+    arcNoise.stop(silenceCut + 0.02);
+    bus.sources.push(arcNoise);
+    // 3.48s → 4.00s: crisp ~0.5s total vacuum silence before detonation!
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+/** Plays a subtle pulsing hum tick during the 30-second domain phase. */
+export function playAtomicDomainPulse(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(84, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 1.1);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.1);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 1.15);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 1.2);
+  } catch {
+    // Ignore
+  }
+}
+
+/** Phase 5 (46–49s): Reverse-reveal crystalline dissipation sound. */
+export function playAtomicRevertSound(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const bus = createAtomicBus(ctx);
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(720, now);
+    osc.frequency.exponentialRampToValueAtTime(98, now + 2.85);
+    gain.gain.setValueAtTime(0.13, now);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 2.95);
+    osc.connect(gain);
+    gain.connect(bus.master);
+    osc.start(now);
+    osc.stop(now + 3.0);
+    bus.sources.push(osc);
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(110, now);
+    sub.frequency.exponentialRampToValueAtTime(42, now + 2.7);
+    subGain.gain.setValueAtTime(0.11, now);
+    subGain.gain.exponentialRampToValueAtTime(0.0005, now + 2.8);
+    sub.connect(subGain);
+    subGain.connect(bus.master);
+    sub.start(now);
+    sub.stop(now + 2.85);
+    bus.sources.push(sub);
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Phase 3 (14.0s): Heavy multi-layered Atomic detonation blast following the 0.5s silence.
  */
 export function playAtomicExplosionSound(): void {
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
+    const bus = createAtomicBus(ctx);
     const now = ctx.currentTime;
 
-    // Monumental Castle-Bravo sub-bass rumble
+    // 1. Monumental sub-bass impact drop
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(108, now);
-    sub.frequency.exponentialRampToValueAtTime(24, now + 1.95);
-    subGain.gain.setValueAtTime(0.42, now);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 2.05);
+    sub.frequency.setValueAtTime(124, now);
+    sub.frequency.exponentialRampToValueAtTime(22, now + 2.2);
+    subGain.gain.setValueAtTime(0.45, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 2.35);
     sub.connect(subGain);
-    subGain.connect(ctx.destination);
+    subGain.connect(bus.master);
     sub.start(now);
-    sub.stop(now + 2.1);
+    sub.stop(now + 2.4);
+    bus.sources.push(sub);
 
-    // Sweeping plasma pressure roar
+    // 2. Filtered broadband shockwave noise explosion
+    const blast = ctx.createBufferSource();
+    blast.buffer = getNoiseBuffer(ctx);
+    blast.loop = true;
+    const blastLp = ctx.createBiquadFilter();
+    blastLp.type = 'lowpass';
+    blastLp.frequency.setValueAtTime(3400, now);
+    blastLp.frequency.exponentialRampToValueAtTime(160, now + 1.85);
+    const blastGain = ctx.createGain();
+    blastGain.gain.setValueAtTime(0.32, now);
+    blastGain.gain.exponentialRampToValueAtTime(0.001, now + 1.95);
+    blast.connect(blastLp);
+    blastLp.connect(blastGain);
+    blastGain.connect(bus.master);
+    blast.start(now);
+    blast.stop(now + 2.0);
+    bus.sources.push(blast);
+
+    // 3. Sweeping plasma pressure roar
     const wave = ctx.createOscillator();
     const waveGain = ctx.createGain();
     wave.type = 'sawtooth';
-    wave.frequency.setValueAtTime(320, now);
-    wave.frequency.exponentialRampToValueAtTime(38, now + 1.45);
+    const waveLp = ctx.createBiquadFilter();
+    waveLp.type = 'lowpass';
+    waveLp.frequency.setValueAtTime(1400, now);
+    waveLp.frequency.exponentialRampToValueAtTime(180, now + 1.6);
+    wave.frequency.setValueAtTime(340, now);
+    wave.frequency.exponentialRampToValueAtTime(34, now + 1.6);
     waveGain.gain.setValueAtTime(0.18, now);
-    waveGain.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
-    wave.connect(waveGain);
-    waveGain.connect(ctx.destination);
+    waveGain.gain.exponentialRampToValueAtTime(0.001, now + 1.65);
+    wave.connect(waveLp);
+    waveLp.connect(waveGain);
+    waveGain.connect(bus.master);
     wave.start(now);
-    wave.stop(now + 1.55);
+    wave.stop(now + 1.7);
+    bus.sources.push(wave);
 
-    // Reverberating violet domain overtone
+    // 4. Reverberating violet domain resonance overtone
     const chime = ctx.createOscillator();
     const chimeGain = ctx.createGain();
     chime.type = 'sine';
     chime.frequency.setValueAtTime(528, now + 0.08);
-    chime.frequency.exponentialRampToValueAtTime(264, now + 1.75);
-    chimeGain.gain.setValueAtTime(0.08, now + 0.08);
-    chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 1.85);
+    chime.frequency.exponentialRampToValueAtTime(264, now + 2.15);
+    chimeGain.gain.setValueAtTime(0.095, now + 0.08);
+    chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 2.25);
     chime.connect(chimeGain);
-    chimeGain.connect(ctx.destination);
+    chimeGain.connect(bus.master);
     chime.start(now + 0.08);
-    chime.stop(now + 1.9);
+    chime.stop(now + 2.3);
+    bus.sources.push(chime);
   } catch {
     // Ignore audio errors
   }

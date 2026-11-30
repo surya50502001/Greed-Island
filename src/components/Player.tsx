@@ -39,8 +39,13 @@ import { Vec3 } from '../domain/math/vec3';
 import { MovementInputPayload } from '../network/SignalRClient';
 import { Nameplate } from './multiplayer/Nameplate';
 import {
+  playAtomicChargeAudio,
+  playAtomicDomainPulse,
+  playAtomicRevertSound,
+  playAtomicTransformAudio,
   playFlashAssaultSound,
   playSwordHitSound,
+  stopAtomicAudio,
 } from '../gameplay/combat/CombatAudio';
 import { CharacterAppearanceConfig } from '../core/characterConfig';
 import { COMBAT_STYLES, CombatStyleId } from '../core/combatStyles';
@@ -52,6 +57,22 @@ import {
   ModularCharacterAttachments,
 } from '../entities/ModularCharacter';
 import { ShadowSovereignAttire } from '../entities/ShadowSovereignAttire';
+import {
+  AtomicCinState,
+  AtomicPhase,
+  AtomicUiSnapshot,
+  buildAtomicUiSnapshot,
+  cinematicCamera,
+  DUR_CHARGING,
+  DUR_REVERTING,
+  exposureBoostForState,
+  isCinematicLocked,
+  makeAtomicCinState,
+  phaseProgress,
+  sweepHeightForState,
+  sweepNormalizedForState,
+  tickAtomicCin,
+} from '../systems/AtomicCinematic';
 
 export interface MeleeHitCheckParams {
   attackId: number;
@@ -113,6 +134,9 @@ interface PlayerProps {
   isAtomicTransforming?: boolean;
   isShadowSovereign?: boolean;
   atomicRemainingSec?: number;
+  atomicTrigger?: { id: number; power: number; searingMult: number } | null;
+  atomicCancelNonce?: number;
+  onAtomicStateChange?: (snapshot: AtomicUiSnapshot) => void;
   isCardCastingLocked?: boolean;
   initialSpawn?: { x: number; y: number; z: number; yaw: number } | null;
   characterName?: string | null;
@@ -166,6 +190,9 @@ export function Player({
   isAtomicTransforming = false,
   isShadowSovereign = false,
   atomicRemainingSec = 0,
+  atomicTrigger = null,
+  atomicCancelNonce = 0,
+  onAtomicStateChange,
   isCardCastingLocked = false,
   initialSpawn = null,
   characterName = null,
@@ -290,12 +317,26 @@ export function Player({
   const lastTravelIgniteIdRef = useRef<string | null>(null);
   const prevStateRef = useRef<string>('Idle');
   const transformRingGroupRef = useRef<THREE.Group>(null);
-  const transformElapsedRef = useRef<number>(0);
-  const wasAtomicTransformRef = useRef<boolean>(false);
   const lastAppliedSweepRef = useRef<number>(-1);
-  const sweepHeightRef = useRef<number>(2.4);
+  const sweepHeightRef = useRef<number>(-0.1);
   const formAlphaRef = useRef<number>(1.0);
   const transformSparkAccumRef = useRef<number>(0);
+  /** Single authoritative cinematic state machine — null when idle. */
+  const atomicCinRef = useRef<AtomicCinState | null>(null);
+  const lastAtomicTriggerIdRef = useRef<number>(0);
+  const lastAtomicCancelNonceRef = useRef<number>(0);
+  const lastAtomicUiReportRef = useRef<number>(0);
+  const lastReportedPhaseRef = useRef<AtomicPhase>('idle');
+  const armPoseBlendRef = useRef<number>(0);
+  const tempArmAxisQuatRef = useRef(new THREE.Quaternion());
+  const tempArmEulerRef = useRef(new THREE.Euler());
+  const isMobileGpu = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+        /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)),
+    []
+  );
 
   const { scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo, afterimageGeo, afterimageMats } =
     useMemo(() => {
@@ -351,12 +392,81 @@ export function Player({
     };
   }, [scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo, afterimageGeo, afterimageMats]);
 
+  const resetAtomicCinematic = useCallback(
+    (notify = true) => {
+      atomicCinRef.current = null;
+      lastAppliedSweepRef.current = -1;
+      sweepHeightRef.current = -0.1;
+      formAlphaRef.current = 1.0;
+      armPoseBlendRef.current = 0;
+      gl.toneMappingExposure = 1.0;
+      stopAtomicAudio();
+      vfxRef?.current?.clearAtomicDomain();
+      applyShadowSovereignTransition(scene, appearanceConfig, false, 0);
+      if (notify && lastReportedPhaseRef.current !== 'idle') {
+        lastReportedPhaseRef.current = 'idle';
+        onAtomicStateChange?.(buildAtomicUiSnapshot(null));
+      }
+    },
+    [scene, appearanceConfig, gl, vfxRef, onAtomicStateChange]
+  );
+
+  // Start cinematic when App emits a new atomicTrigger nonce (single-shot, duplicate-safe)
   useEffect(() => {
-    if (!isShadowSovereign) {
+    if (!atomicTrigger || atomicTrigger.id === lastAtomicTriggerIdRef.current) return;
+    lastAtomicTriggerIdRef.current = atomicTrigger.id;
+    if (isDead || atomicCinRef.current !== null) return;
+
+    const ctrl = controllerRef.current;
+    ctrl.clearInputs();
+    ctrl.velocity.x = 0;
+    ctrl.velocity.z = 0;
+    isDraggingRef.current = false;
+
+    const next = makeAtomicCinState(
+      camYawRef.current,
+      atomicTrigger.power,
+      atomicTrigger.searingMult
+    );
+    atomicCinRef.current = next;
+    lastAppliedSweepRef.current = -1;
+    sweepHeightRef.current = -0.08;
+    formAlphaRef.current = 1.0;
+    lastAtomicUiReportRef.current = 0;
+    lastReportedPhaseRef.current = 'transformation';
+    playAtomicTransformAudio();
+    onAtomicStateChange?.(buildAtomicUiSnapshot(next));
+  }, [atomicTrigger, isDead, onAtomicStateChange]);
+
+  // Cancel & cleanly restore everything on death, respawn/cancel nonce, or unmount
+  useEffect(() => {
+    if (isDead) {
+      resetAtomicCinematic(true);
+    }
+  }, [isDead, resetAtomicCinematic]);
+
+  useEffect(() => {
+    if (atomicCancelNonce !== lastAtomicCancelNonceRef.current) {
+      lastAtomicCancelNonceRef.current = atomicCancelNonce;
+      resetAtomicCinematic(true);
+    }
+  }, [atomicCancelNonce, resetAtomicCinematic]);
+
+  useEffect(() => {
+    return () => {
+      resetAtomicCinematic(false);
+    };
+  }, [resetAtomicCinematic]);
+
+  useEffect(() => {
+    if (!isShadowSovereign && atomicCinRef.current === null) {
       lastAppliedSweepRef.current = -1;
       applyShadowSovereignTransition(scene, appearanceConfig, false, 0);
     }
   }, [scene, appearanceConfig, isShadowSovereign]);
+
+  void isAtomicTransforming;
+  void atomicRemainingSec;
 
   const findNearestEnemyTarget = useCallback(
     (maxRange = 7.8): { x: number; z: number } | null => {
@@ -381,6 +491,7 @@ export function Player({
   );
 
   const tryStartFlashAssault = useCallback(() => {
+    if (isCinematicLocked(atomicCinRef.current)) return;
     const ctrl = controllerRef.current;
     if (
       ctrl.triggerSignatureArt('flash_assault', {
@@ -432,9 +543,22 @@ export function Player({
     }
     if (touchBridgeRef) {
       touchBridgeRef.current = {
-        setMove: (x, y) => controllerRef.current.setTouchMove(x, y),
-        setAction: (action, pressed) => controllerRef.current.setTouchAction(action, pressed),
+        setMove: (x, y) => {
+          if (isCinematicLocked(atomicCinRef.current)) {
+            controllerRef.current.setTouchMove(0, 0);
+            return;
+          }
+          controllerRef.current.setTouchMove(x, y);
+        },
+        setAction: (action, pressed) => {
+          if (isCinematicLocked(atomicCinRef.current)) {
+            controllerRef.current.setTouchAction(action, false);
+            return;
+          }
+          controllerRef.current.setTouchAction(action, pressed);
+        },
         triggerAttack: () => {
+          if (isCinematicLocked(atomicCinRef.current)) return;
           if (
             controllerRef.current.triggerAttack(
               hasWeapon,
@@ -447,6 +571,7 @@ export function Player({
           }
         },
         triggerDodge: () => {
+          if (isCinematicLocked(atomicCinRef.current)) return;
           controllerRef.current.triggerDodge(isFlying, isGrimoireOpen);
         },
         triggerSignatureArt: () => {
@@ -675,7 +800,7 @@ export function Player({
     const ctrl = controllerRef.current;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isGrimoireOpen) return;
+      if (isGrimoireOpen || isCinematicLocked(atomicCinRef.current)) return;
       if (isRadialOpen && /^Key[A-FH-Z]$/.test(e.code)) return;
       if (e.code === 'KeyQ' && !e.repeat && !isRadialOpen) {
         ctrl.triggerDodge(isFlying, isGrimoireOpen);
@@ -700,7 +825,7 @@ export function Player({
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (isGrimoireOpen || isRadialOpen) return;
+      if (isGrimoireOpen || isRadialOpen || isCinematicLocked(atomicCinRef.current)) return;
       const locked = document.pointerLockElement === dom;
       if (locked || isDraggingRef.current) {
         camYawRef.current -= e.movementX * 0.0032;
@@ -715,7 +840,7 @@ export function Player({
     };
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (isGrimoireOpen || isRadialOpen) return;
+      if (isGrimoireOpen || isRadialOpen || isCinematicLocked(atomicCinRef.current)) return;
       if (e.button === 0) {
         if (document.pointerLockElement !== dom) {
           dom.requestPointerLock?.();
@@ -743,6 +868,7 @@ export function Player({
         e.button === 2 &&
         !isGrimoireOpen &&
         !isRadialOpen &&
+        !isCinematicLocked(atomicCinRef.current) &&
         performance.now() - rightDownTimeRef.current < 190 &&
         rightDragDistRef.current < 10
       ) {
@@ -770,7 +896,7 @@ export function Player({
     };
 
     const handleTouchMove = (e: TouchEvent) => {
-      if (isGrimoireOpen || activeTouchId === null) return;
+      if (isGrimoireOpen || activeTouchId === null || isCinematicLocked(atomicCinRef.current)) return;
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === activeTouchId) {
@@ -1029,13 +1155,14 @@ export function Player({
       modelRef.current.visible = true;
     }
 
+    const cinLockedBeforeStep = isCinematicLocked(atomicCinRef.current);
     const step = ctrl.update(
       dt,
       camYawRef.current,
       camPitchRef.current,
       isFlying,
       hasWeapon,
-      isGrimoireOpen,
+      isGrimoireOpen || cinLockedBeforeStep,
       flightSpeedMultiplier,
       moveSpeedMultiplier
     );
@@ -1105,6 +1232,32 @@ export function Player({
       bookPose.upperArmBone.quaternion.slerp(bookPose.upperQuat, b);
       bookPose.lowerArmBone.quaternion.slerp(bookPose.lowerQuat, b);
       bookPose.handBone.quaternion.slerp(bookPose.handQuat, b);
+    }
+
+    // Heroic arms-spread Shadow Sovereign awakening pose during charging & detonation (storyboard rows 3-4)
+    const activeCinForPose = atomicCinRef.current;
+    const wantsArmSpread =
+      activeCinForPose !== null &&
+      (activeCinForPose.phase === 'charging' || activeCinForPose.phase === 'detonation');
+    armPoseBlendRef.current = THREE.MathUtils.lerp(
+      armPoseBlendRef.current,
+      wantsArmSpread ? 1 : 0,
+      1 - Math.exp(-7.5 * rawDt)
+    );
+    if (boneSockets && armPoseBlendRef.current > 0.01) {
+      const b = armPoseBlendRef.current;
+      const spreadAngle =
+        activeCinForPose?.phase === 'detonation' ? 0.92 : 0.68;
+      if (boneSockets.leftUpperArm) {
+        tempArmEulerRef.current.set(0.18 * b, 0, -spreadAngle * b);
+        tempArmAxisQuatRef.current.setFromEuler(tempArmEulerRef.current);
+        boneSockets.leftUpperArm.quaternion.multiply(tempArmAxisQuatRef.current);
+      }
+      if (boneSockets.rightUpperArm) {
+        tempArmEulerRef.current.set(0.18 * b, 0, spreadAngle * b);
+        tempArmAxisQuatRef.current.setFromEuler(tempArmEulerRef.current);
+        boneSockets.rightUpperArm.quaternion.multiply(tempArmAxisQuatRef.current);
+      }
     }
 
     // Natural finger curl: relaxed open curve when empty-handed, firm grip around sword when summoned
@@ -1187,53 +1340,165 @@ export function Player({
     }
     prevStateRef.current = step.state;
 
-    if (isAtomicTransforming && !wasAtomicTransformRef.current) {
-      transformElapsedRef.current = 0;
-      lastAppliedSweepRef.current = -1;
-      sweepHeightRef.current = -0.05;
-      formAlphaRef.current = 1.0;
-    }
-    wasAtomicTransformRef.current = isAtomicTransforming;
-
-    const transformDuration = 2.25;
+    // ── SINGLE AUTHORITATIVE ATOMIC CINEMATIC STATE MACHINE ───────────────────
+    const cin = atomicCinRef.current;
+    const isActiveCinematic = cin !== null && cin.phase !== 'idle';
     let transformProgress = 0;
-    if (isAtomicTransforming) {
-      transformElapsedRef.current = Math.min(
-        transformDuration,
-        transformElapsedRef.current + rawDt
-      );
-      transformProgress = Math.min(1, transformElapsedRef.current / transformDuration);
-      const easedSweep = Math.min(1.08, transformProgress * 1.08);
-      sweepHeightRef.current = THREE.MathUtils.lerp(-0.05, 2.3, transformProgress);
-      formAlphaRef.current = 1.0;
-      if (Math.abs(easedSweep - lastAppliedSweepRef.current) > 0.02 || transformProgress >= 0.99) {
-        lastAppliedSweepRef.current = easedSweep;
-        applyShadowSovereignTransition(scene, appearanceConfig, true, easedSweep);
-      }
-      transformSparkAccumRef.current += rawDt;
-      if (transformSparkAccumRef.current >= 0.03) {
-        transformSparkAccumRef.current = 0;
-        const scanWorldY = ctrl.position.y + THREE.MathUtils.lerp(0.06, 1.92, transformProgress);
-        const a = Math.random() * Math.PI * 2;
-        vfxRef?.current?.spawnSlashSpark(
-          {
-            x: ctrl.position.x + Math.cos(a) * 0.62,
-            y: scanWorldY,
-            z: ctrl.position.z + Math.sin(a) * 0.62,
-          },
-          -Math.cos(a) * 0.4,
-          2.8,
-          -Math.sin(a) * 0.4,
-          Math.random() > 0.35 ? '#a855f7' : '#38bdf8'
+
+    if (isActiveCinematic && cin) {
+      const { enteredPhases } = tickAtomicCin(cin, rawDt);
+
+      // Keep vertical sweep height & opacity synchronized across transformation, domain, and reversion
+      const newSweep = sweepHeightForState(cin);
+      sweepHeightRef.current = newSweep;
+      formAlphaRef.current =
+        cin.phase === 'reverting'
+          ? THREE.MathUtils.clamp(1 - phaseProgress(cin) * 0.65, 0.05, 1.0)
+          : 1.0;
+
+      // Apply base character material transition (works both forward 0->1.08 and reverse 1.08->0!)
+      const sweepNorm = sweepNormalizedForState(cin);
+      if (
+        Math.abs(sweepNorm - lastAppliedSweepRef.current) > 0.015 ||
+        enteredPhases.length > 0
+      ) {
+        lastAppliedSweepRef.current = sweepNorm;
+        applyShadowSovereignTransition(
+          scene,
+          appearanceConfig,
+          cin.phase !== 'idle',
+          sweepNorm
         );
       }
-    } else if (isShadowSovereign) {
-      sweepHeightRef.current = 2.45;
-      formAlphaRef.current = atomicRemainingSec > 0 && atomicRemainingSec < 1.0 ? atomicRemainingSec : 1.0;
-      if (lastAppliedSweepRef.current < 1.05) {
-        lastAppliedSweepRef.current = 1.08;
-        applyShadowSovereignTransition(scene, appearanceConfig, true, 1.08);
+
+      // Temporary non-blinding exposure flash during detonation
+      gl.toneMappingExposure = 1.0 + exposureBoostForState(cin);
+
+      // Fire exact one-shot phase entry hooks (handles multiple crossed phases cleanly)
+      for (const entered of enteredPhases) {
+        if (entered === 'charging') {
+          playAtomicChargeAudio();
+          vfxRef?.current?.castAtomicCharge(ctrl.position, DUR_CHARGING);
+        } else if (entered === 'detonation') {
+          vfxRef?.current?.detonateAtomicBoom(ctrl.position, cin.power, cin.searingMult);
+          hitStopTimerRef.current = 0.18;
+          shakeIntensityRef.current = 0.58;
+          fovImpulseRef.current = 14;
+        } else if (entered === 'domain') {
+          // Align player follow yaw/pitch smoothly with the end of the cinematic pullback
+          const exitCam = cinematicCamera({ ...cin, phase: 'detonation', phaseElapsed: 2.0 });
+          camYawRef.current = exitCam.orbitYaw;
+          camPitchRef.current = 0.16;
+          gl.toneMappingExposure = 1.0;
+        } else if (entered === 'reverting') {
+          playAtomicRevertSound();
+          vfxRef?.current?.startAtomicRevert(DUR_REVERTING);
+        } else if (entered === 'idle') {
+          atomicCinRef.current = null;
+          lastAppliedSweepRef.current = -1;
+          sweepHeightRef.current = -0.1;
+          formAlphaRef.current = 1.0;
+          gl.toneMappingExposure = 1.0;
+          applyShadowSovereignTransition(scene, appearanceConfig, false, 0);
+        }
       }
+
+      // Subtle periodic domain hum pulse during the 30-second domain phase
+      if (cin.phase === 'domain') {
+        cin.domainPulseAccum += rawDt;
+        if (cin.domainPulseAccum >= 4.5) {
+          cin.domainPulseAccum -= 4.5;
+          playAtomicDomainPulse();
+        }
+      }
+
+      // Report throttled UI snapshot (immediate on phase transition, ~12Hz for smooth countdown/flash)
+      const nowPhase = atomicCinRef.current?.phase ?? 'idle';
+      lastAtomicUiReportRef.current += rawDt;
+      if (nowPhase !== lastReportedPhaseRef.current || lastAtomicUiReportRef.current >= 0.08) {
+        lastAtomicUiReportRef.current = 0;
+        lastReportedPhaseRef.current = nowPhase;
+        onAtomicStateChange?.(buildAtomicUiSnapshot(atomicCinRef.current));
+      }
+
+      // Mobile-throttled phase particles (zero allocations, pooled sparks)
+      transformSparkAccumRef.current += rawDt;
+      if (cin.phase === 'transformation') {
+        transformProgress = phaseProgress(cin);
+        const interval = isMobileGpu ? 0.055 : 0.028;
+        if (transformSparkAccumRef.current >= interval) {
+          transformSparkAccumRef.current = 0;
+          const scanWorldY = ctrl.position.y + Math.max(0.06, Math.min(1.96, newSweep));
+          const a = Math.random() * Math.PI * 2;
+          const r = transformProgress < 0.3 ? 0.36 + Math.random() * 0.28 : 0.52 + Math.random() * 0.34;
+          vfxRef?.current?.spawnSlashSpark(
+            {
+              x: ctrl.position.x + Math.cos(a) * r,
+              y: scanWorldY,
+              z: ctrl.position.z + Math.sin(a) * r,
+            },
+            -Math.cos(a) * 0.35,
+            3.2 + Math.random() * 1.8,
+            -Math.sin(a) * 0.35,
+            Math.random() > 0.38 ? '#a855f7' : '#38bdf8'
+          );
+          // Ascending dark-mana energy streams rising from boots during transformation
+          if (!isMobileGpu || Math.random() > 0.5) {
+            const sa = Math.random() * Math.PI * 2;
+            vfxRef?.current?.spawnSlashSpark(
+              {
+                x: ctrl.position.x + Math.cos(sa) * 0.42,
+                y: ctrl.position.y + 0.08,
+                z: ctrl.position.z + Math.sin(sa) * 0.42,
+              },
+              -Math.cos(sa) * 0.25,
+              4.2 + Math.random() * 1.4,
+              -Math.sin(sa) * 0.25,
+              '#c084fc'
+            );
+          }
+        }
+      } else if (cin.phase === 'charging') {
+        const cp = phaseProgress(cin);
+        const interval = isMobileGpu ? 0.08 : 0.042;
+        if (transformSparkAccumRef.current >= interval) {
+          transformSparkAccumRef.current = 0;
+          // Inward energy pull converging toward the caster & spherical barrier
+          const a = Math.random() * Math.PI * 2;
+          const r = 4.5 + Math.random() * 11;
+          const pullSpeed = 2.8 + cp * 5.2;
+          vfxRef?.current?.spawnSlashSpark(
+            {
+              x: ctrl.position.x + Math.cos(a) * r,
+              y: ctrl.position.y + 0.3 + Math.random() * 2.4,
+              z: ctrl.position.z + Math.sin(a) * r,
+            },
+            -Math.cos(a) * pullSpeed,
+            0.4 + Math.random() * 1.2,
+            -Math.sin(a) * pullSpeed,
+            cp > 0.55 ? '#c084fc' : '#38bdf8'
+          );
+        }
+      } else if (cin.phase === 'reverting') {
+        const interval = isMobileGpu ? 0.095 : 0.055;
+        if (transformSparkAccumRef.current >= interval) {
+          transformSparkAccumRef.current = 0;
+          const a = Math.random() * Math.PI * 2;
+          vfxRef?.current?.spawnSlashSpark(
+            {
+              x: ctrl.position.x + Math.cos(a) * 0.58,
+              y: ctrl.position.y + Math.max(0.05, newSweep),
+              z: ctrl.position.z + Math.sin(a) * 0.58,
+            },
+            Math.cos(a) * 0.55,
+            -1.4,
+            Math.sin(a) * 0.55,
+            '#7c3aed'
+          );
+        }
+      }
+    } else if (gl.toneMappingExposure !== 1.0) {
+      gl.toneMappingExposure = 1.0;
     }
 
     if (tiltGroupRef.current) {
@@ -1242,17 +1507,43 @@ export function Player({
       const targetRollZ = step.flightRollZ;
       let targetHoverY = 0;
 
-      if (isAtomicTransforming) {
-        // Dramatic 720-degree 3D rotation spin from legs to head with heroic hover
-        const ease = 1 - Math.pow(1 - transformProgress, 2);
-        tiltGroupRef.current.rotation.y = ease * Math.PI * 4;
-        tiltGroupRef.current.rotation.x = THREE.MathUtils.lerp(tiltGroupRef.current.rotation.x, 0.06, 1 - Math.exp(-10 * rawDt));
-        tiltGroupRef.current.rotation.z = THREE.MathUtils.lerp(tiltGroupRef.current.rotation.z, 0, 1 - Math.exp(-10 * rawDt));
-        targetHoverY = Math.sin(transformProgress * Math.PI) * 0.32;
+      if (
+        isActiveCinematic &&
+        cin &&
+        (cin.phase === 'transformation' || cin.phase === 'charging' || cin.phase === 'detonation')
+      ) {
+        // Hold heroic upright pose (pure camera orbit — never rotating player model!)
+        const postureLerp = 1 - Math.exp(-8 * rawDt);
+        tiltGroupRef.current.rotation.x = THREE.MathUtils.lerp(
+          tiltGroupRef.current.rotation.x,
+          cin.phase === 'detonation' ? -0.06 : 0.02,
+          postureLerp
+        );
+        tiltGroupRef.current.rotation.y = THREE.MathUtils.lerp(
+          tiltGroupRef.current.rotation.y,
+          0,
+          postureLerp
+        );
+        tiltGroupRef.current.rotation.z = THREE.MathUtils.lerp(
+          tiltGroupRef.current.rotation.z,
+          0,
+          postureLerp
+        );
+        if (cin.phase === 'transformation') {
+          // Grounded on boots during 0–3s close-up, gentle heroic levitation after 3s
+          targetHoverY =
+            transformProgress < 0.3
+              ? 0
+              : Math.sin(((transformProgress - 0.3) / 0.7) * Math.PI) * 0.22;
+        } else if (cin.phase === 'charging') {
+          targetHoverY = 0.14 + Math.sin(clock.getElapsedTime() * 3.0) * 0.04;
+        } else {
+          targetHoverY = 0.24 * (1 - phaseProgress(cin));
+        }
         tiltGroupRef.current.position.y = THREE.MathUtils.lerp(
           tiltGroupRef.current.position.y,
           targetHoverY,
-          1 - Math.exp(-12 * rawDt)
+          1 - Math.exp(-9 * rawDt)
         );
       } else {
         if (step.state === 'HitReaction') {
@@ -1295,13 +1586,19 @@ export function Player({
     }
 
     if (transformRingGroupRef.current) {
-      transformRingGroupRef.current.visible = isAtomicTransforming;
-      if (isAtomicTransforming) {
+      const showRing =
+        isActiveCinematic &&
+        cin !== null &&
+        (cin.phase === 'transformation' || cin.phase === 'reverting');
+      transformRingGroupRef.current.visible = showRing;
+      if (showRing && cin) {
         const hoverY = tiltGroupRef.current?.position.y ?? 0;
-        transformRingGroupRef.current.position.y =
-          hoverY + THREE.MathUtils.lerp(0.06, 1.94, transformProgress);
-        transformRingGroupRef.current.rotation.y = clock.getElapsedTime() * 8.5;
-        const pulse = 0.92 + Math.sin(transformProgress * Math.PI) * 0.22;
+        const ringY = THREE.MathUtils.clamp(sweepHeightRef.current, 0.05, 1.98);
+        transformRingGroupRef.current.position.y = hoverY + ringY;
+        transformRingGroupRef.current.rotation.y =
+          clock.getElapsedTime() * (cin.phase === 'reverting' ? -6.5 : 8.5);
+        const p = phaseProgress(cin);
+        const pulse = 0.88 + Math.sin(p * Math.PI) * 0.24;
         transformRingGroupRef.current.scale.set(pulse, 1, pulse);
       }
     }
@@ -1634,23 +1931,29 @@ export function Player({
       }
     }
 
-    // Over-the-shoulder third-person follow camera with combat engagement + velocity follow lag
-    const transformCamProgress = isAtomicTransforming
-      ? Math.min(1, transformElapsedRef.current / 2.25)
-      : 0;
-    const yaw = isAtomicTransforming
-      ? camYawRef.current + transformCamProgress * Math.PI * 1.4
-      : camYawRef.current;
-    const pitch = isAtomicTransforming ? 0.04 : camPitchRef.current;
+    // ── CINEMATIC / NORMAL CAMERA (single exclusive camera owner) ──────────────
+    const cin2 = atomicCinRef.current;
+    const cinCam = cin2 ? cinematicCamera(cin2) : null;
+    const useCinCam = cinCam?.active ?? false;
+
     const isSprintingNow = step.state === 'Sprint' && step.horizSpeed > 8.0;
     const isDashingNow = step.state === 'Dodge' || step.flashStage === 1;
     const isAttackingNow = step.comboStep > 0 || step.flashStage > 1;
     fovImpulseRef.current *= Math.exp(-8.5 * rawDt);
     if (Math.abs(fovImpulseRef.current) < 0.05) fovImpulseRef.current = 0;
 
-    const camDist = isAtomicTransforming
-      ? 3.1
-      : isFlying && step.horizSpeed > 18
+    let yaw: number;
+    let pitch: number;
+    let camDist: number;
+
+    if (useCinCam && cinCam) {
+      yaw = cinCam.orbitYaw;
+      pitch = cinCam.pitch;
+      camDist = cinCam.dist;
+    } else {
+      yaw = camYawRef.current;
+      pitch = camPitchRef.current;
+      camDist = isFlying && step.horizSpeed > 18
         ? 4.7
         : isDashingNow
           ? 4.35
@@ -1659,19 +1962,22 @@ export function Player({
             : isAttackingNow
               ? 3.34
               : 3.7;
+    }
+
     if (camera instanceof THREE.PerspectiveCamera) {
-      const baseFov = isAtomicTransforming
-        ? 67
-        : isFlying && step.horizSpeed > 18
-          ? 72
-          : isDashingNow
-            ? 71
-            : isSprintingNow
-              ? 68
-              : isAttackingNow
-                ? 64.5
-                : 60;
-      const targetFov = THREE.MathUtils.clamp(baseFov + fovImpulseRef.current, 54, 82);
+      const baseFov =
+        useCinCam && cinCam
+          ? cinCam.fov
+          : isFlying && step.horizSpeed > 18
+            ? 72
+            : isDashingNow
+              ? 71
+              : isSprintingNow
+                ? 68
+                : isAttackingNow
+                  ? 64.5
+                  : 60;
+      const targetFov = THREE.MathUtils.clamp(baseFov + fovImpulseRef.current, 44, 84);
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8.5 * rawDt));
         camera.updateProjectionMatrix();
@@ -1679,16 +1985,18 @@ export function Player({
     }
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
-    const shoulderOffset = 0.58;
+    const shoulderOffset = useCinCam ? 0 : 0.58; // cinematic: centered character orbit
 
     const lagLerp = 1 - Math.exp(-9.5 * rawDt);
     camLagRef.current.lerp(ctrl.position, lagLerp);
-    // Clamp max follow lag offset so rapid motion never loses character framing
-    const lagDx = THREE.MathUtils.clamp(camLagRef.current.x - ctrl.position.x, -0.55, 0.55);
-    const lagDy = THREE.MathUtils.clamp(camLagRef.current.y - ctrl.position.y, -0.35, 0.35);
-    const lagDz = THREE.MathUtils.clamp(camLagRef.current.z - ctrl.position.z, -0.55, 0.55);
+    const lagDx = useCinCam ? 0 : THREE.MathUtils.clamp(camLagRef.current.x - ctrl.position.x, -0.55, 0.55);
+    const lagDy = useCinCam ? 0 : THREE.MathUtils.clamp(camLagRef.current.y - ctrl.position.y, -0.35, 0.35);
+    const lagDz = useCinCam ? 0 : THREE.MathUtils.clamp(camLagRef.current.z - ctrl.position.z, -0.55, 0.55);
 
-    const lookAtY = ctrl.position.y + (isAttackingNow ? 1.32 : 1.45) + lagDy * 0.45;
+    const lookAtY =
+      useCinCam && cinCam
+        ? ctrl.position.y + cinCam.lookAtHeight
+        : ctrl.position.y + (isAttackingNow ? 1.32 : 1.45) + lagDy * 0.45;
     camTargetRef.current.set(
       ctrl.position.x + lagDx * 0.35 + rightX * (shoulderOffset * 0.65),
       lookAtY,
@@ -1700,12 +2008,14 @@ export function Player({
     const camZ = ctrl.position.z + lagDz * 0.65 + Math.cos(yaw) * horizDist + rightZ * shoulderOffset;
     let camY = lookAtY + camDist * Math.sin(pitch);
 
-    const terrainUnderCam = getGroundHeight(camX, camZ) + 0.6;
+    const terrainClearance = useCinCam ? 0.32 : 0.6;
+    const terrainUnderCam = getGroundHeight(camX, camZ) + terrainClearance;
     if (camY < terrainUnderCam) camY = terrainUnderCam;
 
     camPosRef.current.set(camX, camY, camZ);
     clampCameraAgainstColliders(camTargetRef.current, camPosRef.current, 0.35);
-    camera.position.lerp(camPosRef.current, 1 - Math.exp(-15 * rawDt));
+    const camLerpRate = useCinCam && cinCam ? cinCam.lerpRate : 15;
+    camera.position.lerp(camPosRef.current, 1 - Math.exp(-camLerpRate * rawDt));
     if (shakeIntensityRef.current > 0.002) {
       const s = shakeIntensityRef.current;
       camera.position.x += (Math.random() - 0.5) * s;

@@ -69,8 +69,9 @@ export interface CombatVFXHandle {
     colorHex: string,
     sound?: 'fire' | 'slash' | 'shield' | 'heal' | 'gravity' | 'dash'
   ) => void;
-  castAtomicCharge: (origin: Vec3) => void;
+  castAtomicCharge: (origin: Vec3, chargeDuration?: number) => void;
   detonateAtomicBoom: (origin: Vec3, power: number, searingMult?: number) => void;
+  startAtomicRevert: (durationSec?: number) => void;
   clearAtomicDomain: () => void;
   spawnFlashSlash: (
     pos: Vec3,
@@ -602,7 +603,7 @@ function createAtomicDomeGeometry(radSeg = 48, ringSeg = 20): THREE.BufferGeomet
   return geo;
 }
 
-/** Multi-layer half-map geometric cobalt-violet Atomic Magic Circle shader. */
+/** Multi-layer half-map geometric cobalt-violet Atomic Magic Circle shader with hexagram & rotating rune bands. */
 function createAtomicMagicCircleMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -628,25 +629,60 @@ function createAtomicMagicCircleMaterial(): THREE.ShaderMaterial {
       uniform float uOpacity;
       varying vec2 vUv;
 
+      // Signed distance to a regular triangle outline of circumradius R rotated by rot
+      float triOutline(vec2 p, float R, float rot) {
+        float c = cos(rot);
+        float s = sin(rot);
+        vec2 q = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+        float a = atan(q.y, q.x);
+        float seg = 2.0943951; // 2*PI/3
+        float d = cos(floor(0.5 + a / seg) * seg - a) * length(q);
+        return abs(d - R * 0.5);
+      }
+
       void main() {
         vec2 p = vUv * 2.0 - 1.0;
         float r = length(p) / max(uExpand, 0.02);
         if (r > 1.03) discard;
 
-        float ang = atan(p.y, p.x);
-        float ringOuter = exp(-pow((r - 0.97) * 55.0, 2.0));
+        vec2 ps = p / max(uExpand, 0.02);
+        float ang = atan(ps.y, ps.x);
+
+        // Concentric arcane rings
+        float ringOuter = exp(-pow((r - 0.97) * 58.0, 2.0));
+        float ringOuterB = exp(-pow((r - 0.90) * 52.0, 2.0));
         float ringMidA = exp(-pow((r - 0.72) * 48.0, 2.0));
-        float ringMidB = exp(-pow((r - 0.45) * 42.0, 2.0));
-        float ringInner = exp(-pow((r - 0.16) * 34.0, 2.0));
+        float ringMidB = exp(-pow((r - 0.48) * 44.0, 2.0));
+        float ringInner = exp(-pow((r - 0.18) * 36.0, 2.0));
 
-        float spokeA = pow(abs(cos(ang * 4.0 + uTime * 0.55)), 28.0) * smoothstep(0.14, 0.25, r) * (1.0 - smoothstep(0.95, 1.0, r));
-        float spokeB = pow(abs(sin(ang * 6.0 - uTime * 0.4)), 34.0) * smoothstep(0.42, 0.52, r) * (1.0 - smoothstep(0.96, 1.01, r));
-        float glyphBand = (0.5 + 0.5 * sin(ang * 32.0 + uTime * 2.2)) * exp(-pow((r - 0.85) * 26.0, 2.0));
+        // Dual counter-rotating hexagram geometric triangles
+        float tri1 = exp(-pow(triOutline(ps, 0.72, uTime * 0.28) * 52.0, 2.0)) * step(r, 0.75);
+        float tri2 = exp(-pow(triOutline(ps, 0.72, uTime * 0.28 + 1.0471975) * 52.0, 2.0)) * step(r, 0.75);
+        float triInner = exp(-pow(triOutline(ps, 0.45, -uTime * 0.45) * 48.0, 2.0)) * step(r, 0.48);
 
-        float intensity = ringOuter * 1.45 + ringMidA * 1.1 + ringMidB * 0.95 + ringInner * 1.2 + spokeA * 0.75 + spokeB * 0.75 + glyphBand * 0.85;
-        vec3 cobalt = vec3(0.22, 0.74, 1.0);
-        vec3 violet = vec3(0.68, 0.34, 1.0);
-        vec3 col = mix(cobalt, violet, 0.5 + 0.5 * sin(ang * 3.0 + r * 6.0 - uTime * 1.5)) * 1.55;
+        // Radial geometric spokes & arcane rune glyph bands
+        float spokeA = pow(abs(cos(ang * 4.0 + uTime * 0.55)), 28.0) * smoothstep(0.16, 0.25, r) * (1.0 - smoothstep(0.95, 1.0, r));
+        float spokeB = pow(abs(sin(ang * 6.0 - uTime * 0.42)), 34.0) * smoothstep(0.45, 0.52, r) * (1.0 - smoothstep(0.96, 1.01, r));
+        float glyphOuter = (0.5 + 0.5 * sin(ang * 42.0 + uTime * 2.4)) * exp(-pow((r - 0.82) * 24.0, 2.0));
+        float glyphInner = (0.5 + 0.5 * sin(ang * 24.0 - uTime * 2.8)) * exp(-pow((r - 0.34) * 28.0, 2.0));
+
+        float intensity =
+          ringOuter * 1.55 +
+          ringOuterB * 0.95 +
+          ringMidA * 1.15 +
+          ringMidB * 1.0 +
+          ringInner * 1.25 +
+          (tri1 + tri2 + triInner * 0.85) * 0.95 +
+          spokeA * 0.75 +
+          spokeB * 0.75 +
+          glyphOuter * 0.95 +
+          glyphInner * 0.75;
+
+        vec3 cobalt = vec3(0.24, 0.78, 1.0);
+        vec3 violet = vec3(0.74, 0.32, 1.0);
+        vec3 coreWhite = vec3(1.15, 0.95, 1.45);
+        vec3 col = mix(cobalt, violet, 0.5 + 0.5 * sin(ang * 3.0 + r * 6.0 - uTime * 1.6)) * 1.55;
+        col = mix(col, coreWhite, clamp((tri1 + tri2) * 0.4 + ringOuter * 0.35, 0.0, 0.75));
         float alpha = clamp(intensity * uOpacity, 0.0, 1.0);
         gl_FragColor = vec4(col, alpha);
       }
@@ -740,6 +776,272 @@ function createAtomicPillarMaterial(): THREE.ShaderMaterial {
   });
 }
 
+const ATOMIC_RING_COUNT = 4;
+const ATOMIC_LIGHTNING_POOL = 6;
+const ATOMIC_DEBRIS_POOL = 14;
+const ATOMIC_DOMAIN_PILLAR_COUNT = 6;
+
+const ATOMIC_RING_CONFIGS: ReadonlyArray<{
+  radius: number;
+  height: number;
+  tiltX: number;
+  tiltZ: number;
+  spinSpeed: number;
+}> = [
+  { radius: 2.8, height: 1.05, tiltX: 0.22, tiltZ: -0.14, spinSpeed: 1.85 },
+  { radius: 4.1, height: 1.85, tiltX: -0.34, tiltZ: 0.26, spinSpeed: -2.35 },
+  { radius: 5.4, height: 2.55, tiltX: 0.42, tiltZ: 0.18, spinSpeed: 2.9 },
+  { radius: 6.7, height: 1.55, tiltX: -0.18, tiltZ: -0.38, spinSpeed: -1.5 },
+];
+
+const ATOMIC_DOMAIN_PILLAR_LAYOUT: ReadonlyArray<{ angle: number; dist: number; scale: number }> = [
+  { angle: 0.35, dist: 46, scale: 0.62 },
+  { angle: 1.45, dist: 72, scale: 0.78 },
+  { angle: 2.48, dist: 54, scale: 0.58 },
+  { angle: 3.55, dist: 86, scale: 0.82 },
+  { angle: 4.62, dist: 62, scale: 0.66 },
+  { angle: 5.58, dist: 96, scale: 0.75 },
+];
+
+/** Curved open cylindrical ribbon band for tilted rotating arcane rune rings (zero primitives). */
+function createAtomicRuneBandGeometry(segments = 48, halfHeight = 0.24): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const u = i / segments;
+    const theta = u * Math.PI * 2;
+    const x = Math.cos(theta);
+    const z = Math.sin(theta);
+    positions.push(x, -halfHeight, z);
+    uvs.push(u, 0);
+    positions.push(x, halfHeight, z);
+    uvs.push(u, 1);
+  }
+
+  for (let i = 0; i < segments; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    indices.push(a, b, c, b, d, c);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/** Glowing scrolling arcane rune-glyph ring band shader. */
+function createAtomicRuneBandMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uIntensity: { value: 1.0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform float uIntensity;
+      varying vec2 vUv;
+
+      float hash11(float p) {
+        return fract(sin(p * 127.1) * 43758.5453);
+      }
+
+      void main() {
+        float yEdge = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
+        float borderLine = exp(-pow((vUv.y - 0.12) * 32.0, 2.0)) + exp(-pow((vUv.y - 0.88) * 32.0, 2.0));
+
+        // Procedural glowing arcane glyph ticks scrolling along the ring band
+        float cell = floor(vUv.x * 48.0 + uTime * 3.5);
+        float localX = fract(vUv.x * 48.0 + uTime * 3.5);
+        float glyphSeed = hash11(cell);
+        float glyphV = smoothstep(0.24, 0.34, vUv.y) * smoothstep(0.76, 0.66, vUv.y);
+        float glyphBar = step(0.2, localX) * step(localX, 0.78) * step(0.32, glyphSeed);
+        float glyphSlash = exp(-pow(((localX - 0.5) - (vUv.y - 0.5) * (glyphSeed > 0.5 ? 1.2 : -1.2)) * 12.0, 2.0));
+        float glyph = glyphV * (glyphBar * 0.55 + glyphSlash * 0.95);
+
+        float signal = borderLine * 1.15 + glyph * 1.25;
+        vec3 violet = vec3(0.72, 0.3, 1.35);
+        vec3 cyan = vec3(0.35, 0.88, 1.5);
+        vec3 col = mix(violet, cyan, 0.4 + 0.4 * sin(vUv.x * 18.84 - uTime * 4.0)) * uIntensity;
+        col += vec3(0.95, 0.95, 1.5) * glyphSlash * glyphV * 0.6;
+        float alpha = clamp(signal * yEdge * uOpacity, 0.0, 1.0);
+        if (alpha < 0.02) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** Radial glowing seismic ground crack shader beneath the caster during charging & detonation. */
+function createGroundCrackMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+
+        float ang = atan(p.y, p.x);
+        // Jagged radial fracture spokes warped slightly by sinusoidal ridges
+        float warp = sin(r * 16.0 + ang * 3.0) * 0.14 + cos(r * 28.0 - ang * 5.0) * 0.06;
+        float crackA = pow(abs(cos((ang + warp) * 5.0)), 38.0);
+        float crackB = pow(abs(sin((ang - warp * 1.3) * 7.0 + 0.6)), 46.0) * 0.8;
+        float reach = smoothstep(uProgress + 0.06, max(0.01, uProgress - 0.15), r);
+        float centerGlow = exp(-r * r * 14.0) * 0.7;
+
+        float cracks = (crackA + crackB) * smoothstep(0.05, 0.18, r) * (1.0 - smoothstep(0.75, 1.0, r));
+        float pulse = 0.8 + 0.2 * sin(uTime * 10.0 - r * 14.0);
+        float mask = (cracks * reach + centerGlow * uProgress) * pulse;
+
+        vec3 col = mix(vec3(0.68, 0.22, 1.35), vec3(1.4, 0.92, 1.85), clamp(cracks * 1.2 + centerGlow, 0.0, 1.0));
+        float alpha = clamp(mask * uOpacity, 0.0, 1.0);
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** Jagged zigzag plasma lightning bolt ribbon BufferGeometry (zero primitives). */
+function createLightningArcGeometry(segments = 11): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const halfW = 0.09;
+
+  for (let i = 0; i <= segments; i++) {
+    const v = i / segments;
+    const taper = Math.sin(v * Math.PI);
+    const jitterX = i === 0 || i === segments ? 0 : Math.sin(i * 4.7) * 0.42 * taper;
+    const jitterZ = i === 0 || i === segments ? 0 : Math.cos(i * 6.3) * 0.34 * taper;
+    const y = v * 4.6;
+    const w = halfW * (0.4 + 0.6 * taper);
+
+    positions.push(jitterX - w, y, jitterZ);
+    uvs.push(0, v);
+    positions.push(jitterX + w, y, jitterZ);
+    uvs.push(1, v);
+  }
+
+  for (let i = 0; i < segments; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    indices.push(a, c, b, b, c, d);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/** Crackling electric violet-white plasma lightning shader. */
+function createLightningArcMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      void main() {
+        float core = 1.0 - abs(vUv.x - 0.5) * 2.0;
+        core = pow(clamp(core, 0.0, 1.0), 1.6);
+        float tipFade = smoothstep(0.0, 0.1, vUv.y) * smoothstep(1.0, 0.9, vUv.y);
+        float flicker = 0.65 + 0.35 * sin(uTime * 48.0 + vUv.y * 18.0);
+        vec3 col = mix(vec3(0.68, 0.32, 1.55), vec3(1.6, 1.9, 2.4), core);
+        gl_FragColor = vec4(col, clamp(core * tipFade * flicker * uOpacity, 0.0, 1.0));
+      }
+    `,
+  });
+}
+
+/** Angular faceted rock-crystal debris shard BufferGeometry (custom vertices, zero primitives). */
+function createDebrisShardGeometry(): THREE.BufferGeometry {
+  const verts = new Float32Array([
+    0.0, 0.22, 0.0,
+    -0.13, 0.03, 0.11,
+    0.15, 0.01, 0.09,
+    0.09, -0.02, -0.14,
+    -0.12, 0.02, -0.1,
+    0.01, -0.19, 0.02,
+  ]);
+  const idx = [
+    0, 1, 2,
+    0, 2, 3,
+    0, 3, 4,
+    0, 4, 1,
+    5, 2, 1,
+    5, 3, 2,
+    5, 4, 3,
+    5, 1, 4,
+  ];
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
   (
     {
@@ -774,10 +1076,27 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const shieldRing1Ref = useRef<THREE.Mesh | null>(null);
     const shieldRing2Ref = useRef<THREE.Mesh | null>(null);
     const windRingRef = useRef<THREE.Mesh | null>(null);
+    const isMobileGpu = useMemo(
+      () =>
+        typeof window !== 'undefined' &&
+        ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+          /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)),
+      []
+    );
+    const activeLightningLimit = isMobileGpu ? 3 : ATOMIC_LIGHTNING_POOL;
+    const activeDebrisLimit = isMobileGpu ? 7 : ATOMIC_DEBRIS_POOL;
+    const activeDomainPillarLimit = isMobileGpu ? 3 : ATOMIC_DOMAIN_PILLAR_COUNT;
+
     const atomicGroupRef = useRef<THREE.Group | null>(null);
     const atomicCircleMeshRef = useRef<THREE.Mesh | null>(null);
+    const atomicSkyCircleMeshRef = useRef<THREE.Mesh | null>(null);
+    const atomicCrackMeshRef = useRef<THREE.Mesh | null>(null);
     const atomicDomeMeshRef = useRef<THREE.Mesh | null>(null);
     const atomicPillarGroupRef = useRef<THREE.Group | null>(null);
+    const atomicRuneRingRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const atomicLightningRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const atomicDebrisRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const atomicDomainPillarRefs = useRef<Array<THREE.Group | null>>([]);
     const heroSlashMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const sonicConeGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const dustMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -817,23 +1136,48 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       }))
     );
 
+    const atomicDebrisSeeds = useMemo(
+      () =>
+        Array.from({ length: ATOMIC_DEBRIS_POOL }, (_, i) => ({
+          angle: (i / ATOMIC_DEBRIS_POOL) * Math.PI * 2 + (i % 3) * 0.27,
+          radius: 2.2 + (i % 5) * 1.35,
+          liftSpeed: 0.75 + (i % 4) * 0.38,
+          spinX: 1.4 + (i % 3) * 0.9,
+          spinY: 1.9 + (i % 4) * 0.7,
+          scale: 0.75 + (i % 4) * 0.35,
+        })),
+      []
+    );
+
     const atomicStateRef = useRef<{
-      phase: 'idle' | 'charging' | 'domain';
+      phase: 'idle' | 'charging' | 'domain' | 'reverting';
       origin: THREE.Vector3;
       chargeElapsed: number;
+      chargeDuration: number;
       domainRemaining: number;
       detonateAge: number;
+      revertElapsed: number;
+      revertDuration: number;
       tickAccum: number;
       sparkAccum: number;
+      domainPulseAccum: number;
+      wave2Fired: boolean;
+      wave3Fired: boolean;
       power: number;
     }>({
       phase: 'idle',
       origin: new THREE.Vector3(),
       chargeElapsed: 0,
+      chargeDuration: 4.0,
       domainRemaining: 0,
       detonateAge: 0,
+      revertElapsed: 0,
+      revertDuration: 3.0,
       tickAccum: 0,
       sparkAccum: 0,
+      domainPulseAccum: 0,
+      wave2Fired: false,
+      wave3Fired: false,
       power: 280,
     });
 
@@ -949,10 +1293,20 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       auraRingGeo,
       atomicCircleGeo,
       atomicCircleMat,
+      atomicSkyCircleMat,
       atomicDomeGeo,
       atomicDomeMat,
       atomicPillarGeo,
       atomicPillarMat,
+      atomicDomainPillarMat,
+      atomicRuneBandGeo,
+      atomicRuneBandMat,
+      atomicCrackGeo,
+      atomicCrackMat,
+      atomicLightningGeo,
+      atomicLightningMat,
+      atomicDebrisGeo,
+      atomicDebrisMat,
       heroSlashGeo,
       heroSlashMaterials,
       sonicConeGeo,
@@ -993,11 +1347,29 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
       const acg = new THREE.PlaneGeometry(ATOMIC_DOMAIN_RADIUS * 2, ATOMIC_DOMAIN_RADIUS * 2);
       const acm = createAtomicMagicCircleMaterial();
+      const ascm = createAtomicMagicCircleMaterial();
       const adg = createAtomicDomeGeometry(48, 20);
       const adm = createAtomicDomeMaterial();
       const apg = new THREE.PlaneGeometry(36, 520);
       apg.translate(0, 260, 0);
       const apm = createAtomicPillarMaterial();
+      const adpm = createAtomicPillarMaterial();
+      const arbg = createAtomicRuneBandGeometry(48, 0.24);
+      const arbm = createAtomicRuneBandMaterial();
+      const ackg = new THREE.PlaneGeometry(24, 24);
+      const ackm = createGroundCrackMaterial();
+      const alg = createLightningArcGeometry(11);
+      const alm = createLightningArcMaterial();
+      const adbg = createDebrisShardGeometry();
+      const adbm = new THREE.MeshStandardMaterial({
+        color: '#2b1d4a',
+        emissive: '#7c3aed',
+        emissiveIntensity: 0.9,
+        roughness: 0.45,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.95,
+      });
 
       const hsg = createCrescentArcGeometry(0.65, 1.85, Math.PI * 0.94, 36);
       const hsm = Array.from({ length: HERO_SLASH_POOL_SIZE }, () => createAnimeSlashMaterial());
@@ -1027,10 +1399,20 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         auraRingGeo: arg,
         atomicCircleGeo: acg,
         atomicCircleMat: acm,
+        atomicSkyCircleMat: ascm,
         atomicDomeGeo: adg,
         atomicDomeMat: adm,
         atomicPillarGeo: apg,
         atomicPillarMat: apm,
+        atomicDomainPillarMat: adpm,
+        atomicRuneBandGeo: arbg,
+        atomicRuneBandMat: arbm,
+        atomicCrackGeo: ackg,
+        atomicCrackMat: ackm,
+        atomicLightningGeo: alg,
+        atomicLightningMat: alm,
+        atomicDebrisGeo: adbg,
+        atomicDebrisMat: adbm,
         heroSlashGeo: hsg,
         heroSlashMaterials: hsm,
         sonicConeGeo: scg,
@@ -1061,10 +1443,20 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         auraRingGeo.dispose();
         atomicCircleGeo.dispose();
         atomicCircleMat.dispose();
+        atomicSkyCircleMat.dispose();
         atomicDomeGeo.dispose();
         atomicDomeMat.dispose();
         atomicPillarGeo.dispose();
         atomicPillarMat.dispose();
+        atomicDomainPillarMat.dispose();
+        atomicRuneBandGeo.dispose();
+        atomicRuneBandMat.dispose();
+        atomicCrackGeo.dispose();
+        atomicCrackMat.dispose();
+        atomicLightningGeo.dispose();
+        atomicLightningMat.dispose();
+        atomicDebrisGeo.dispose();
+        atomicDebrisMat.dispose();
         heroSlashGeo.dispose();
         for (const m of heroSlashMaterials) m.dispose();
         sonicConeGeo.dispose();
@@ -1092,10 +1484,20 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       auraRingGeo,
       atomicCircleGeo,
       atomicCircleMat,
+      atomicSkyCircleMat,
       atomicDomeGeo,
       atomicDomeMat,
       atomicPillarGeo,
       atomicPillarMat,
+      atomicDomainPillarMat,
+      atomicRuneBandGeo,
+      atomicRuneBandMat,
+      atomicCrackGeo,
+      atomicCrackMat,
+      atomicLightningGeo,
+      atomicLightningMat,
+      atomicDebrisGeo,
+      atomicDebrisMat,
       heroSlashGeo,
       heroSlashMaterials,
       sonicConeGeo,
@@ -1611,48 +2013,57 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           }
         },
 
-        castAtomicCharge(origin) {
-          const gy = getGroundHeight(origin.x, origin.z) + 0.2;
-          atomicStateRef.current = {
-            phase: 'charging',
-            origin: new THREE.Vector3(origin.x, gy, origin.z),
-            chargeElapsed: 0,
-            domainRemaining: 0,
-            detonateAge: 0,
-            tickAccum: 0,
-            sparkAccum: 0,
-            power: 280,
-          };
-          emitShockwave(origin, '#38bdf8', 9.0);
-          emitShockwave(origin, '#a855f7', 5.5);
+        castAtomicCharge(origin, chargeDuration = 4.0) {
+          const gy = getGroundHeight(origin.x, origin.z) + 0.16;
+          const at = atomicStateRef.current;
+          at.phase = 'charging';
+          at.origin.set(origin.x, gy, origin.z);
+          at.chargeElapsed = 0;
+          at.chargeDuration = Math.max(0.5, chargeDuration);
+          at.domainRemaining = 0;
+          at.detonateAge = 0;
+          at.revertElapsed = 0;
+          at.revertDuration = 3.0;
+          at.tickAccum = 0;
+          at.sparkAccum = 0;
+          at.domainPulseAccum = 0;
+          at.wave2Fired = false;
+          at.wave3Fired = false;
+          at.power = 280;
+          emitShockwave(origin, '#38bdf8', 7.5);
+          emitShockwave(origin, '#a855f7', 4.5);
         },
 
         detonateAtomicBoom(origin, power, searingMult = 1) {
           playAtomicExplosionSound();
           const finalPower = Math.round(power * searingMult);
-          const gy = getGroundHeight(origin.x, origin.z) + 0.2;
-          atomicStateRef.current = {
-            phase: 'domain',
-            origin: new THREE.Vector3(origin.x, gy, origin.z),
-            chargeElapsed: 2.25,
-            domainRemaining: 60.0,
-            detonateAge: 0,
-            tickAccum: 0,
-            sparkAccum: 0,
-            power: finalPower,
-          };
+          const gy = getGroundHeight(origin.x, origin.z) + 0.16;
+          const at = atomicStateRef.current;
+          at.phase = 'domain';
+          at.origin.set(origin.x, gy, origin.z);
+          at.chargeElapsed = at.chargeDuration;
+          at.domainRemaining = 35.0; // stays alive until startAtomicRevert or clearAtomicDomain
+          at.detonateAge = 0;
+          at.revertElapsed = 0;
+          at.tickAccum = 0;
+          at.sparkAccum = 0;
+          at.domainPulseAccum = 0;
+          at.wave2Fired = false;
+          at.wave3Fired = false;
+          at.power = finalPower;
 
-          emitShockwave(origin, '#e0f2fe', 42);
-          emitShockwave(origin, '#a855f7', 26);
+          emitShockwave(origin, '#e0f2fe', 46);
+          emitShockwave(origin, '#a855f7', 28);
           emitHitImpact(origin, 0, 1, '#c084fc', true);
 
-          for (let k = 0; k < 44; k++) {
-            const ang = (k / 44) * Math.PI * 2;
+          const sparkCount = isMobileGpu ? 22 : 44;
+          for (let k = 0; k < sparkCount; k++) {
+            const ang = (k / sparkCount) * Math.PI * 2;
             emitSlashSpark(
               { x: origin.x, y: origin.y + 1.1, z: origin.z },
-              Math.cos(ang) * 7.5,
-              2.2 + Math.random() * 4.5,
-              Math.sin(ang) * 7.5,
+              Math.cos(ang) * 8.5,
+              2.4 + Math.random() * 5.0,
+              Math.sin(ang) * 8.5,
               k % 2 === 0 ? '#38bdf8' : '#c084fc',
               1
             );
@@ -1670,9 +2081,19 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           );
         },
 
+        startAtomicRevert(durationSec = 3.0) {
+          const at = atomicStateRef.current;
+          if (at.phase === 'idle') return;
+          at.phase = 'reverting';
+          at.revertElapsed = 0;
+          at.revertDuration = Math.max(0.25, durationSec);
+        },
+
         clearAtomicDomain() {
-          atomicStateRef.current.phase = 'idle';
-          atomicStateRef.current.domainRemaining = 0;
+          const at = atomicStateRef.current;
+          at.phase = 'idle';
+          at.domainRemaining = 0;
+          at.revertElapsed = 0;
         },
 
         spawnFlashSlash(pos, yaw, rollRad, colorHex = '#38bdf8', scale = 1.55) {
@@ -2240,7 +2661,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         }
       }
 
-      // Update Half-Map (480m) Atomic Domain & 60-second lingering aura
+      // Update Cinematic Atomic Barrier, Detonation & 30-second Half-Map Shadow Sovereign Domain
       if (atomicGroupRef.current) {
         const at = atomicStateRef.current;
         if (at.phase === 'idle') {
@@ -2249,98 +2670,321 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           atomicGroupRef.current.visible = true;
           atomicGroupRef.current.position.copy(at.origin);
           atomicCircleMat.uniforms.uTime.value = tNow;
+          atomicSkyCircleMat.uniforms.uTime.value = -tNow * 0.65;
           atomicDomeMat.uniforms.uTime.value = tNow;
           atomicPillarMat.uniforms.uTime.value = tNow;
+          atomicDomainPillarMat.uniforms.uTime.value = tNow * 0.45;
+          atomicRuneBandMat.uniforms.uTime.value = tNow;
+          atomicCrackMat.uniforms.uTime.value = tNow;
+          atomicLightningMat.uniforms.uTime.value = tNow;
 
           if (at.phase === 'charging') {
             at.chargeElapsed += dt;
-            const cp = Math.min(1, at.chargeElapsed / 2.25);
+            const cp = Math.min(1, at.chargeElapsed / Math.max(0.5, at.chargeDuration));
             const easeOut = 1 - Math.pow(1 - cp, 2.2);
-            atomicCircleMat.uniforms.uExpand.value = 0.03 + easeOut * 0.88;
-            atomicCircleMat.uniforms.uOpacity.value = Math.min(1, cp * 2.2) * 0.95;
+            // Final 0.5s silence window compression right before detonation
+            const silenceT = cp > 0.875 ? (cp - 0.875) / 0.125 : 0;
 
+            // Ground magic circle expands crisply around the caster (scaled down from 480m plane)
+            if (atomicCircleMeshRef.current) {
+              atomicCircleMeshRef.current.visible = true;
+              const chargeCircleRatio = THREE.MathUtils.lerp(0.016, 0.048, easeOut) * (1 - silenceT * 0.14);
+              atomicCircleMat.uniforms.uExpand.value = chargeCircleRatio;
+              atomicCircleMat.uniforms.uOpacity.value = Math.min(1, cp * 2.6) * 0.96;
+            }
+
+            if (atomicSkyCircleMeshRef.current) {
+              atomicSkyCircleMeshRef.current.visible = false;
+            }
+
+            // Ground cracks radiate outward beneath the caster
+            if (atomicCrackMeshRef.current) {
+              atomicCrackMeshRef.current.visible = true;
+              atomicCrackMat.uniforms.uProgress.value = easeOut;
+              atomicCrackMat.uniforms.uOpacity.value = Math.min(1, cp * 1.9) * 0.88;
+            }
+
+            // 4 tilted rotating arcane rune rings at staggered heights & angles
+            atomicRuneBandMat.uniforms.uOpacity.value = Math.min(1, cp * 2.2) * 0.94;
+            atomicRuneBandMat.uniforms.uIntensity.value = 1.0 + cp * 0.95 + silenceT * 0.6;
+            for (let rIdx = 0; rIdx < ATOMIC_RING_COUNT; rIdx++) {
+              const ringMesh = atomicRuneRingRefs.current[rIdx];
+              if (!ringMesh) continue;
+              const cfg = ATOMIC_RING_CONFIGS[rIdx];
+              const ringReveal = THREE.MathUtils.clamp((cp - rIdx * 0.12) / 0.35, 0, 1);
+              ringMesh.visible = ringReveal > 0.02;
+              if (ringMesh.visible) {
+                const compress = 1 - silenceT * 0.24;
+                const rad = cfg.radius * (0.45 + 0.55 * ringReveal) * compress;
+                ringMesh.position.y = cfg.height + Math.sin(tNow * 2.4 + rIdx) * 0.18;
+                ringMesh.scale.set(rad, 0.9 + cp * 0.6, rad);
+                ringMesh.rotation.set(
+                  cfg.tiltX + Math.sin(tNow * 1.1 + rIdx) * 0.08,
+                  tNow * cfg.spinSpeed * (1 + cp * 1.8),
+                  cfg.tiltZ + Math.cos(tNow * 1.3 + rIdx) * 0.08
+                );
+              }
+            }
+
+            // Spherical/hemispherical magical barrier materializing around the character
             if (atomicDomeMeshRef.current) {
               atomicDomeMeshRef.current.visible = true;
-              const chargeDomeScale = 4.5 + cp * 18;
+              const barrierBuild = THREE.MathUtils.clamp((cp - 0.15) / 0.72, 0, 1);
+              const chargeDomeScale = (2.8 + barrierBuild * 5.8) * (1 - silenceT * 0.22);
               atomicDomeMeshRef.current.scale.setScalar(chargeDomeScale);
-              atomicDomeMat.uniforms.uFlash.value = cp * 0.6;
-              atomicDomeMat.uniforms.uOpacity.value = 0.45 * cp;
+              atomicDomeMat.uniforms.uFlash.value = cp * 0.55 + silenceT * 0.45;
+              atomicDomeMat.uniforms.uOpacity.value = (0.18 + barrierBuild * 0.62) * (1 + silenceT * 0.2);
             }
+
+            // Crackling lightning arcs snapping across the barrier
+            atomicLightningMat.uniforms.uOpacity.value =
+              cp > 0.25 ? Math.min(1, (cp - 0.25) * 1.8) * (silenceT > 0.3 ? 0.35 : 0.92) : 0;
+            for (let lIdx = 0; lIdx < ATOMIC_LIGHTNING_POOL; lIdx++) {
+              const bolt = atomicLightningRefs.current[lIdx];
+              if (!bolt) continue;
+              const enabled = lIdx < activeLightningLimit && cp > 0.25;
+              const pulseGate = Math.sin(tNow * (11 + lIdx * 3.7) + lIdx * 2.1) > -0.15;
+              bolt.visible = enabled && pulseGate;
+              if (bolt.visible) {
+                const ang = tNow * (1.2 + lIdx * 0.45) + lIdx * 1.15;
+                const rad = 2.6 + (lIdx % 3) * 1.45;
+                bolt.position.set(Math.cos(ang) * rad, 0.15, Math.sin(ang) * rad);
+                bolt.rotation.set(
+                  (Math.sin(tNow * 9 + lIdx) * 0.35),
+                  ang + Math.PI * 0.5,
+                  Math.cos(tNow * 8 + lIdx) * 0.35
+                );
+                const s = 0.65 + cp * 0.85;
+                bolt.scale.set(s, s, s);
+              }
+            }
+
+            // Floating debris shards levitating & spiraling upward
+            atomicDebrisMat.opacity = Math.min(0.95, cp * 2.2);
+            for (let dIdx = 0; dIdx < ATOMIC_DEBRIS_POOL; dIdx++) {
+              const shard = atomicDebrisRefs.current[dIdx];
+              if (!shard) continue;
+              shard.visible = dIdx < activeDebrisLimit;
+              if (shard.visible) {
+                const seed = atomicDebrisSeeds[dIdx];
+                const orbitAng = seed.angle + at.chargeElapsed * (0.45 + cp * 0.95);
+                const r = seed.radius * (1 - cp * 0.22);
+                const y = 0.2 + Math.min(5.2, at.chargeElapsed * seed.liftSpeed * (0.7 + cp * 0.9));
+                shard.position.set(Math.cos(orbitAng) * r, y, Math.sin(orbitAng) * r);
+                shard.rotation.set(tNow * seed.spinX, tNow * seed.spinY, orbitAng);
+                shard.scale.setScalar(seed.scale);
+              }
+            }
+
             if (atomicPillarGroupRef.current) {
-              atomicPillarGroupRef.current.visible = false;
+              // Slender central core conduit lighting up during late charge
+              const conduit = THREE.MathUtils.clamp((cp - 0.55) / 0.45, 0, 1);
+              atomicPillarGroupRef.current.visible = conduit > 0.02;
+              if (conduit > 0.02) {
+                const w = (0.04 + conduit * 0.14) * (1 - silenceT * 0.4);
+                atomicPillarGroupRef.current.scale.set(w, 1, w);
+                atomicPillarGroupRef.current.rotation.y = tNow * 2.4;
+                atomicPillarMat.uniforms.uOpacity.value = conduit * 0.65;
+              }
+            }
+
+            for (let pIdx = 0; pIdx < ATOMIC_DOMAIN_PILLAR_COUNT; pIdx++) {
+              const pillar = atomicDomainPillarRefs.current[pIdx];
+              if (pillar) pillar.visible = false;
             }
           } else {
-            at.detonateAge += dt;
-            at.domainRemaining = Math.max(0, at.domainRemaining - dt);
-            const fadeTail = at.domainRemaining < 2.5 ? at.domainRemaining / 2.5 : 1.0;
+            const isReverting = at.phase === 'reverting';
+            let fadeTail = 1.0;
 
-            if (at.domainRemaining <= 0) {
-              at.phase = 'idle';
-              atomicGroupRef.current.visible = false;
+            if (isReverting) {
+              at.revertElapsed += dt;
+              fadeTail = Math.max(0, 1 - at.revertElapsed / Math.max(0.25, at.revertDuration));
+              if (fadeTail <= 0.005) {
+                at.phase = 'idle';
+                atomicGroupRef.current.visible = false;
+              }
             } else {
-              // Half-map rapid dome/circle expansion during initial 1.6s, then steady 480m domain
-              const boomExpand = Math.min(1, at.detonateAge / 1.45);
-              const easedBoom = 1 - Math.pow(1 - boomExpand, 3);
-              const flashDecay = Math.max(0, 1 - at.detonateAge / 1.15);
+              at.detonateAge += dt;
+              at.domainRemaining = Math.max(0, at.domainRemaining - dt);
+              if (at.domainRemaining <= 0) {
+                at.phase = 'idle';
+                atomicGroupRef.current.visible = false;
+              }
+            }
 
-              atomicCircleMat.uniforms.uExpand.value = THREE.MathUtils.lerp(0.2, 1.0, easedBoom);
-              atomicCircleMat.uniforms.uOpacity.value =
-                (0.45 + flashDecay * 0.55) * fadeTail;
-
-              if (atomicDomeMeshRef.current) {
-                atomicDomeMeshRef.current.visible = true;
-                const domeR = THREE.MathUtils.lerp(24, ATOMIC_DOMAIN_RADIUS, easedBoom);
-                atomicDomeMeshRef.current.scale.setScalar(domeR);
-                atomicDomeMat.uniforms.uFlash.value = flashDecay * flashDecay;
-                atomicDomeMat.uniforms.uOpacity.value =
-                  (0.28 + flashDecay * 0.68) * fadeTail;
+            if (at.phase !== 'idle') {
+              // Staggered ground-level energy shockwave ripples during detonation (0.22s & 0.48s)
+              if (!isReverting && !at.wave2Fired && at.detonateAge >= 0.22) {
+                at.wave2Fired = true;
+                emitShockwave(at.origin, '#38bdf8', 64);
+              }
+              if (!isReverting && !at.wave3Fired && at.detonateAge >= 0.48) {
+                at.wave3Fired = true;
+                emitShockwave(at.origin, '#c084fc', 88);
               }
 
-              if (atomicPillarGroupRef.current) {
-                const pillarLife = Math.max(0, 1 - at.detonateAge / 3.0);
-                atomicPillarGroupRef.current.visible = pillarLife > 0.01;
-                if (pillarLife > 0.01) {
-                  const pScaleXZ = 0.4 + Math.sin((1 - pillarLife) * Math.PI) * 1.4;
-                  atomicPillarGroupRef.current.scale.set(pScaleXZ, 1, pScaleXZ);
-                  atomicPillarGroupRef.current.rotation.y = tNow * 1.6;
-                  atomicPillarMat.uniforms.uOpacity.value = pillarLife * 0.95;
+              // Half-map rapid dome/circle expansion during initial 1.6s, then steady 480m domain
+              const boomExpand = Math.min(1, at.detonateAge / 1.55);
+              const easedBoom = 1 - Math.pow(1 - boomExpand, 3);
+              const flashDecay = Math.max(0, 1 - at.detonateAge / 1.25);
+              const domainPulse = 0.88 + 0.12 * Math.sin(tNow * 2.2);
+
+              if (atomicCircleMeshRef.current) {
+                atomicCircleMeshRef.current.visible = true;
+                atomicCircleMat.uniforms.uExpand.value = THREE.MathUtils.lerp(0.06, 1.0, easedBoom);
+                atomicCircleMat.uniforms.uOpacity.value =
+                  (0.46 * domainPulse + flashDecay * 0.54) * fadeTail;
+              }
+
+              // Overhead rotating sky magic circle (storyboard row 5!)
+              if (atomicSkyCircleMeshRef.current) {
+                const skyFadeIn = Math.min(1, Math.max(0, (at.detonateAge - 0.55) / 1.1));
+                atomicSkyCircleMeshRef.current.visible = skyFadeIn * fadeTail > 0.01;
+                atomicSkyCircleMeshRef.current.position.y = 92;
+                atomicSkyCircleMeshRef.current.rotation.z = tNow * 0.09;
+                atomicSkyCircleMat.uniforms.uExpand.value = 0.85;
+                atomicSkyCircleMat.uniforms.uOpacity.value = 0.48 * domainPulse * skyFadeIn * fadeTail;
+              }
+
+              // Ground cracks glow brightly at detonation, then linger faintly across domain
+              if (atomicCrackMeshRef.current) {
+                atomicCrackMeshRef.current.visible = fadeTail > 0.02;
+                atomicCrackMat.uniforms.uProgress.value = 1.0;
+                atomicCrackMat.uniforms.uOpacity.value =
+                  (0.32 + flashDecay * 0.68) * fadeTail;
+              }
+
+              // Charging rune rings expand rapidly & dissolve over first 1.2s of detonation
+              const ringBurstLife = Math.max(0, 1 - at.detonateAge / 1.15);
+              atomicRuneBandMat.uniforms.uOpacity.value = ringBurstLife * 0.9 * fadeTail;
+              atomicRuneBandMat.uniforms.uIntensity.value = 1.8;
+              for (let rIdx = 0; rIdx < ATOMIC_RING_COUNT; rIdx++) {
+                const ringMesh = atomicRuneRingRefs.current[rIdx];
+                if (!ringMesh) continue;
+                ringMesh.visible = !isReverting && ringBurstLife > 0.02;
+                if (ringMesh.visible) {
+                  const cfg = ATOMIC_RING_CONFIGS[rIdx];
+                  const rad = cfg.radius + (1 - ringBurstLife) * (26 + rIdx * 8);
+                  ringMesh.scale.set(rad, 1.5 * ringBurstLife, rad);
+                  ringMesh.rotation.y += dt * cfg.spinSpeed * 3.5;
                 }
               }
 
-              // Sustained domain ticks across the 60-second duration
-              at.tickAccum += dt;
-              if (at.tickAccum >= 2.5) {
-                at.tickAccum -= 2.5;
-                const tickCenter = playerPosRef?.current ?? at.origin;
-                emitShockwave(tickCenter, '#7c3aed', 9.5);
-                damageRadiusAt(
-                  tickCenter,
-                  42,
-                  Math.max(12, Math.round(at.power * 0.14)),
-                  3.5,
-                  '#818cf8',
-                  'Atomic Pressure',
-                  false
-                );
+              // Lightning flashes wildly during detonation burst, then turns off
+              const boltLife = Math.max(0, 1 - at.detonateAge / 0.85);
+              atomicLightningMat.uniforms.uOpacity.value = boltLife * 0.95;
+              for (let lIdx = 0; lIdx < ATOMIC_LIGHTNING_POOL; lIdx++) {
+                const bolt = atomicLightningRefs.current[lIdx];
+                if (!bolt) continue;
+                bolt.visible = !isReverting && lIdx < activeLightningLimit && boltLife > 0.03;
+                if (bolt.visible) {
+                  const ang = lIdx * 1.05 + at.detonateAge * 4.0;
+                  const rad = 5 + (1 - boltLife) * 28;
+                  bolt.position.set(Math.cos(ang) * rad, 0.3, Math.sin(ang) * rad);
+                  bolt.scale.setScalar(1.6 + (1 - boltLife) * 2.2);
+                }
               }
 
-              at.sparkAccum += dt;
-              if (at.sparkAccum >= 0.075 && playerPosRef?.current) {
-                at.sparkAccum = 0;
-                const a = Math.random() * Math.PI * 2;
-                const r = 1.5 + Math.random() * 14;
-                emitSlashSpark(
-                  {
-                    x: playerPosRef.current.x + Math.cos(a) * r,
-                    y: playerPosRef.current.y + 0.35,
-                    z: playerPosRef.current.z + Math.sin(a) * r,
-                  },
-                  0,
-                  2.6 + Math.random() * 1.8,
-                  0,
-                  Math.random() > 0.45 ? '#38bdf8' : '#c084fc',
-                  1
-                );
+              // Floating debris blasts radially outward during detonation
+              const debrisLife = Math.max(0, 1 - at.detonateAge / 1.85);
+              atomicDebrisMat.opacity = debrisLife * 0.95;
+              for (let dIdx = 0; dIdx < ATOMIC_DEBRIS_POOL; dIdx++) {
+                const shard = atomicDebrisRefs.current[dIdx];
+                if (!shard) continue;
+                shard.visible = !isReverting && dIdx < activeDebrisLimit && debrisLife > 0.03;
+                if (shard.visible) {
+                  const seed = atomicDebrisSeeds[dIdx];
+                  const blast = 1 - debrisLife;
+                  const r = seed.radius + blast * 34;
+                  const y = Math.max(0.15, 2.2 + blast * 11 - blast * blast * 9.5);
+                  shard.position.set(Math.cos(seed.angle) * r, y, Math.sin(seed.angle) * r);
+                  shard.rotation.x += dt * seed.spinX * 4;
+                  shard.rotation.y += dt * seed.spinY * 4;
+                  shard.scale.setScalar(seed.scale * (0.4 + 0.6 * debrisLife));
+                }
+              }
+
+              // Expanding 480m hemispherical plasma dome
+              if (atomicDomeMeshRef.current) {
+                atomicDomeMeshRef.current.visible = true;
+                const domeR = THREE.MathUtils.lerp(16, ATOMIC_DOMAIN_RADIUS, easedBoom);
+                atomicDomeMeshRef.current.scale.setScalar(domeR);
+                atomicDomeMat.uniforms.uFlash.value = flashDecay * flashDecay;
+                atomicDomeMat.uniforms.uOpacity.value =
+                  (0.28 * domainPulse + flashDecay * 0.68) * fadeTail;
+              }
+
+              // Central towering cobalt-violet sky pillar on detonation
+              if (atomicPillarGroupRef.current) {
+                const pillarLife = Math.max(0, 1 - at.detonateAge / 3.4);
+                atomicPillarGroupRef.current.visible = !isReverting && pillarLife > 0.01;
+                if (atomicPillarGroupRef.current.visible) {
+                  const pScaleXZ = 0.45 + Math.sin((1 - pillarLife) * Math.PI) * 1.55;
+                  atomicPillarGroupRef.current.scale.set(pScaleXZ, 1, pScaleXZ);
+                  atomicPillarGroupRef.current.rotation.y = tNow * 1.6;
+                  atomicPillarMat.uniforms.uOpacity.value = pillarLife * 0.96;
+                }
+              }
+
+              // Ambient vertical energy pillars rising across the Shadow Sovereign domain (storyboard row 5)
+              const pillarFadeIn = Math.min(1, Math.max(0, (at.detonateAge - 0.6) / 1.2));
+              atomicDomainPillarMat.uniforms.uOpacity.value =
+                0.34 * domainPulse * pillarFadeIn * fadeTail;
+              for (let pIdx = 0; pIdx < ATOMIC_DOMAIN_PILLAR_COUNT; pIdx++) {
+                const pillar = atomicDomainPillarRefs.current[pIdx];
+                if (!pillar) continue;
+                const show = pIdx < activeDomainPillarLimit && pillarFadeIn * fadeTail > 0.015;
+                pillar.visible = show;
+                if (show) {
+                  const layout = ATOMIC_DOMAIN_PILLAR_LAYOUT[pIdx];
+                  const breath = layout.scale * (0.85 + 0.15 * Math.sin(tNow * 1.8 + pIdx));
+                  pillar.position.set(
+                    Math.cos(layout.angle) * layout.dist,
+                    0,
+                    Math.sin(layout.angle) * layout.dist
+                  );
+                  pillar.scale.set(breath * 0.35, 0.85, breath * 0.35);
+                  pillar.rotation.y = tNow * 0.5 + pIdx;
+                }
+              }
+
+              // Sustained domain ticks & rising ambient embers across the 30-second domain (stopped during reverting)
+              if (!isReverting) {
+                at.tickAccum += dt;
+                if (at.tickAccum >= 2.5) {
+                  at.tickAccum -= 2.5;
+                  const tickCenter = playerPosRef?.current ?? at.origin;
+                  emitShockwave(tickCenter, '#7c3aed', 9.5);
+                  damageRadiusAt(
+                    tickCenter,
+                    42,
+                    Math.max(12, Math.round(at.power * 0.14)),
+                    3.5,
+                    '#818cf8',
+                    'Atomic Pressure',
+                    false
+                  );
+                }
+
+                at.sparkAccum += dt;
+                const sparkInterval = isMobileGpu ? 0.14 : 0.075;
+                if (at.sparkAccum >= sparkInterval && playerPosRef?.current) {
+                  at.sparkAccum = 0;
+                  const a = Math.random() * Math.PI * 2;
+                  const r = 1.5 + Math.random() * 14;
+                  emitSlashSpark(
+                    {
+                      x: playerPosRef.current.x + Math.cos(a) * r,
+                      y: playerPosRef.current.y + 0.35,
+                      z: playerPosRef.current.z + Math.sin(a) * r,
+                    },
+                    0,
+                    2.6 + Math.random() * 1.8,
+                    0,
+                    Math.random() > 0.45 ? '#38bdf8' : '#c084fc',
+                    1
+                  );
+                }
               }
             }
           }
@@ -2664,7 +3308,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           </mesh>
         </group>
 
-        {/* Half-Map (480m) Atomic Domain Magic Circle, Dome & Sky Beam */}
+        {/* Half-Map (480m) Atomic Magic Circle, Tilted Rune Rings, Cracks, Lightning, Debris, Dome & Domain Pillars */}
         <group ref={atomicGroupRef} visible={false}>
           <mesh
             ref={atomicCircleMeshRef}
@@ -2674,11 +3318,65 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             frustumCulled={false}
           />
           <mesh
+            ref={atomicSkyCircleMeshRef}
+            geometry={atomicCircleGeo}
+            material={atomicSkyCircleMat}
+            rotation={[Math.PI / 2, 0, 0]}
+            position={[0, 92, 0]}
+            visible={false}
+            frustumCulled={false}
+          />
+          <mesh
+            ref={atomicCrackMeshRef}
+            geometry={atomicCrackGeo}
+            material={atomicCrackMat}
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[0, 0.06, 0]}
+            visible={false}
+            frustumCulled={false}
+          />
+          <mesh
             ref={atomicDomeMeshRef}
             geometry={atomicDomeGeo}
             material={atomicDomeMat}
             frustumCulled={false}
           />
+          {Array.from({ length: ATOMIC_RING_COUNT }).map((_, i) => (
+            <mesh
+              key={`atomic-ring-${i}`}
+              ref={(el) => {
+                atomicRuneRingRefs.current[i] = el;
+              }}
+              geometry={atomicRuneBandGeo}
+              material={atomicRuneBandMat}
+              visible={false}
+              frustumCulled={false}
+            />
+          ))}
+          {Array.from({ length: ATOMIC_LIGHTNING_POOL }).map((_, i) => (
+            <mesh
+              key={`atomic-bolt-${i}`}
+              ref={(el) => {
+                atomicLightningRefs.current[i] = el;
+              }}
+              geometry={atomicLightningGeo}
+              material={atomicLightningMat}
+              visible={false}
+              frustumCulled={false}
+            />
+          ))}
+          {Array.from({ length: ATOMIC_DEBRIS_POOL }).map((_, i) => (
+            <mesh
+              key={`atomic-debris-${i}`}
+              ref={(el) => {
+                atomicDebrisRefs.current[i] = el;
+              }}
+              geometry={atomicDebrisGeo}
+              material={atomicDebrisMat}
+              visible={false}
+              frustumCulled={false}
+            />
+          ))}
           <group ref={atomicPillarGroupRef} visible={false}>
             <mesh
               geometry={atomicPillarGeo}
@@ -2692,6 +3390,27 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               frustumCulled={false}
             />
           </group>
+          {Array.from({ length: ATOMIC_DOMAIN_PILLAR_COUNT }).map((_, i) => (
+            <group
+              key={`atomic-domain-pillar-${i}`}
+              ref={(el) => {
+                atomicDomainPillarRefs.current[i] = el;
+              }}
+              visible={false}
+            >
+              <mesh
+                geometry={atomicPillarGeo}
+                material={atomicDomainPillarMat}
+                frustumCulled={false}
+              />
+              <mesh
+                geometry={atomicPillarGeo}
+                material={atomicDomainPillarMat}
+                rotation={[0, Math.PI / 2, 0]}
+                frustumCulled={false}
+              />
+            </group>
+          ))}
         </group>
 
         {/* Pooled Hero-Space Flash Assault Crescent Slashes */}

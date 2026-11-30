@@ -17,6 +17,7 @@ import {
   WingIcon,
 } from './GameIcons';
 import { CardArtScene } from './ArcaneCardView';
+import { AtomicPhase, DUR_DOMAIN } from '../systems/AtomicCinematic';
 
 export interface ActiveDamageNumber extends FloatingDamageEvent {
   id: number;
@@ -31,6 +32,7 @@ interface HUDProps {
   ironResolveActive?: boolean;
   searingActive?: boolean;
   stoneBulwarkActive?: boolean;
+  atomicPhase?: AtomicPhase;
   atomicTransforming?: boolean;
   atomicDomainTimer?: number;
   atomicFlash?: number;
@@ -64,6 +66,7 @@ export const HUD: React.FC<HUDProps> = ({
   ironResolveActive = false,
   searingActive = false,
   stoneBulwarkActive = false,
+  atomicPhase = 'idle',
   atomicTransforming = false,
   atomicDomainTimer = 0,
   atomicFlash = 0,
@@ -416,25 +419,59 @@ export const HUD: React.FC<HUDProps> = ({
             </div>
           )}
 
-          {(atomicTransforming || atomicDomainTimer > 0) && (
+          {(atomicPhase !== 'idle' || atomicTransforming || atomicDomainTimer > 0) && (
             <div
               style={{
-                padding: '4px 12px',
+                padding: '5px 12px',
                 borderRadius: '4px',
                 background:
-                  'linear-gradient(135deg, rgba(15, 10, 34, 0.92), rgba(76, 29, 149, 0.82))',
-                border: '1px solid rgba(168, 85, 247, 0.82)',
-                boxShadow: '0 0 16px rgba(124, 58, 237, 0.55)',
+                  'linear-gradient(135deg, rgba(15, 10, 34, 0.92), rgba(76, 29, 149, 0.85))',
+                border: '1px solid rgba(168, 85, 247, 0.85)',
+                boxShadow: '0 0 18px rgba(124, 58, 237, 0.6)',
                 color: '#e9d5ff',
                 fontSize: '11px',
                 fontWeight: 800,
                 letterSpacing: '0.05em',
                 fontVariantNumeric: 'tabular-nums',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
+                minWidth: '175px',
               }}
             >
-              {atomicTransforming
-                ? 'SHADOW AWAKENING...'
-                : `ATOMIC DOMAIN · ${atomicDomainTimer.toFixed(1)}s`}
+              <div>
+                {atomicPhase === 'transformation'
+                  ? 'SHADOW SOVEREIGN AWAKENING...'
+                  : atomicPhase === 'charging'
+                    ? 'CONVERGING ATOMIC BARRIER...'
+                    : atomicPhase === 'detonation'
+                      ? '✦ I AM ATOMIC ✦'
+                      : atomicPhase === 'reverting'
+                        ? 'SHADOW DOMAIN FADING...'
+                        : atomicTransforming
+                          ? 'SHADOW SOVEREIGN AWAKENING...'
+                          : `SHADOW DOMAIN · ${atomicDomainTimer.toFixed(1)}s`}
+              </div>
+              {atomicPhase === 'domain' && atomicDomainTimer > 0 && (
+                <div
+                  style={{
+                    width: '100%',
+                    height: '3px',
+                    borderRadius: '2px',
+                    background: 'rgba(15, 23, 42, 0.75)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (atomicDomainTimer / DUR_DOMAIN) * 100))}%`,
+                      height: '100%',
+                      background: 'linear-gradient(90deg, #38bdf8, #a855f7, #f0abfc)',
+                      transition: 'width 80ms linear',
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>

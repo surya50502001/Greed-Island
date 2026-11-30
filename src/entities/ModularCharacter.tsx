@@ -27,6 +27,10 @@ export interface CharacterBoneSockets {
   rightFoot: THREE.Object3D | null;
   leftLowerLeg: THREE.Object3D | null;
   rightLowerLeg: THREE.Object3D | null;
+  leftUpperArm: THREE.Object3D | null;
+  rightUpperArm: THREE.Object3D | null;
+  leftLowerArm: THREE.Object3D | null;
+  rightLowerArm: THREE.Object3D | null;
 }
 
 export function findCharacterBoneSockets(root: THREE.Object3D): CharacterBoneSockets {
@@ -39,6 +43,10 @@ export function findCharacterBoneSockets(root: THREE.Object3D): CharacterBoneSoc
     rightFoot: null,
     leftLowerLeg: null,
     rightLowerLeg: null,
+    leftUpperArm: null,
+    rightUpperArm: null,
+    leftLowerArm: null,
+    rightLowerArm: null,
   };
 
   root.traverse((obj) => {
@@ -80,6 +88,26 @@ export function findCharacterBoneSockets(root: THREE.Object3D): CharacterBoneSoc
       /^(J_Bip_R_LowerLeg|mixamorig:?RightLeg|RightLeg|Bip001[\s_]+R[\s_]+Calf)(_\d+)?$/i.test(n)
     ) {
       sockets.rightLowerLeg = obj;
+    } else if (
+      !sockets.leftUpperArm &&
+      /^(J_Bip_L_UpperArm|mixamorig:?LeftArm|LeftUpperArm|UpperArm\.L|Bip001[\s_]+L[\s_]+UpperArm)(_\d+)?$/i.test(n)
+    ) {
+      sockets.leftUpperArm = obj;
+    } else if (
+      !sockets.rightUpperArm &&
+      /^(J_Bip_R_UpperArm|mixamorig:?RightArm|RightUpperArm|UpperArm\.R|Bip001[\s_]+R[\s_]+UpperArm)(_\d+)?$/i.test(n)
+    ) {
+      sockets.rightUpperArm = obj;
+    } else if (
+      !sockets.leftLowerArm &&
+      /^(J_Bip_L_LowerArm|mixamorig:?LeftForeArm|LeftLowerArm|LowerArm\.L|Bip001[\s_]+L[\s_]+Forearm)(_\d+)?$/i.test(n)
+    ) {
+      sockets.leftLowerArm = obj;
+    } else if (
+      !sockets.rightLowerArm &&
+      /^(J_Bip_R_LowerArm|mixamorig:?RightForeArm|RightLowerArm|LowerArm\.R|Bip001[\s_]+R[\s_]+Forearm)(_\d+)?$/i.test(n)
+    ) {
+      sockets.rightLowerArm = obj;
     }
   });
 
