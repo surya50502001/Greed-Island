@@ -1,5 +1,8 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
+  HEROIC_CARD_IDS,
+  HEROIC_TRUMP_CARDS,
   MASTER_CARD_CATALOG,
   MAX_CARD_LEVEL,
   getCardCooldownAtLevel,
@@ -7,6 +10,7 @@ import {
   getCopiesRequiredForNextLevel,
   getMasterCard,
 } from '../cards';
+import { applyShadowSovereignTransition } from '../../entities/ModularCharacter';
 import {
   COMBAT_STYLES,
   calculateMitigatedDamage,
@@ -14,6 +18,7 @@ import {
   computeStyledMaxHp,
 } from '../combatStyles';
 import {
+  HEROIC_TRUMP_UNLOCKED_BY_DEFAULT,
   clearSoulboundCard,
   consumeCardCharge,
   createDefaultDeckState,
@@ -222,5 +227,48 @@ describe('Milestone A: Master Card Catalog, Combat Styles & Player Deck Store', 
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
     }
+  });
+
+  it('registers i_am_atomic as a Heroic Trump Card and sweeps Shadow costume transition leg-to-head cleanly', () => {
+    expect(HEROIC_CARD_IDS.has('i_am_atomic')).toBe(true);
+    expect(HEROIC_TRUMP_CARDS.length).toBeGreaterThanOrEqual(1);
+
+    const atomic = getMasterCard('i_am_atomic')!;
+    expect(atomic).toBeDefined();
+    expect(atomic.rarity).toBe('Mythic');
+    expect(getCardPowerAtLevel(atomic, 1)).toBe(280);
+    expect(getCardCooldownAtLevel(atomic, 1)).toBe(90);
+    expect(getCardCooldownAtLevel(atomic, 10)).toBe(65);
+
+    const deck = createDefaultDeckState();
+    expect(Boolean(deck.ownedCards['i_am_atomic'])).toBe(HEROIC_TRUMP_UNLOCKED_BY_DEFAULT);
+
+    // Verify progressive leg-to-head Shadow Sovereign transition and restoration
+    const root = new THREE.Group();
+    const bootsMesh = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshStandardMaterial({ name: 'Shoes_Leather', color: '#8a5a3c' })
+    );
+    const coatMesh = new THREE.Mesh(
+      new THREE.BufferGeometry(),
+      new THREE.MeshStandardMaterial({ name: 'Tops_Tunic', color: '#e2e8f0' })
+    );
+    root.add(bootsMesh, coatMesh);
+
+    const origBootsHex = (bootsMesh.material as THREE.MeshStandardMaterial).color.getHexString();
+    const origCoatHex = (coatMesh.material as THREE.MeshStandardMaterial).color.getHexString();
+
+    // At leg pass (sweep01 = 0.25), boots change while upper coat remains unchanged
+    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, true, 0.25);
+    expect((bootsMesh.material as THREE.MeshStandardMaterial).color.getHexString()).not.toBe(origBootsHex);
+    expect((coatMesh.material as THREE.MeshStandardMaterial).color.getHexString()).toBe(origCoatHex);
+
+    // At full head completion (sweep01 = 1.05), entire outfit transitions
+    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, true, 1.05);
+    expect((coatMesh.material as THREE.MeshStandardMaterial).color.getHexString()).not.toBe(origCoatHex);
+
+    // Deactivation restores original palette cleanly
+    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, false, 0);
+    expect((bootsMesh.material as THREE.MeshStandardMaterial).color.getHexString()).toBe(origBootsHex);
   });
 });

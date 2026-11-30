@@ -77,6 +77,9 @@ export interface PlayerDeckState {
  *   ignis_bolt    → Charge-based projectile (5 starting charges)
  *   aegis_barrier → Cooldown defense
  */
+/** Temporary toggle so players can equip and cast Heroic Trump cards right now before requirement gating is added. */
+export const HEROIC_TRUMP_UNLOCKED_BY_DEFAULT = true;
+
 const STARTER_CARD_IDS: string[] = [
   'weapon',         // Energy Sword 4-hit combo
   'accompany',      // Sky-flight group fast travel
@@ -85,6 +88,7 @@ const STARTER_CARD_IDS: string[] = [
   'magnetic_force', // Sky travel to met hunter
   'summon_weapon',  // Conjure random arcane weapon
   ...MASTER_CARD_CATALOG.map((c) => c.id),
+  ...(HEROIC_TRUMP_UNLOCKED_BY_DEFAULT ? ['i_am_atomic'] : []),
 ];
 
 /** Default 4-slot active deck for new players. */

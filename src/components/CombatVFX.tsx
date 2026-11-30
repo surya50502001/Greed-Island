@@ -9,8 +9,14 @@ import { applyEnemyDamage } from '../domain/enemies/ai';
 function getEnemyHitboxRadius(species: EnemyDomainState['species']): number {
   return species === 'wolf' ? 0.78 : 0.85;
 }
-import { playSpellCastSound, playSpellExplosionSound } from '../gameplay/combat/CombatAudio';
+import {
+  playAtomicExplosionSound,
+  playSpellCastSound,
+  playSpellExplosionSound,
+} from '../gameplay/combat/CombatAudio';
 import type { FloatingDamageEvent } from './Player';
+
+export const ATOMIC_DOMAIN_RADIUS = 480;
 
 export interface CombatVFXProps {
   enemiesRef?: React.MutableRefObject<EnemyDomainState[]>;
@@ -63,6 +69,9 @@ export interface CombatVFXHandle {
     colorHex: string,
     sound?: 'fire' | 'slash' | 'shield' | 'heal' | 'gravity' | 'dash'
   ) => void;
+  castAtomicCharge: (origin: Vec3) => void;
+  detonateAtomicBoom: (origin: Vec3, power: number, searingMult?: number) => void;
+  clearAtomicDomain: () => void;
 }
 
 interface SparkSlot {
@@ -408,6 +417,186 @@ function createTetherBeamMaterial(): THREE.ShaderMaterial {
   });
 }
 
+/** Custom open hemispherical lattice dome BufferGeometry (zero SphereGeometry primitive). */
+function createAtomicDomeGeometry(radSeg = 48, ringSeg = 20): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let ir = 0; ir <= ringSeg; ir++) {
+    const v = ir / ringSeg; // 0 = base horizon, 1 = zenith pole
+    const phi = v * (Math.PI * 0.5);
+    const y = Math.sin(phi);
+    const r = Math.cos(phi);
+
+    for (let ia = 0; ia <= radSeg; ia++) {
+      const u = ia / radSeg;
+      const theta = u * Math.PI * 2;
+      const x = Math.cos(theta) * r;
+      const z = Math.sin(theta) * r;
+      positions.push(x, y, z);
+      normals.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  for (let ir = 0; ir < ringSeg; ir++) {
+    for (let ia = 0; ia < radSeg; ia++) {
+      const a = ir * (radSeg + 1) + ia;
+      const b = a + 1;
+      const c = a + (radSeg + 1);
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/** Multi-layer half-map geometric cobalt-violet Atomic Magic Circle shader. */
+function createAtomicMagicCircleMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uExpand: { value: 0.05 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uExpand;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p) / max(uExpand, 0.02);
+        if (r > 1.03) discard;
+
+        float ang = atan(p.y, p.x);
+        float ringOuter = exp(-pow((r - 0.97) * 55.0, 2.0));
+        float ringMidA = exp(-pow((r - 0.72) * 48.0, 2.0));
+        float ringMidB = exp(-pow((r - 0.45) * 42.0, 2.0));
+        float ringInner = exp(-pow((r - 0.16) * 34.0, 2.0));
+
+        float spokeA = pow(abs(cos(ang * 4.0 + uTime * 0.55)), 28.0) * smoothstep(0.14, 0.25, r) * (1.0 - smoothstep(0.95, 1.0, r));
+        float spokeB = pow(abs(sin(ang * 6.0 - uTime * 0.4)), 34.0) * smoothstep(0.42, 0.52, r) * (1.0 - smoothstep(0.96, 1.01, r));
+        float glyphBand = (0.5 + 0.5 * sin(ang * 32.0 + uTime * 2.2)) * exp(-pow((r - 0.85) * 26.0, 2.0));
+
+        float intensity = ringOuter * 1.45 + ringMidA * 1.1 + ringMidB * 0.95 + ringInner * 1.2 + spokeA * 0.75 + spokeB * 0.75 + glyphBand * 0.85;
+        vec3 cobalt = vec3(0.22, 0.74, 1.0);
+        vec3 violet = vec3(0.68, 0.34, 1.0);
+        vec3 col = mix(cobalt, violet, 0.5 + 0.5 * sin(ang * 3.0 + r * 6.0 - uTime * 1.5)) * 1.55;
+        float alpha = clamp(intensity * uOpacity, 0.0, 1.0);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** Towering half-map hemispherical Atomic Dome plasma barrier shader. */
+function createAtomicDomeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uFlash: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uFlash;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+
+      void main() {
+        vec3 n = normalize(vNormalView);
+        vec3 v = normalize(vViewPos);
+        float rim = pow(1.0 - abs(dot(n, v)), 1.9);
+        float horizonBand = smoothstep(0.32, 0.0, vUv.y);
+        float plasmaRibs = 0.55 + 0.45 * sin(vUv.x * 48.0 + vUv.y * 16.0 - uTime * 2.8);
+        vec3 violet = vec3(0.55, 0.25, 1.0);
+        vec3 cyan = vec3(0.25, 0.85, 1.0);
+        vec3 baseCol = mix(violet, cyan, plasmaRibs * 0.55 + rim * 0.35);
+        vec3 col = mix(baseCol, vec3(1.8, 1.9, 2.4), clamp(uFlash, 0.0, 1.0));
+        float alpha = clamp((rim * 0.8 + horizonBand * 0.65 + uFlash * 0.9) * plasmaRibs * uOpacity, 0.0, 0.92);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** Towering blinding cobalt-violet Atomic Sky Beam shader. */
+function createAtomicPillarMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      void main() {
+        float x = abs(vUv.x - 0.5) * 2.0;
+        float beam = exp(-x * x * 6.0);
+        float streak = 0.78 + 0.22 * sin(vUv.y * 26.0 - uTime * 18.0);
+        float vertFade = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.8, vUv.y);
+        vec3 col = mix(vec3(0.58, 0.28, 1.4), vec3(1.9, 2.2, 2.6), pow(beam, 1.8));
+        gl_FragColor = vec4(col, clamp(beam * streak * vertFade * uOpacity, 0.0, 1.0));
+      }
+    `,
+  });
+}
+
 export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
   (
     {
@@ -442,6 +631,30 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const shieldRing1Ref = useRef<THREE.Mesh | null>(null);
     const shieldRing2Ref = useRef<THREE.Mesh | null>(null);
     const windRingRef = useRef<THREE.Mesh | null>(null);
+    const atomicGroupRef = useRef<THREE.Group | null>(null);
+    const atomicCircleMeshRef = useRef<THREE.Mesh | null>(null);
+    const atomicDomeMeshRef = useRef<THREE.Mesh | null>(null);
+    const atomicPillarGroupRef = useRef<THREE.Group | null>(null);
+
+    const atomicStateRef = useRef<{
+      phase: 'idle' | 'charging' | 'domain';
+      origin: THREE.Vector3;
+      chargeElapsed: number;
+      domainRemaining: number;
+      detonateAge: number;
+      tickAccum: number;
+      sparkAccum: number;
+      power: number;
+    }>({
+      phase: 'idle',
+      origin: new THREE.Vector3(),
+      chargeElapsed: 0,
+      domainRemaining: 0,
+      detonateAge: 0,
+      tickAccum: 0,
+      sparkAccum: 0,
+      power: 280,
+    });
 
     const sparksRef = useRef<SparkSlot[]>(
       Array.from({ length: SPARK_POOL_SIZE }, () => ({
@@ -553,6 +766,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       tetherGeo,
       tetherMaterials,
       auraRingGeo,
+      atomicCircleGeo,
+      atomicCircleMat,
+      atomicDomeGeo,
+      atomicDomeMat,
+      atomicPillarGeo,
+      atomicPillarMat,
     } = useMemo(() => {
       const sg = new THREE.OctahedronGeometry(0.08, 0);
       sg.scale(0.38, 2.4, 0.38);
@@ -584,6 +803,14 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
       const arg = new THREE.RingGeometry(0.92, 1.06, 40);
 
+      const acg = new THREE.PlaneGeometry(ATOMIC_DOMAIN_RADIUS * 2, ATOMIC_DOMAIN_RADIUS * 2);
+      const acm = createAtomicMagicCircleMaterial();
+      const adg = createAtomicDomeGeometry(48, 20);
+      const adm = createAtomicDomeMaterial();
+      const apg = new THREE.PlaneGeometry(36, 520);
+      apg.translate(0, 260, 0);
+      const apm = createAtomicPillarMaterial();
+
       return {
         sparkGeo: sg,
         burstGeo: bg,
@@ -601,6 +828,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         tetherGeo: tg,
         tetherMaterials: tmats,
         auraRingGeo: arg,
+        atomicCircleGeo: acg,
+        atomicCircleMat: acm,
+        atomicDomeGeo: adg,
+        atomicDomeMat: adm,
+        atomicPillarGeo: apg,
+        atomicPillarMat: apm,
       };
     }, []);
 
@@ -622,6 +855,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         tetherGeo.dispose();
         for (const m of tetherMaterials) m.dispose();
         auraRingGeo.dispose();
+        atomicCircleGeo.dispose();
+        atomicCircleMat.dispose();
+        atomicDomeGeo.dispose();
+        atomicDomeMat.dispose();
+        atomicPillarGeo.dispose();
+        atomicPillarMat.dispose();
       };
     }, [
       sparkGeo,
@@ -640,6 +879,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       tetherGeo,
       tetherMaterials,
       auraRingGeo,
+      atomicCircleGeo,
+      atomicCircleMat,
+      atomicDomeGeo,
+      atomicDomeMat,
+      atomicPillarGeo,
+      atomicPillarMat,
     ]);
 
     const tempLook = useRef(new THREE.Vector3());
@@ -1147,6 +1392,70 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             damageRadiusAt(origin, radius, power, knockback, colorHex, 'Spell Counter', false);
           }
         },
+
+        castAtomicCharge(origin) {
+          const gy = getGroundHeight(origin.x, origin.z) + 0.2;
+          atomicStateRef.current = {
+            phase: 'charging',
+            origin: new THREE.Vector3(origin.x, gy, origin.z),
+            chargeElapsed: 0,
+            domainRemaining: 0,
+            detonateAge: 0,
+            tickAccum: 0,
+            sparkAccum: 0,
+            power: 280,
+          };
+          emitShockwave(origin, '#38bdf8', 9.0);
+          emitShockwave(origin, '#a855f7', 5.5);
+        },
+
+        detonateAtomicBoom(origin, power, searingMult = 1) {
+          playAtomicExplosionSound();
+          const finalPower = Math.round(power * searingMult);
+          const gy = getGroundHeight(origin.x, origin.z) + 0.2;
+          atomicStateRef.current = {
+            phase: 'domain',
+            origin: new THREE.Vector3(origin.x, gy, origin.z),
+            chargeElapsed: 2.25,
+            domainRemaining: 60.0,
+            detonateAge: 0,
+            tickAccum: 0,
+            sparkAccum: 0,
+            power: finalPower,
+          };
+
+          emitShockwave(origin, '#e0f2fe', 42);
+          emitShockwave(origin, '#a855f7', 26);
+          emitHitImpact(origin, 0, 1, '#c084fc', true);
+
+          for (let k = 0; k < 44; k++) {
+            const ang = (k / 44) * Math.PI * 2;
+            emitSlashSpark(
+              { x: origin.x, y: origin.y + 1.1, z: origin.z },
+              Math.cos(ang) * 7.5,
+              2.2 + Math.random() * 4.5,
+              Math.sin(ang) * 7.5,
+              k % 2 === 0 ? '#38bdf8' : '#c084fc',
+              1
+            );
+          }
+
+          // Half-map 480m radius devastation across enemies and Raid Boss
+          damageRadiusAt(
+            origin,
+            ATOMIC_DOMAIN_RADIUS,
+            finalPower,
+            14.5,
+            '#a855f7',
+            'I Am Atomic',
+            true
+          );
+        },
+
+        clearAtomicDomain() {
+          atomicStateRef.current.phase = 'idle';
+          atomicStateRef.current.domainRemaining = 0;
+        },
       }),
       [
         emitHitImpact,
@@ -1652,6 +1961,113 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           }
         }
       }
+
+      // Update Half-Map (480m) Atomic Domain & 60-second lingering aura
+      if (atomicGroupRef.current) {
+        const at = atomicStateRef.current;
+        if (at.phase === 'idle') {
+          atomicGroupRef.current.visible = false;
+        } else {
+          atomicGroupRef.current.visible = true;
+          atomicGroupRef.current.position.copy(at.origin);
+          atomicCircleMat.uniforms.uTime.value = tNow;
+          atomicDomeMat.uniforms.uTime.value = tNow;
+          atomicPillarMat.uniforms.uTime.value = tNow;
+
+          if (at.phase === 'charging') {
+            at.chargeElapsed += dt;
+            const cp = Math.min(1, at.chargeElapsed / 2.25);
+            const easeOut = 1 - Math.pow(1 - cp, 2.2);
+            atomicCircleMat.uniforms.uExpand.value = 0.03 + easeOut * 0.88;
+            atomicCircleMat.uniforms.uOpacity.value = Math.min(1, cp * 2.2) * 0.95;
+
+            if (atomicDomeMeshRef.current) {
+              atomicDomeMeshRef.current.visible = true;
+              const chargeDomeScale = 4.5 + cp * 18;
+              atomicDomeMeshRef.current.scale.setScalar(chargeDomeScale);
+              atomicDomeMat.uniforms.uFlash.value = cp * 0.6;
+              atomicDomeMat.uniforms.uOpacity.value = 0.45 * cp;
+            }
+            if (atomicPillarGroupRef.current) {
+              atomicPillarGroupRef.current.visible = false;
+            }
+          } else {
+            at.detonateAge += dt;
+            at.domainRemaining = Math.max(0, at.domainRemaining - dt);
+            const fadeTail = at.domainRemaining < 2.5 ? at.domainRemaining / 2.5 : 1.0;
+
+            if (at.domainRemaining <= 0) {
+              at.phase = 'idle';
+              atomicGroupRef.current.visible = false;
+            } else {
+              // Half-map rapid dome/circle expansion during initial 1.6s, then steady 480m domain
+              const boomExpand = Math.min(1, at.detonateAge / 1.45);
+              const easedBoom = 1 - Math.pow(1 - boomExpand, 3);
+              const flashDecay = Math.max(0, 1 - at.detonateAge / 1.15);
+
+              atomicCircleMat.uniforms.uExpand.value = THREE.MathUtils.lerp(0.2, 1.0, easedBoom);
+              atomicCircleMat.uniforms.uOpacity.value =
+                (0.45 + flashDecay * 0.55) * fadeTail;
+
+              if (atomicDomeMeshRef.current) {
+                atomicDomeMeshRef.current.visible = true;
+                const domeR = THREE.MathUtils.lerp(24, ATOMIC_DOMAIN_RADIUS, easedBoom);
+                atomicDomeMeshRef.current.scale.setScalar(domeR);
+                atomicDomeMat.uniforms.uFlash.value = flashDecay * flashDecay;
+                atomicDomeMat.uniforms.uOpacity.value =
+                  (0.28 + flashDecay * 0.68) * fadeTail;
+              }
+
+              if (atomicPillarGroupRef.current) {
+                const pillarLife = Math.max(0, 1 - at.detonateAge / 3.0);
+                atomicPillarGroupRef.current.visible = pillarLife > 0.01;
+                if (pillarLife > 0.01) {
+                  const pScaleXZ = 0.4 + Math.sin((1 - pillarLife) * Math.PI) * 1.4;
+                  atomicPillarGroupRef.current.scale.set(pScaleXZ, 1, pScaleXZ);
+                  atomicPillarGroupRef.current.rotation.y = tNow * 1.6;
+                  atomicPillarMat.uniforms.uOpacity.value = pillarLife * 0.95;
+                }
+              }
+
+              // Sustained domain ticks across the 60-second duration
+              at.tickAccum += dt;
+              if (at.tickAccum >= 2.5) {
+                at.tickAccum -= 2.5;
+                const tickCenter = playerPosRef?.current ?? at.origin;
+                emitShockwave(tickCenter, '#7c3aed', 9.5);
+                damageRadiusAt(
+                  tickCenter,
+                  42,
+                  Math.max(12, Math.round(at.power * 0.14)),
+                  3.5,
+                  '#818cf8',
+                  'Atomic Pressure',
+                  false
+                );
+              }
+
+              at.sparkAccum += dt;
+              if (at.sparkAccum >= 0.075 && playerPosRef?.current) {
+                at.sparkAccum = 0;
+                const a = Math.random() * Math.PI * 2;
+                const r = 1.5 + Math.random() * 14;
+                emitSlashSpark(
+                  {
+                    x: playerPosRef.current.x + Math.cos(a) * r,
+                    y: playerPosRef.current.y + 0.35,
+                    z: playerPosRef.current.z + Math.sin(a) * r,
+                  },
+                  0,
+                  2.6 + Math.random() * 1.8,
+                  0,
+                  Math.random() > 0.45 ? '#38bdf8' : '#c084fc',
+                  1
+                );
+              }
+            }
+          }
+        }
+      }
     });
 
     return (
@@ -1870,6 +2286,36 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               side={THREE.DoubleSide}
             />
           </mesh>
+        </group>
+
+        {/* Half-Map (480m) Atomic Domain Magic Circle, Dome & Sky Beam */}
+        <group ref={atomicGroupRef} visible={false}>
+          <mesh
+            ref={atomicCircleMeshRef}
+            geometry={atomicCircleGeo}
+            material={atomicCircleMat}
+            rotation={[-Math.PI / 2, 0, 0]}
+            frustumCulled={false}
+          />
+          <mesh
+            ref={atomicDomeMeshRef}
+            geometry={atomicDomeGeo}
+            material={atomicDomeMat}
+            frustumCulled={false}
+          />
+          <group ref={atomicPillarGroupRef} visible={false}>
+            <mesh
+              geometry={atomicPillarGeo}
+              material={atomicPillarMat}
+              frustumCulled={false}
+            />
+            <mesh
+              geometry={atomicPillarGeo}
+              material={atomicPillarMat}
+              rotation={[0, Math.PI / 2, 0]}
+              frustumCulled={false}
+            />
+          </group>
         </group>
       </group>
     );

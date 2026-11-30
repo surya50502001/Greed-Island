@@ -486,19 +486,53 @@ export const MASTER_CARD_CATALOG: MasterCardDefinition[] = [
   },
 ];
 
+// ─── Heroic Trump Cards (Progression-gated later; testable now) ───────────────
+
+export const HEROIC_TRUMP_CARDS: MasterCardDefinition[] = [
+  {
+    id: 'i_am_atomic',
+    name: 'I Am Atomic',
+    category: 'Vanguard',
+    rarity: 'Mythic',
+    typeLabel: 'Heroic Trump · Domain',
+    description:
+      'Transforms into Shadow Sovereign from leg to head, unleashes a 480m half-island Atomic Domain for 60 seconds, and vaporizes everything in blast range.',
+    accentColor: '#7c3aed',
+    glowColor: '#38bdf8',
+    basePower: 280,
+    powerPerLevel: 35,
+    baseCooldown: 90,
+    cooldownReductionPerLevel: 3,
+    minCooldown: 65,
+    copiesRequired: MYTHIC_COSTS,
+    chargesPerCopy: null,
+    initialCharges: null,
+  },
+];
+
+export const HEROIC_CARD_IDS: ReadonlySet<string> = new Set(
+  HEROIC_TRUMP_CARDS.map((c) => c.id)
+);
+
 // ─── Lookup Helpers ───────────────────────────────────────────────────────────
 
 export const MASTER_CARD_MAP: ReadonlyMap<string, MasterCardDefinition> = new Map(
   MASTER_CARD_CATALOG.map((c) => [c.id, c])
 );
 
+const HEROIC_CARD_MAP: ReadonlyMap<string, MasterCardDefinition> = new Map(
+  HEROIC_TRUMP_CARDS.map((c) => [c.id, c])
+);
+
 export function getMasterCard(id: string): MasterCardDefinition | undefined {
-  return MASTER_CARD_MAP.get(id);
+  return MASTER_CARD_MAP.get(id) ?? HEROIC_CARD_MAP.get(id);
 }
 
 /** IDs of all charge-based cards (chargesPerCopy === 5). */
 export const CHARGE_CARD_IDS: ReadonlySet<string> = new Set(
-  MASTER_CARD_CATALOG.filter((c) => c.chargesPerCopy !== null).map((c) => c.id)
+  [...MASTER_CARD_CATALOG, ...HEROIC_TRUMP_CARDS]
+    .filter((c) => c.chargesPerCopy !== null)
+    .map((c) => c.id)
 );
 
 export function isChargeBasedCard(cardId: string): boolean {

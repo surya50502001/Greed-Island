@@ -17,6 +17,8 @@ import {
   OwnedCardEntry,
 } from '../domain/cards/types';
 import {
+  HEROIC_CARD_IDS,
+  HEROIC_TRUMP_CARDS,
   MASTER_CARD_CATALOG,
   MAX_CARD_LEVEL,
   getCardCooldownAtLevel,
@@ -168,7 +170,7 @@ export function GrimoireOverlay({
         duplicates: owned.copies,
       });
     }
-    for (const master of MASTER_CARD_CATALOG) {
+    for (const master of [...MASTER_CARD_CATALOG, ...HEROIC_TRUMP_CARDS]) {
       if (!map.has(master.id)) {
         map.set(master.id, {
           cardId: master.id,
@@ -658,11 +660,30 @@ export function GrimoireOverlay({
             </div>
 
             <div className="full-grimoire-inspector-body">
-              <div
-                className="gi-serif"
-                style={{ fontSize: '15px', fontWeight: 700, color: '#f5efe2', lineHeight: 1.15 }}
-              >
-                {selDef.name}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                <div
+                  className="gi-serif"
+                  style={{ fontSize: '15px', fontWeight: 700, color: '#f5efe2', lineHeight: 1.15 }}
+                >
+                  {selDef.name}
+                </div>
+                {HEROIC_CARD_IDS.has(selDef.id) && (
+                  <span
+                    style={{
+                      padding: '1.5px 6px',
+                      borderRadius: '4px',
+                      background: 'linear-gradient(135deg, rgba(124, 58, 237, 0.35), rgba(56, 189, 248, 0.22))',
+                      border: '1px solid rgba(168, 85, 247, 0.7)',
+                      color: '#e9d5ff',
+                      fontSize: '8.5px',
+                      fontWeight: 800,
+                      letterSpacing: '0.06em',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    HEROIC TRUMP
+                  </span>
+                )}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>

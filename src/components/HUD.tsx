@@ -31,6 +31,9 @@ interface HUDProps {
   ironResolveActive?: boolean;
   searingActive?: boolean;
   stoneBulwarkActive?: boolean;
+  atomicTransforming?: boolean;
+  atomicDomainTimer?: number;
+  atomicFlash?: number;
   isDead: boolean;
   isFlying: boolean;
   hasWeapon: boolean;
@@ -61,6 +64,9 @@ export const HUD: React.FC<HUDProps> = ({
   ironResolveActive = false,
   searingActive = false,
   stoneBulwarkActive = false,
+  atomicTransforming = false,
+  atomicDomainTimer = 0,
+  atomicFlash = 0,
   isDead,
   isFlying,
   hasWeapon,
@@ -100,8 +106,26 @@ export const HUD: React.FC<HUDProps> = ({
         alignItems: 'center',
         padding: hideKeyboardHints ? '10px 12px 10px' : '18px 24px 24px',
         zIndex: 10,
+        boxShadow:
+          atomicDomainTimer > 0
+            ? 'inset 0 0 85px rgba(109, 40, 217, 0.42), inset 0 0 32px rgba(56, 189, 248, 0.25)'
+            : undefined,
       }}
     >
+      {/* Blinding White-Violet Thermal Detonation Flash for I Am Atomic */}
+      {atomicFlash > 0.01 && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            background:
+              'radial-gradient(circle at center, rgba(248,250,255,0.95) 0%, rgba(192,132,252,0.8) 48%, rgba(30,27,75,0.75) 100%)',
+            opacity: Math.min(1, atomicFlash),
+            zIndex: 60,
+          }}
+        />
+      )}
       {/* Top bar: Player HP (left, away from top-right touch toggle) + Active Ability Pills */}
       <div
         style={{
@@ -389,6 +413,28 @@ export const HUD: React.FC<HUDProps> = ({
               }}
             >
               Bulwark Ready
+            </div>
+          )}
+
+          {(atomicTransforming || atomicDomainTimer > 0) && (
+            <div
+              style={{
+                padding: '4px 12px',
+                borderRadius: '4px',
+                background:
+                  'linear-gradient(135deg, rgba(15, 10, 34, 0.92), rgba(76, 29, 149, 0.82))',
+                border: '1px solid rgba(168, 85, 247, 0.82)',
+                boxShadow: '0 0 16px rgba(124, 58, 237, 0.55)',
+                color: '#e9d5ff',
+                fontSize: '11px',
+                fontWeight: 800,
+                letterSpacing: '0.05em',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {atomicTransforming
+                ? 'SHADOW AWAKENING...'
+                : `ATOMIC DOMAIN · ${atomicDomainTimer.toFixed(1)}s`}
             </div>
           )}
         </div>

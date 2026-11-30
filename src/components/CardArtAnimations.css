@@ -192,6 +192,25 @@
   100% { transform: translate(22px, -18px) scaleX(-1); opacity: 0; }
 }
 
+@keyframes ca-atomic-core {
+  0%, 35% { transform: scale(0.55); opacity: 0.7; }
+  52% { transform: scale(0.28); opacity: 1; }
+  62% { transform: scale(1.9); opacity: 1; }
+  100% { transform: scale(1.45); opacity: 0.25; }
+}
+
+@keyframes ca-atomic-dome {
+  0%, 48% { transform: scale(0.15); opacity: 0; }
+  58% { transform: scale(0.65); opacity: 0.95; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+
+@keyframes ca-atomic-pillar {
+  0%, 48% { transform: scaleX(0.3) scaleY(0.1); opacity: 0; }
+  58% { transform: scaleX(1.25) scaleY(1); opacity: 1; }
+  100% { transform: scaleX(0.2) scaleY(1.1); opacity: 0; }
+}
+
 .ca-origin-center {
   transform-box: fill-box;
   transform-origin: center;
@@ -233,6 +252,9 @@
 .ca-siphon-1 { animation: ca-siphon-flow 1.4s ease-in-out infinite; }
 .ca-siphon-2 { animation: ca-siphon-flow 1.4s ease-in-out 0.65s infinite; }
 .ca-reflect-arrow { transform-box: fill-box; transform-origin: center; animation: ca-reflect-arrow 1.75s ease-in-out infinite; }
+.ca-atomic-core { transform-box: fill-box; transform-origin: center; animation: ca-atomic-core 2.1s ease-in-out infinite; }
+.ca-atomic-dome { transform-box: fill-box; transform-origin: center; animation: ca-atomic-dome 2.1s ease-out infinite; }
+.ca-atomic-pillar { transform-box: fill-box; transform-origin: 50% 85%; animation: ca-atomic-pillar 2.1s ease-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
   [class*="ca-"] {

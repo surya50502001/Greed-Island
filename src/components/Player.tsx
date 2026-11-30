@@ -36,10 +36,12 @@ import { CharacterAppearanceConfig } from '../core/characterConfig';
 import { COMBAT_STYLES, CombatStyleId } from '../core/combatStyles';
 import {
   applyAppearanceTints,
+  applyShadowSovereignTransition,
   CharacterBoneSockets,
   findCharacterBoneSockets,
   ModularCharacterAttachments,
 } from '../entities/ModularCharacter';
+import { ShadowSovereignAttire } from '../entities/ShadowSovereignAttire';
 
 export interface MeleeHitCheckParams {
   attackId: number;
@@ -97,6 +99,9 @@ interface PlayerProps {
   flightSpeedMultiplier?: number;
   moveSpeedMultiplier?: number;
   weaponAttackBonus?: number;
+  isAtomicTransforming?: boolean;
+  isShadowSovereign?: boolean;
+  atomicRemainingSec?: number;
   initialSpawn?: { x: number; y: number; z: number; yaw: number } | null;
   characterName?: string | null;
   onLocalStateBroadcast?: (payload: MovementInputPayload) => void;
@@ -146,6 +151,9 @@ export function Player({
   flightSpeedMultiplier = 1,
   moveSpeedMultiplier = 1,
   weaponAttackBonus = 0,
+  isAtomicTransforming = false,
+  isShadowSovereign = false,
+  atomicRemainingSec = 0,
   initialSpawn = null,
   characterName = null,
   onLocalStateBroadcast,
@@ -250,6 +258,36 @@ export function Player({
   const lastTravelArrivalIdRef = useRef<string | null>(null);
   const lastTravelIgniteIdRef = useRef<string | null>(null);
   const prevStateRef = useRef<string>('Idle');
+  const transformRingGroupRef = useRef<THREE.Group>(null);
+  const transformElapsedRef = useRef<number>(0);
+  const wasAtomicTransformRef = useRef<boolean>(false);
+  const lastAppliedSweepRef = useRef<number>(-1);
+  const sweepHeightRef = useRef<number>(2.4);
+  const formAlphaRef = useRef<number>(1.0);
+  const transformSparkAccumRef = useRef<number>(0);
+
+  const { scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo } = useMemo(() => {
+    return {
+      scanRingOuterGeo: new THREE.RingGeometry(0.68, 0.94, 48),
+      scanRingInnerGeo: new THREE.RingGeometry(0.44, 0.56, 40),
+      scanCurtainGeo: new THREE.PlaneGeometry(1.5, 0.38),
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      scanRingOuterGeo.dispose();
+      scanRingInnerGeo.dispose();
+      scanCurtainGeo.dispose();
+    };
+  }, [scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo]);
+
+  useEffect(() => {
+    if (!isShadowSovereign) {
+      lastAppliedSweepRef.current = -1;
+      applyShadowSovereignTransition(scene, appearanceConfig, false, 0);
+    }
+  }, [scene, appearanceConfig, isShadowSovereign]);
 
   const findNearestEnemyTarget = useCallback((): { x: number; z: number } | null => {
     const ctrl = controllerRef.current;
@@ -1006,37 +1044,123 @@ export function Player({
     }
     prevStateRef.current = step.state;
 
+    if (isAtomicTransforming && !wasAtomicTransformRef.current) {
+      transformElapsedRef.current = 0;
+      lastAppliedSweepRef.current = -1;
+      sweepHeightRef.current = -0.05;
+      formAlphaRef.current = 1.0;
+    }
+    wasAtomicTransformRef.current = isAtomicTransforming;
+
+    const transformDuration = 2.25;
+    let transformProgress = 0;
+    if (isAtomicTransforming) {
+      transformElapsedRef.current = Math.min(
+        transformDuration,
+        transformElapsedRef.current + rawDt
+      );
+      transformProgress = Math.min(1, transformElapsedRef.current / transformDuration);
+      const easedSweep = Math.min(1.08, transformProgress * 1.08);
+      sweepHeightRef.current = THREE.MathUtils.lerp(-0.05, 2.3, transformProgress);
+      formAlphaRef.current = 1.0;
+      if (Math.abs(easedSweep - lastAppliedSweepRef.current) > 0.02 || transformProgress >= 0.99) {
+        lastAppliedSweepRef.current = easedSweep;
+        applyShadowSovereignTransition(scene, appearanceConfig, true, easedSweep);
+      }
+      transformSparkAccumRef.current += rawDt;
+      if (transformSparkAccumRef.current >= 0.03) {
+        transformSparkAccumRef.current = 0;
+        const scanWorldY = ctrl.position.y + THREE.MathUtils.lerp(0.06, 1.92, transformProgress);
+        const a = Math.random() * Math.PI * 2;
+        vfxRef?.current?.spawnSlashSpark(
+          {
+            x: ctrl.position.x + Math.cos(a) * 0.62,
+            y: scanWorldY,
+            z: ctrl.position.z + Math.sin(a) * 0.62,
+          },
+          -Math.cos(a) * 0.4,
+          2.8,
+          -Math.sin(a) * 0.4,
+          Math.random() > 0.35 ? '#a855f7' : '#38bdf8'
+        );
+      }
+    } else if (isShadowSovereign) {
+      sweepHeightRef.current = 2.45;
+      formAlphaRef.current = atomicRemainingSec > 0 && atomicRemainingSec < 1.0 ? atomicRemainingSec : 1.0;
+      if (lastAppliedSweepRef.current < 1.05) {
+        lastAppliedSweepRef.current = 1.08;
+        applyShadowSovereignTransition(scene, appearanceConfig, true, 1.08);
+      }
+    }
+
     if (tiltGroupRef.current) {
       let targetTiltX = step.flightTiltX;
-      const targetTwistY = 0;
+      let targetTwistY = 0;
       const targetRollZ = step.flightRollZ;
+      let targetHoverY = 0;
 
-      if (step.state === 'HitReaction') {
-        targetTiltX = -0.28 * Math.sin(step.hitReactionProgress * Math.PI);
-      } else if (step.state === 'Land') {
-        targetTiltX = 0.14;
-      } else if (step.state === 'Dodge') {
-        targetTiltX = 0.22;
-      } else if (step.state === 'Sprint') {
-        targetTiltX = 0.05;
+      if (isAtomicTransforming) {
+        // Dramatic 720-degree 3D rotation spin from legs to head with heroic hover
+        const ease = 1 - Math.pow(1 - transformProgress, 2);
+        tiltGroupRef.current.rotation.y = ease * Math.PI * 4;
+        tiltGroupRef.current.rotation.x = THREE.MathUtils.lerp(tiltGroupRef.current.rotation.x, 0.06, 1 - Math.exp(-10 * rawDt));
+        tiltGroupRef.current.rotation.z = THREE.MathUtils.lerp(tiltGroupRef.current.rotation.z, 0, 1 - Math.exp(-10 * rawDt));
+        targetHoverY = Math.sin(transformProgress * Math.PI) * 0.32;
+        tiltGroupRef.current.position.y = THREE.MathUtils.lerp(
+          tiltGroupRef.current.position.y,
+          targetHoverY,
+          1 - Math.exp(-12 * rawDt)
+        );
+      } else {
+        if (step.state === 'HitReaction') {
+          targetTiltX = -0.28 * Math.sin(step.hitReactionProgress * Math.PI);
+        } else if (step.state === 'Land') {
+          targetTiltX = 0.14;
+        } else if (step.state === 'Dodge') {
+          targetTiltX = 0.22;
+        } else if (step.state === 'Sprint') {
+          targetTiltX = 0.05;
+        }
+
+        // Normalize multi-turn transform rotation back cleanly toward 0
+        if (Math.abs(tiltGroupRef.current.rotation.y) > Math.PI * 2) {
+          tiltGroupRef.current.rotation.y = tiltGroupRef.current.rotation.y % (Math.PI * 2);
+        }
+
+        const postureLerp = 1 - Math.exp(-14 * dt);
+        tiltGroupRef.current.rotation.x = THREE.MathUtils.lerp(
+          tiltGroupRef.current.rotation.x,
+          targetTiltX,
+          postureLerp
+        );
+        tiltGroupRef.current.rotation.y = THREE.MathUtils.lerp(
+          tiltGroupRef.current.rotation.y,
+          targetTwistY,
+          postureLerp
+        );
+        tiltGroupRef.current.rotation.z = THREE.MathUtils.lerp(
+          tiltGroupRef.current.rotation.z,
+          targetRollZ,
+          postureLerp
+        );
+        tiltGroupRef.current.position.y = THREE.MathUtils.lerp(
+          tiltGroupRef.current.position.y,
+          0,
+          postureLerp
+        );
       }
+    }
 
-      const postureLerp = 1 - Math.exp(-14 * dt);
-      tiltGroupRef.current.rotation.x = THREE.MathUtils.lerp(
-        tiltGroupRef.current.rotation.x,
-        targetTiltX,
-        postureLerp
-      );
-      tiltGroupRef.current.rotation.y = THREE.MathUtils.lerp(
-        tiltGroupRef.current.rotation.y,
-        targetTwistY,
-        postureLerp
-      );
-      tiltGroupRef.current.rotation.z = THREE.MathUtils.lerp(
-        tiltGroupRef.current.rotation.z,
-        targetRollZ,
-        postureLerp
-      );
+    if (transformRingGroupRef.current) {
+      transformRingGroupRef.current.visible = isAtomicTransforming;
+      if (isAtomicTransforming) {
+        const hoverY = tiltGroupRef.current?.position.y ?? 0;
+        transformRingGroupRef.current.position.y =
+          hoverY + THREE.MathUtils.lerp(0.06, 1.94, transformProgress);
+        transformRingGroupRef.current.rotation.y = clock.getElapsedTime() * 8.5;
+        const pulse = 0.92 + Math.sin(transformProgress * Math.PI) * 0.22;
+        transformRingGroupRef.current.scale.set(pulse, 1, pulse);
+      }
     }
 
     // Reset hit set & swept blade history whenever a new attack swing begins
@@ -1077,8 +1201,13 @@ export function Player({
         shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.18);
       }
 
-      const trailColor =
-        activeStep === 4 ? '#fbbf24' : '#38bdf8';
+      const trailColor = isShadowSovereign
+        ? activeStep === 4
+          ? '#c084fc'
+          : '#38bdf8'
+        : activeStep === 4
+          ? '#fbbf24'
+          : '#38bdf8';
 
       // Compute actual world-space blade segment [base -> tip]
       if (weaponGroupRef.current) {
@@ -1279,13 +1408,19 @@ export function Player({
     }
 
     // Over-the-shoulder third-person follow camera with combat engagement + velocity follow lag
-    const yaw = camYawRef.current;
-    const pitch = camPitchRef.current;
+    const transformCamProgress = isAtomicTransforming
+      ? Math.min(1, transformElapsedRef.current / 2.25)
+      : 0;
+    const yaw = isAtomicTransforming
+      ? camYawRef.current + transformCamProgress * Math.PI * 1.4
+      : camYawRef.current;
+    const pitch = isAtomicTransforming ? 0.04 : camPitchRef.current;
     const isSprintingNow = step.state === 'Sprint' && step.horizSpeed > 8.0;
     const isDashingNow = step.state === 'Dodge';
     const isAttackingNow = step.comboStep > 0;
-    const camDist =
-      isFlying && step.horizSpeed > 18
+    const camDist = isAtomicTransforming
+      ? 3.1
+      : isFlying && step.horizSpeed > 18
         ? 4.7
         : isDashingNow
           ? 4.35
@@ -1295,8 +1430,9 @@ export function Player({
               ? 3.34
               : 3.7;
     if (camera instanceof THREE.PerspectiveCamera) {
-      const targetFov =
-        isFlying && step.horizSpeed > 18
+      const targetFov = isAtomicTransforming
+        ? 67
+        : isFlying && step.horizSpeed > 18
           ? 72
           : isDashingNow
             ? 71
@@ -1393,6 +1529,64 @@ export function Player({
           showStaff={!hasWeapon}
         />
       )}
+      {boneSockets && (
+        <ShadowSovereignAttire
+          sockets={boneSockets}
+          handInvScale={handInvScale}
+          isVrmModel={isVrmModel}
+          active={isShadowSovereign}
+          sweepHeightRef={sweepHeightRef}
+          formAlphaRef={formAlphaRef}
+        />
+      )}
+
+      {/* Leg-to-head 3D costume transformation scanner rings */}
+      <group ref={transformRingGroupRef} visible={false}>
+        <mesh geometry={scanRingOuterGeo} rotation={[-Math.PI / 2, 0, 0]}>
+          <meshBasicMaterial
+            color="#a855f7"
+            toneMapped={false}
+            transparent
+            opacity={0.92}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+        <mesh geometry={scanRingInnerGeo} rotation={[-Math.PI / 2, 0, 0]}>
+          <meshBasicMaterial
+            color="#38bdf8"
+            toneMapped={false}
+            transparent
+            opacity={0.95}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+        <mesh geometry={scanCurtainGeo}>
+          <meshBasicMaterial
+            color="#818cf8"
+            toneMapped={false}
+            transparent
+            opacity={0.45}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+        <mesh geometry={scanCurtainGeo} rotation={[0, Math.PI / 2, 0]}>
+          <meshBasicMaterial
+            color="#38bdf8"
+            toneMapped={false}
+            transparent
+            opacity={0.45}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      </group>
 
       {/* Blade-Following Anime Slash Ribbon Trail */}
       <mesh

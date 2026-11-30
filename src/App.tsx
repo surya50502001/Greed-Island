@@ -52,7 +52,10 @@ import {
   applyPlayerDamage,
   PLAYER_DAMAGE_COOLDOWN,
 } from './gameplay/combat/HealthSystem';
-import { playSpellCastSound } from './gameplay/combat/CombatAudio';
+import {
+  playAtomicCastSequence,
+  playSpellCastSound,
+} from './gameplay/combat/CombatAudio';
 import {
   BASE_MODEL_URLS,
   CharacterAppearanceConfig,
@@ -144,6 +147,10 @@ export function App() {
   const [searingBuffTimer, setSearingBuffTimer] = useState(0);
   const stoneBulwarkPowerRef = useRef(0);
   const [stoneBulwarkActive, setStoneBulwarkActive] = useState(false);
+  const [isAtomicTransforming, setIsAtomicTransforming] = useState(false);
+  const [atomicDomainTimer, setAtomicDomainTimer] = useState(0);
+  const [atomicFlash, setAtomicFlash] = useState(0);
+  const atomicDetonateTimeoutRef = useRef<number | null>(null);
   const [isGrimoireOpen, setIsGrimoireOpen] = useState(false);
   const [spellCastCounter, setSpellCastCounter] = useState(0);
   const [isMapOpen, setIsMapOpen] = useState(false);
@@ -536,16 +543,42 @@ export function App() {
             setCardCooldowns((prev) => tickCardCooldowns(prev, 2.5));
             vfxRef.current?.castPulseWave(origin, 5.2, 16, 4.5, '#8b5cf6', 'gravity');
             break;
+          case 'i_am_atomic': {
+            if (isAtomicTransforming) return false;
+            setIsGrimoireOpen(false);
+            setHasWeapon(true);
+            setIsAtomicTransforming(true);
+            playAtomicCastSequence();
+            vfxRef.current?.castAtomicCharge(origin);
+            showCastBanner('✦ "I... Am... Atomic..."');
+
+            if (atomicDetonateTimeoutRef.current !== null) {
+              window.clearTimeout(atomicDetonateTimeoutRef.current);
+            }
+            atomicDetonateTimeoutRef.current = window.setTimeout(() => {
+              atomicDetonateTimeoutRef.current = null;
+              setIsAtomicTransforming(false);
+              setAtomicDomainTimer(60.0);
+              setAtomicFlash(1.0);
+              vfxRef.current?.detonateAtomicBoom(playerPosRef.current, power, searingMult);
+              showCastBanner('✦ I AM ATOMIC — SHADOW SOVEREIGN (60s · 480m)');
+            }, 2250);
+            recordUsage(id);
+            if (cd > 0) setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
+            return true;
+          }
           default:
             vfxRef.current?.castPulseWave(origin, 3.6, power, 4.0, masterDef.accentColor, 'fire');
             break;
         }
 
-        showCastBanner(
-          power > 0
-            ? `✦ ${masterDef.name} (Lv.${level} · Power ${power})`
-            : `✦ ${masterDef.name} (Lv.${level})`
-        );
+        if (id !== 'i_am_atomic') {
+          showCastBanner(
+            power > 0
+              ? `✦ ${masterDef.name} (Lv.${level} · Power ${power})`
+              : `✦ ${masterDef.name} (Lv.${level})`
+          );
+        }
       } else if (id === 'accompany' || id === 'return') {
         setIsGrimoireOpen(false);
         setMapTravelMode(id === 'accompany' ? 'accompany' : 'return');
@@ -642,6 +675,7 @@ export function App() {
       cardCooldowns,
       deckState.ownedCards,
       deckState.combatStyle,
+      isAtomicTransforming,
       searingBuffTimer,
       styledMaxHp,
       deckEquipCard,
@@ -718,6 +752,9 @@ export function App() {
       if (ironResolveTimer > 0) {
         mitigatedIncoming = Math.max(1, Math.round(mitigatedIncoming * 0.55));
       }
+      if (isAtomicTransforming || atomicDomainTimer > 0) {
+        mitigatedIncoming = Math.max(1, Math.round(mitigatedIncoming * 0.5));
+      }
       if (veilTimer > 0) {
         mitigatedIncoming = Math.max(1, Math.round(mitigatedIncoming * 0.5));
       }
@@ -769,12 +806,20 @@ export function App() {
         setSearingBuffTimer(0);
         stoneBulwarkPowerRef.current = 0;
         setStoneBulwarkActive(false);
+        if (atomicDetonateTimeoutRef.current !== null) {
+          window.clearTimeout(atomicDetonateTimeoutRef.current);
+          atomicDetonateTimeoutRef.current = null;
+        }
+        setIsAtomicTransforming(false);
+        setAtomicDomainTimer(0);
+        setAtomicFlash(0);
+        vfxRef.current?.clearAtomicDomain();
         combatBridgeRef.current?.triggerDeath();
-      } else if (ironResolveTimer <= 0) {
+      } else if (ironResolveTimer <= 0 && !isAtomicTransforming) {
         combatBridgeRef.current?.triggerHitReaction();
       }
     },
-    [playerHp, deckState.combatStyle, ironResolveTimer, veilTimer]
+    [playerHp, deckState.combatStyle, ironResolveTimer, veilTimer, isAtomicTransforming, atomicDomainTimer]
   );
 
 
@@ -790,6 +835,14 @@ export function App() {
     setSearingBuffTimer(0);
     stoneBulwarkPowerRef.current = 0;
     setStoneBulwarkActive(false);
+    if (atomicDetonateTimeoutRef.current !== null) {
+      window.clearTimeout(atomicDetonateTimeoutRef.current);
+      atomicDetonateTimeoutRef.current = null;
+    }
+    setIsAtomicTransforming(false);
+    setAtomicDomainTimer(0);
+    setAtomicFlash(0);
+    vfxRef.current?.clearAtomicDomain();
     lastDamageTimeRef.current = 0;
     combatBridgeRef.current?.reviveAtStartingPlaza();
   }, [styledMaxHp]);
@@ -1095,13 +1148,24 @@ export function App() {
         ) <= 17
     ) ?? null;
 
+  // Cleanup any pending Atomic detonation timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (atomicDetonateTimeoutRef.current !== null) {
+        window.clearTimeout(atomicDetonateTimeoutRef.current);
+      }
+    };
+  }, []);
+
   // Invisibility & active spell buff countdown timers
   const hasTimedBuffs =
     invisTimer > 0 ||
     windstepTimer > 0 ||
     ironResolveTimer > 0 ||
     veilTimer > 0 ||
-    searingBuffTimer > 0;
+    searingBuffTimer > 0 ||
+    atomicDomainTimer > 0 ||
+    atomicFlash > 0;
   useEffect(() => {
     if (!hasTimedBuffs) return;
     const interval = window.setInterval(() => {
@@ -1110,11 +1174,14 @@ export function App() {
       setIronResolveTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
       setVeilTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
       setSearingBuffTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
+      setAtomicDomainTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
+      setAtomicFlash((prev) => (prev > 0 ? Math.max(0, prev - 0.2) : 0));
     }, 100);
     return () => window.clearInterval(interval);
   }, [hasTimedBuffs]);
 
   const isInvisible = invisTimer > 0;
+  const isShadowSovereign = isAtomicTransforming || atomicDomainTimer > 0;
 
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
@@ -1130,7 +1197,10 @@ export function App() {
         camera={{ fov: 60, near: 0.1, far: 4800, position: [0, 6, 10] }}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <WorldAtmosphere playerPosRef={playerPosRef} />
+        <WorldAtmosphere
+          playerPosRef={playerPosRef}
+          atomicIntensity={isShadowSovereign ? 1 : 0}
+        />
 
         <Environment resolution={256}>
           <Lightformer
@@ -1234,14 +1304,21 @@ export function App() {
                     ) ?? null
                   }
                   localPlayerId={mpLocalPlayerId ?? LOCAL_PLAYER_ID}
-                  flightSpeedMultiplier={getFlightSpeedMultiplier(
-                    deckState.ownedCards['gale_flight']?.level ?? 1
-                  )}
-                  moveSpeedMultiplier={windstepTimer > 0 ? 1.4 : 1}
+                  flightSpeedMultiplier={
+                    getFlightSpeedMultiplier(deckState.ownedCards['gale_flight']?.level ?? 1) *
+                    (atomicDomainTimer > 0 ? 1.35 : 1)
+                  }
+                  moveSpeedMultiplier={
+                    (windstepTimer > 0 ? 1.4 : 1) * (atomicDomainTimer > 0 ? 1.35 : 1)
+                  }
                   weaponAttackBonus={
                     getWeaponAttackBonus(deckState.ownedCards['weapon']?.level ?? 1) +
-                    (searingBuffTimer > 0 ? 8 : 0)
+                    (searingBuffTimer > 0 ? 8 : 0) +
+                    (atomicDomainTimer > 0 ? 25 : 0)
                   }
+                  isAtomicTransforming={isAtomicTransforming}
+                  isShadowSovereign={isShadowSovereign}
+                  atomicRemainingSec={atomicDomainTimer}
                   initialSpawn={mpLocalSpawn}
                   characterName={isMultiplayerActive ? mpCharacterName : null}
                   onLocalStateBroadcast={isMultiplayerActive ? handleLocalStateBroadcast : undefined}
@@ -1279,14 +1356,21 @@ export function App() {
                   ) ?? null
                 }
                 localPlayerId={mpLocalPlayerId ?? LOCAL_PLAYER_ID}
-                flightSpeedMultiplier={getFlightSpeedMultiplier(
-                  deckState.ownedCards['gale_flight']?.level ?? 1
-                )}
-                moveSpeedMultiplier={windstepTimer > 0 ? 1.4 : 1}
+                flightSpeedMultiplier={
+                  getFlightSpeedMultiplier(deckState.ownedCards['gale_flight']?.level ?? 1) *
+                  (atomicDomainTimer > 0 ? 1.35 : 1)
+                }
+                moveSpeedMultiplier={
+                  (windstepTimer > 0 ? 1.4 : 1) * (atomicDomainTimer > 0 ? 1.35 : 1)
+                }
                 weaponAttackBonus={
                   getWeaponAttackBonus(deckState.ownedCards['weapon']?.level ?? 1) +
-                  (searingBuffTimer > 0 ? 8 : 0)
+                  (searingBuffTimer > 0 ? 8 : 0) +
+                  (atomicDomainTimer > 0 ? 25 : 0)
                 }
+                isAtomicTransforming={isAtomicTransforming}
+                isShadowSovereign={isShadowSovereign}
+                atomicRemainingSec={atomicDomainTimer}
                 initialSpawn={mpLocalSpawn}
                 characterName={isMultiplayerActive ? mpCharacterName : null}
                 onLocalStateBroadcast={isMultiplayerActive ? handleLocalStateBroadcast : undefined}
@@ -1350,7 +1434,11 @@ export function App() {
             />
           </Suspense>
         </SceneErrorBoundary>
-        <CinematicPostProcessing />
+        <CinematicPostProcessing
+          bloomStrength={
+            atomicFlash > 0.25 ? 0.56 : isShadowSovereign ? 0.34 : 0.2
+          }
+        />
       </Canvas>
 
       {isGrimoireOpen && !isDead && (
@@ -1378,6 +1466,9 @@ export function App() {
         ironResolveActive={ironResolveTimer > 0}
         searingActive={searingBuffTimer > 0}
         stoneBulwarkActive={stoneBulwarkActive}
+        atomicTransforming={isAtomicTransforming}
+        atomicDomainTimer={atomicDomainTimer}
+        atomicFlash={atomicFlash}
         isDead={isDead}
         isFlying={isFlying}
         hasWeapon={hasWeapon}

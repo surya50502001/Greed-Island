@@ -97,6 +97,7 @@ export function resolveArtTheme(cardId: string, category: string): CardArtTheme 
   ) {
     return 'portal';
   }
+  if (cardId === 'i_am_atomic') return 'arcane';
   if (/wolf|tamer|beast/i.test(cardId)) return 'beast';
   if (category === 'Vanguard') return 'fire';
   if (category === 'Strider') return 'flight';
@@ -546,6 +547,74 @@ function renderKineticArtwork(cardId: string, category: string, accent: { gem: s
           <circle cx="88" cy="38" r="5" fill="#fef9c3" />
           <path d="M82 54 L88 44 L94 54 Z" fill="#0ea5e9" />
           <path d="M36 68 Q56 32 82 40" fill="none" stroke="#7dd3fc" strokeWidth="3.2" strokeLinecap="round" className="ca-comet-arc" />
+        </g>
+      );
+
+    // ── I AM ATOMIC: Hooded Shadow silhouette + converging cobalt-violet rings + booming atomic dome/beam ──
+    case 'i_am_atomic':
+      return (
+        <g>
+          {/* Outer & inner counter-rotating atomic compression magic rings */}
+          <circle
+            cx="60"
+            cy="64"
+            r="40"
+            fill="none"
+            stroke="#6366f1"
+            strokeWidth="1.8"
+            strokeDasharray="6 4"
+            className="ca-spin-slow"
+          />
+          <circle
+            cx="60"
+            cy="64"
+            r="28"
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth="1.6"
+            strokeDasharray="4 4"
+            className="ca-spin-rev"
+          />
+          {/* Expanding atomic dome + vertical cobalt-violet sky pillar */}
+          <path
+            d="M46 102 L55 10 L65 10 L74 102 Z"
+            fill="#a855f7"
+            opacity="0.72"
+            className="ca-atomic-pillar"
+          />
+          <circle
+            cx="60"
+            cy="66"
+            r="34"
+            fill="none"
+            stroke="#c084fc"
+            strokeWidth="2.8"
+            className="ca-atomic-dome"
+          />
+          <circle
+            cx="60"
+            cy="66"
+            r="24"
+            fill="none"
+            stroke="#7dd3fc"
+            strokeWidth="2.2"
+            className="ca-atomic-dome"
+          />
+          {/* Incandescent singularity flash core */}
+          <circle cx="60" cy="64" r="11" fill="#e0f2fe" className="ca-atomic-core" />
+          {/* Hooded Shadow Sovereign silhouette */}
+          <path
+            d="M60 28 C51 28 45 36 47 47 L38 78 L49 74 L60 88 L71 74 L82 78 L73 47 C75 36 69 28 60 28 Z"
+            fill="#0b0816"
+            stroke="#a855f7"
+            strokeWidth="1.4"
+          />
+          {/* Piercing cobalt-violet eyes */}
+          <ellipse cx="55.5" cy="43" rx="2.4" ry="1.2" fill="#38bdf8" />
+          <ellipse cx="64.5" cy="43" rx="2.4" ry="1.2" fill="#38bdf8" />
+          {/* Raised Shadow katana */}
+          <line x1="69" y1="68" x2="88" y2="26" stroke="#c084fc" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="69" y1="68" x2="88" y2="26" stroke="#ffffff" strokeWidth="1.0" strokeLinecap="round" />
         </g>
       );
 
