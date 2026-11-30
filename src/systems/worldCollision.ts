@@ -123,6 +123,10 @@ function getCollisionGrid(): Map<number, WorldCollider[]> {
     const s = getScaleScalar(h);
     addObb(h.position[0], h.position[1], h.position[2], 6.6 * s, 2.2 * s, 3.0 * s, h.rotation?.[1] ?? 0);
   }
+  for (const h of arch.house4) {
+    const s = getScaleScalar(h);
+    addObb(h.position[0], h.position[1], h.position[2], 3.8 * s, 2.9 * s, 3.15 * s, h.rotation?.[1] ?? 0);
+  }
   for (const inn of arch.inn) {
     const s = getScaleScalar(inn);
     addObb(inn.position[0], inn.position[1], inn.position[2], 7.8 * s, 2.9 * s, 3.8 * s, inn.rotation?.[1] ?? 0);
@@ -131,6 +135,14 @@ function getCollisionGrid(): Map<number, WorldCollider[]> {
     const s = getScaleScalar(bt);
     addObb(bt.position[0], bt.position[1], bt.position[2], 11.5 * s, 1.8 * s, 1.8 * s, bt.rotation?.[1] ?? 0);
   }
+  for (const wt of arch.watchTower) {
+    const s = getScaleScalar(wt);
+    addObb(wt.position[0], wt.position[1], wt.position[2], 11.0 * s, 2.1 * s, 2.1 * s, wt.rotation?.[1] ?? 0);
+  }
+  for (const st of arch.squareTower) {
+    const s = getScaleScalar(st);
+    addObb(st.position[0], st.position[1], st.position[2], 13.0 * s, 2.1 * s, 2.2 * s, st.rotation?.[1] ?? 0);
+  }
   for (const bs of arch.blacksmith) {
     const s = getScaleScalar(bs);
     addObb(bs.position[0], bs.position[1], bs.position[2], 6.2 * s, 2.3 * s, 2.9 * s, bs.rotation?.[1] ?? 0);
@@ -138,6 +150,15 @@ function getCollisionGrid(): Map<number, WorldCollider[]> {
   for (const mill of arch.mill) {
     const s = getScaleScalar(mill);
     addCyl(mill.position[0], mill.position[1], mill.position[2], 10.2 * s, 2.4 * s);
+  }
+  for (const sm of arch.sawmill) {
+    const s = getScaleScalar(sm);
+    addObb(sm.position[0], sm.position[1], sm.position[2], 6.6 * s, 4.2 * s, 3.2 * s, sm.rotation?.[1] ?? 0);
+  }
+  // Bridge stone arch parapets aligned along bridge side rails (center roadway stays unobstructed)
+  for (const br of arch.bridge) {
+    const s = getScaleScalar(br);
+    addObb(br.position[0], br.position[1], br.position[2], 4.2 * s, 0.55 * s, 2.6 * s, br.rotation?.[1] ?? 0);
   }
   for (const w of arch.wall) {
     const s = getScaleScalar(w);

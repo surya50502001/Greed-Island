@@ -141,11 +141,17 @@ export function Landmarks() {
       <InstancedGLB url="/models/landmarks/House_1.glb" instances={buckets.house1} targetHeight={6.4} />
       <InstancedGLB url="/models/landmarks/House_2.glb" instances={buckets.house2} targetHeight={6.9} />
       <InstancedGLB url="/models/landmarks/House_3.glb" instances={buckets.house3} targetHeight={6.6} />
+      <InstancedGLB url="/models/landmarks/House_4.glb" instances={buckets.house4} targetHeight={3.6} />
       <InstancedGLB url="/models/landmarks/Inn.glb" instances={buckets.inn} targetHeight={7.8} />
       <InstancedGLB url="/models/landmarks/Bell_Tower.glb" instances={buckets.bellTower} targetHeight={11.5} />
       <InstancedGLB url="/models/landmarks/Blacksmith.glb" instances={buckets.blacksmith} targetHeight={6.2} />
       <InstancedGLB url="/models/landmarks/Mill.glb" instances={buckets.mill} targetHeight={10.2} />
+      <InstancedGLB url="/models/landmarks/Sawmill.glb" instances={buckets.sawmill} targetHeight={6.6} />
+      <InstancedGLB url="/models/landmarks/WatchTowerWRoof.glb" instances={buckets.watchTower} targetHeight={11.0} />
+      <InstancedGLB url="/models/landmarks/LargeSquareTower.glb" instances={buckets.squareTower} targetHeight={13.0} />
       <InstancedGLB url="/models/landmarks/Dock_Wide.glb" instances={buckets.dock} targetHeight={1.6} />
+      <InstancedGLB url="/models/landmarks/Dock_Long.glb" instances={buckets.dockLong} targetHeight={3.2} />
+      <InstancedGLB url="/models/landmarks/Bridge.glb" instances={buckets.bridge} targetHeight={4.2} />
       <InstancedGLB url="/models/landmarks/ModularStoneWall.glb" instances={buckets.wall} targetHeight={4.0} />
       <InstancedGLB url="/models/landmarks/Entrance.glb" instances={buckets.entrance} targetHeight={6.4} />
       <InstancedGLB url="/models/landmarks/MarketStand_1.glb" instances={buckets.market} targetHeight={3.2} />
@@ -174,11 +180,17 @@ export function Landmarks() {
   '/models/landmarks/House_1.glb',
   '/models/landmarks/House_2.glb',
   '/models/landmarks/House_3.glb',
+  '/models/landmarks/House_4.glb',
   '/models/landmarks/Inn.glb',
   '/models/landmarks/Bell_Tower.glb',
   '/models/landmarks/Blacksmith.glb',
   '/models/landmarks/Mill.glb',
+  '/models/landmarks/Sawmill.glb',
+  '/models/landmarks/WatchTowerWRoof.glb',
+  '/models/landmarks/LargeSquareTower.glb',
   '/models/landmarks/Dock_Wide.glb',
+  '/models/landmarks/Dock_Long.glb',
+  '/models/landmarks/Bridge.glb',
   '/models/landmarks/Well.glb',
   '/models/landmarks/MarketStand_1.glb',
   '/models/landmarks/MarketStand_2.glb',

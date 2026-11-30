@@ -10,8 +10,8 @@ import { ISLAND_RADIUS, LANDMARKS } from '../world/island';
 
 describe('world map & mini-map projection helpers', () => {
   it('projects world origin to map center and offsets zoomed coordinates accurately across expanded continent', () => {
-    expect(ISLAND_RADIUS).toBe(920);
-    expect(WORLD_MAP_SPAN).toBeCloseTo(920 * 2.15);
+    expect(ISLAND_RADIUS).toBe(960);
+    expect(WORLD_MAP_SPAN).toBeCloseTo(960 * 2.15);
 
     const center = worldToMapPoint(0, 0, 200, 1, 0, 0);
     expect(center).toEqual({ x: 100, y: 100 });

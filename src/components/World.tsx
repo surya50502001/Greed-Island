@@ -47,7 +47,7 @@ function IslandTerrain() {
     [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff].forEach((tex, idx) => {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(185, 185);
+      tex.repeat.set(195, 195);
       tex.colorSpace = idx === 1 || idx === 2 ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       tex.needsUpdate = true;
     });
@@ -55,7 +55,7 @@ function IslandTerrain() {
 
   const geometry = useMemo(() => {
     const size = Math.ceil(ISLAND_RADIUS * 2.35);
-    const segments = 360;
+    const segments = 384;
     const geo = new THREE.PlaneGeometry(size, size, segments, segments);
     geo.rotateX(-Math.PI / 2);
 
@@ -98,7 +98,7 @@ function IslandTerrain() {
       metalness: 0.02,
       vertexColors: true,
     });
-    mat.customProgramCacheKey = () => 'terrain_4tex_splat_v2';
+    mat.customProgramCacheKey = () => 'terrain_4tex_splat_v3';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uForestMap = { value: forestDiff };
       shader.uniforms.uRockMap = { value: rockDiff };

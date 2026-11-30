@@ -12,8 +12,8 @@ export interface LandmarkInfo {
   radius: number;
 }
 
-/** Expanded Greed Island continent radius (meters; ~1.84 km playable landmass + outer horizon mountains). */
-export const ISLAND_RADIUS = 920;
+/** Expanded Greed Island continent radius (meters; ~1.92 km playable landmass + outer horizon mountains). */
+export const ISLAND_RADIUS = 960;
 export const WATER_LEVEL = -1.6;
 export const INVISIBILITY_DURATION = 8.0;
 
@@ -24,6 +24,7 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'starting_plaza',
     name: 'Antokiba (Hometown)',
+    kind: 'town',
     biome: 'meadow',
     subtitle: 'Walled Greed Island Hometown & Market Square',
     x: 0,
@@ -33,6 +34,7 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'masadora_city',
     name: 'Masadora',
+    kind: 'town',
     biome: 'meadow',
     subtitle: 'Spell Card Bazaar & Western Plains City',
     x: -320,
@@ -42,6 +44,7 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'soufrabi_port',
     name: 'Soufrabi Port',
+    kind: 'town',
     biome: 'coastal',
     subtitle: 'Eastern Harbor Town & Seaside Lighthouse',
     x: 520,
@@ -51,8 +54,9 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'limeiro_castle',
     name: 'Limeiro Fortress',
+    kind: 'town',
     biome: 'ruins',
-    subtitle: 'Northern Stone Citadel & Ruined Colosseum',
+    subtitle: 'Northern Stone Citadel & Garrison Town',
     x: -480,
     z: -340,
     radius: 44,
@@ -60,6 +64,7 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'crystal_peak',
     name: 'Crystal Peak',
+    kind: 'landmark',
     biome: 'volcanic',
     subtitle: 'Alpine Volcanic Spire & Crystal Ridge',
     x: 490,
@@ -69,6 +74,7 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'forest_shrine',
     name: 'Aiai Forest Shrine',
+    kind: 'landmark',
     biome: 'forest',
     subtitle: 'Deep Emerald Grove Sanctuary',
     x: 35,
@@ -78,6 +84,7 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'ancient_ruins',
     name: 'Rubicuta Ruins',
+    kind: 'landmark',
     biome: 'ruins',
     subtitle: 'Ancient Temple Valley & Aqueducts',
     x: -220,
@@ -87,8 +94,9 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'emerald_cliffs',
     name: 'Emerald Cliffs',
+    kind: 'town',
     biome: 'coastal',
-    subtitle: 'Western Sea Cliffs & Watchtower',
+    subtitle: 'Western Sea Cliffs & Coastal Watchtown',
     x: -560,
     z: 120,
     radius: 34,

@@ -14,13 +14,15 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function distToSegmentXZ(
+function distToWindingSegmentXZ(
   px: number,
   pz: number,
   ax: number,
   az: number,
   bx: number,
-  bz: number
+  bz: number,
+  bendAmp: number,
+  phase: number
 ): number {
   const vx = bx - ax;
   const vz = bz - az;
@@ -29,46 +31,81 @@ function distToSegmentXZ(
   const lenSq = vx * vx + vz * vz;
   if (lenSq < 1e-6) return Math.hypot(wx, wz);
   const t = Math.max(0, Math.min(1, (wx * vx + wz * vz) / lenSq));
-  return Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
+  const len = Math.sqrt(lenSq);
+  const perpX = -vz / len;
+  const perpZ = vx / len;
+  const offset = Math.sin(t * Math.PI) * Math.sin(t * Math.PI * 2 + phase) * bendAmp;
+  const cx = ax + vx * t + perpX * offset;
+  const cz = az + vz * t + perpZ * offset;
+  return Math.hypot(px - cx, pz - cz);
 }
 
-/** Connected continental road network linking all 9 towns & 3 combat arenas. */
-export const TRADE_ROADS: Array<[number, number, number, number]> = [
-  [0, 0, -320, 260], // Antokiba -> Masadora (river crossing at (-133, 108))
-  [-320, 260, -560, 120], // Masadora -> Emerald Cliffs
-  [0, 0, 175, -140], // Antokiba -> Grand Duel Colosseum
-  [175, -140, 410, 40], // Grand Duel Colosseum -> Dorias Village
-  [175, -140, 320, -280], // Grand Duel Colosseum -> Crimson Crucible Arena
-  [320, -280, 490, -390], // Crimson Crucible -> Crystal Peak
-  [0, 0, 410, 40], // Antokiba -> Dorias Village
-  [410, 40, 520, 310], // Dorias -> Soufrabi Port
-  [0, 0, -290, -290], // Antokiba -> Sunken Ruins Arena (river crossing at (-208, -208))
-  [-290, -290, -220, -490], // Sunken Ruins Arena -> Rubicuta Ruins
-  [-290, -290, -480, -340], // Sunken Ruins Arena -> Limeiro Fortress
-  [0, 0, 35, 510], // Antokiba -> Aiai Forest Shrine
+/**
+ * Connected winding continental road network linking all 9 towns, 3 arenas,
+ * 3 stone river bridges, and 6 roadside hamlets: `[ax, az, bx, bz, bendAmplitude, phase]`.
+ */
+export const TRADE_ROADS: Array<[number, number, number, number, number, number]> = [
+  [0, 0, -133, 108, 12, 0.2], // Antokiba -> West Bridge Crossing
+  [-133, 108, -320, 260, 14, 1.1], // West Bridge -> Masadora
+  [-320, 260, -560, 120, 18, 0.5], // Masadora -> Emerald Cliffs
+  [-320, 260, -103, 413, 14, 0.7], // Masadora -> South Bridge Crossing
+  [-103, 413, 35, 510, 11, 1.4], // South Bridge -> Aiai Forest Shrine
+  [0, 0, 175, -140, 15, 0.3], // Antokiba -> Grand Duel Colosseum
+  [175, -140, 410, 40, 18, 0.9], // Grand Duel Colosseum -> Dorias Village
+  [175, -140, 320, -280, 16, 1.2], // Grand Duel Colosseum -> Crimson Crucible Arena
+  [320, -280, 490, -390, 14, 0.4], // Crimson Crucible -> Crystal Peak
+  [0, 0, 410, 40, 20, 0.6], // Antokiba -> Dorias Village
+  [410, 40, 520, 310, 17, 1.3], // Dorias -> Soufrabi Port
+  [0, 0, -208, -208, 15, 0.8], // Antokiba -> North Bridge Crossing
+  [-208, -208, -290, -290, 9, 0.4], // North Bridge -> Sunken Ruins Arena
+  [-290, -290, -220, -490, 16, 1.0], // Sunken Ruins Arena -> Rubicuta Ruins
+  [-290, -290, -480, -340, 15, 0.2], // Sunken Ruins Arena -> Limeiro Fortress
+  [0, 0, 35, 510, 22, 0.5], // Antokiba -> Aiai Forest Shrine
 ];
 
 /** Graded stone river crossings so trade roads stay dry & walkable above WATER_LEVEL. */
 export const BRIDGE_CROSSINGS = [
   { x: -133, z: 108, dx: -320, dz: 260 },
   { x: -208, z: -208, dx: -290, dz: -290 },
+  { x: -103, z: 413, dx: 355, dz: 250 },
 ] as const;
 
-/** Distance to the sinuous Greed Island River winding past Antokiba's western gates to the southern coast. */
-function riverDistance(x: number, z: number): number {
-  const riverCenterX =
+/** Roadside hamlet & outpost pads smoothly leveled into `getTerrainHeight(x, z)` so no cottage floats. */
+export const HAMLET_PADS: ReadonlyArray<{
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
+  targetY: number;
+}> = [
+  { id: 'westbridge_hamlet', x: -175, z: 152, radius: 22, targetY: 3.4 },
+  { id: 'eastroad_hamlet', x: 205, z: 42, radius: 22, targetY: 4.0 },
+  { id: 'highland_watch', x: 258, z: -182, radius: 20, targetY: 7.4 },
+  { id: 'northwatch_hamlet', x: -108, z: -142, radius: 22, targetY: 4.4 },
+  { id: 'southgrove_hamlet', x: 22, z: 265, radius: 22, targetY: 3.8 },
+  { id: 'timbermill_hamlet', x: 465, z: 175, radius: 22, targetY: 4.2 },
+];
+
+/** Center X coordinate of the sinuous Greed Island River at a given world Z. */
+export function getRiverCenterX(z: number): number {
+  return (
     -155 +
     Math.sin(z * 0.0052) * 58 +
     Math.cos(z * 0.0115 + 0.7) * 24 +
-    (z > 320 ? -(z - 320) * 0.14 : 0);
-  if (z < -680 || z > 840) return 9999;
-  return Math.abs(x - riverCenterX);
+    (z > 320 ? -(z - 320) * 0.14 : 0)
+  );
+}
+
+/** Distance to the sinuous Greed Island River winding past Antokiba's western gates to the southern coast. */
+function riverDistance(x: number, z: number): number {
+  if (z < -680 || z > 880) return 9999;
+  return Math.abs(x - getRiverCenterX(z));
 }
 
 export function getMinRoadDistance(x: number, z: number): number {
   let minDist = 9999;
-  for (const [ax, az, bx, bz] of TRADE_ROADS) {
-    const d = distToSegmentXZ(x, z, ax, az, bx, bz);
+  for (const [ax, az, bx, bz, bendAmp, phase] of TRADE_ROADS) {
+    const d = distToWindingSegmentXZ(x, z, ax, az, bx, bz, bendAmp, phase);
     if (d < minDist) minDist = d;
   }
   return minDist;
@@ -80,17 +117,22 @@ export function getRoadProximity(x: number, z: number): number {
 }
 
 export function getPlazaProximity(x: number, z: number): number {
-  const nearestTownPad = Math.min(
+  let nearestTownPad = Math.min(
     Math.hypot(x, z),
     Math.hypot(x + 320, z - 260),
     Math.hypot(x - 520, z - 310),
     Math.hypot(x + 480, z + 340),
     Math.hypot(x - 410, z - 40),
+    Math.hypot(x + 560, z - 120), // Emerald Cliffs
     Math.hypot(x - 175, z + 140), // Grand Duel Colosseum
     Math.hypot(x - 320, z + 280), // Crimson Crucible
     Math.hypot(x + 290, z + 290) // Sunken Ruins Arena
   );
-  return 1 - smoothstep(24, 46, nearestTownPad);
+  for (const pad of HAMLET_PADS) {
+    const d = Math.hypot(x - pad.x, z - pad.z) + 12;
+    if (d < nearestTownPad) nearestTownPad = d;
+  }
+  return 1 - smoothstep(24, 52, nearestTownPad);
 }
 
 /**
@@ -119,8 +161,8 @@ export function getBiomeAt(x: number, z: number): BiomeId {
 }
 
 /**
- * Computes multi-biome height across the expanded Greed Island continent (ISLAND_RADIUS = 920),
- * sculpting smooth terraces for 9 towns, 3 combat arenas, and 2 stone river crossing causeways.
+ * Computes multi-biome height across the expanded Greed Island continent (ISLAND_RADIUS = 960),
+ * sculpting smooth terraces for 9 towns, 6 roadside hamlets, 3 combat arenas, and 3 stone river crossing causeways.
  */
 export function getTerrainHeight(x: number, z: number): number {
   const angle = Math.atan2(z, x);
@@ -143,28 +185,28 @@ export function getTerrainHeight(x: number, z: number): number {
     Math.cos((x - z) * 0.0048) * 5.4 +
     4.6;
 
-  // 1. Antokiba (Hometown) (0, 0): expansive flat walled city terrace + gentle central apron
+  // 1. Antokiba (Hometown) (0, 0): expansive flat walled city & outer suburban terrace
   const antokibaDist = Math.hypot(x, z);
-  const antokibaFlatten = 1 - smoothstep(46, 78, antokibaDist);
+  const antokibaFlatten = 1 - smoothstep(58, 92, antokibaDist);
   h = h * (1 - antokibaFlatten) + 2.0 * antokibaFlatten;
   const antokibaCenterApron = (1 - smoothstep(6.5, 13.5, antokibaDist)) * 0.35;
   h += antokibaCenterApron;
 
   // 2. Masadora (-320, 260)
   const masadoraDist = Math.hypot(x + 320, z - 260);
-  const masadoraFlatten = 1 - smoothstep(42, 74, masadoraDist);
+  const masadoraFlatten = 1 - smoothstep(54, 88, masadoraDist);
   h = h * (1 - masadoraFlatten) + 3.2 * masadoraFlatten;
 
   // 3. Soufrabi Port (520, 310)
   const soufrabiDist = Math.hypot(x - 520, z - 310);
-  const soufrabiBoost = (1 - smoothstep(32, 95, soufrabiDist)) * 2.2;
-  const soufrabiFlatten = 1 - smoothstep(38, 66, soufrabiDist);
+  const soufrabiBoost = (1 - smoothstep(42, 105, soufrabiDist)) * 2.2;
+  const soufrabiFlatten = 1 - smoothstep(50, 82, soufrabiDist);
   h = (h + soufrabiBoost) * (1 - soufrabiFlatten) + 4.2 * soufrabiFlatten;
 
   // 4. Limeiro Fortress (-480, -340)
   const limeiroDist = Math.hypot(x + 480, z + 340);
-  const limeiroBoost = (1 - smoothstep(42, 130, limeiroDist)) * 10.5;
-  const limeiroFlatten = 1 - smoothstep(38, 68, limeiroDist);
+  const limeiroBoost = (1 - smoothstep(48, 140, limeiroDist)) * 10.5;
+  const limeiroFlatten = 1 - smoothstep(48, 82, limeiroDist);
   h = (h + limeiroBoost) * (1 - limeiroFlatten) + 14.5 * limeiroFlatten;
 
   // 5. Crystal Peak (490, -390): towering alpine volcanic massif
@@ -180,28 +222,28 @@ export function getTerrainHeight(x: number, z: number): number {
 
   // 6. Aiai Forest Shrine (35, 510)
   const forestDist = Math.hypot(x - 35, z - 510);
-  const forestFlatten = 1 - smoothstep(30, 62, forestDist);
+  const forestFlatten = 1 - smoothstep(38, 70, forestDist);
   h = h * (1 - forestFlatten) + 3.5 * forestFlatten;
 
   // 7. Rubicuta Ruins (-220, -490)
   const ruinsDist = Math.hypot(x + 220, z + 490);
-  const ruinsFlatten = 1 - smoothstep(34, 68, ruinsDist);
+  const ruinsFlatten = 1 - smoothstep(40, 74, ruinsDist);
   h = h * (1 - ruinsFlatten) + 6.0 * ruinsFlatten;
 
   // 8. Emerald Cliffs (-560, 120)
   const cliffWDist = Math.hypot(x + 560, z - 120);
-  const cliffWBoost = (1 - smoothstep(32, 110, cliffWDist)) * 12.0;
-  const cliffWFlatten = 1 - smoothstep(26, 54, cliffWDist);
+  const cliffWBoost = (1 - smoothstep(38, 120, cliffWDist)) * 12.0;
+  const cliffWFlatten = 1 - smoothstep(40, 72, cliffWDist);
   h = (h + cliffWBoost) * (1 - cliffWFlatten) + 16.0 * cliffWFlatten;
 
   // 9. Dorias Village (410, 40)
   const doriasDist = Math.hypot(x - 410, z - 40);
-  const doriasFlatten = 1 - smoothstep(30, 58, doriasDist);
+  const doriasFlatten = 1 - smoothstep(44, 76, doriasDist);
   h = h * (1 - doriasFlatten) + 4.5 * doriasFlatten;
 
   // 10. Grand Duel Colosseum (175, -140): flat combat floor + gently sloped spectator berm
   const colDist = Math.hypot(x - 175, z + 140);
-  const colFlatten = 1 - smoothstep(38, 62, colDist);
+  const colFlatten = 1 - smoothstep(40, 64, colDist);
   const spectatorBerm =
     smoothstep(23, 29, colDist) * (1 - smoothstep(33, 42, colDist)) * 2.8;
   h = h * (1 - colFlatten) + (2.6 + spectatorBerm) * colFlatten;
@@ -216,19 +258,29 @@ export function getTerrainHeight(x: number, z: number): number {
   const sunkFlatten = 1 - smoothstep(22, 48, sunkDist);
   h = h * (1 - sunkFlatten) + 3.2 * sunkFlatten;
 
+  // 13. Roadside Hamlet Terraces (level residential pads so houses sit flush on terrain)
+  for (const pad of HAMLET_PADS) {
+    const hd = Math.hypot(x - pad.x, z - pad.z);
+    if (hd < pad.radius + 24) {
+      const hf = 1 - smoothstep(pad.radius, pad.radius + 24, hd);
+      h = h * (1 - hf) + pad.targetY * hf;
+    }
+  }
+
   // Winding Greed Island River Gorge (carves down to -2.65m, keeping bridges dry above WATER_LEVEL=-1.6)
   const rDist = riverDistance(x, z);
   const bridgeDist = Math.min(
     Math.hypot(x - BRIDGE_CROSSINGS[0].x, z - BRIDGE_CROSSINGS[0].z),
-    Math.hypot(x - BRIDGE_CROSSINGS[1].x, z - BRIDGE_CROSSINGS[1].z)
+    Math.hypot(x - BRIDGE_CROSSINGS[1].x, z - BRIDGE_CROSSINGS[1].z),
+    Math.hypot(x - BRIDGE_CROSSINGS[2].x, z - BRIDGE_CROSSINGS[2].z)
   );
   const bridgeMask = 1 - smoothstep(14, 34, bridgeDist);
-  if (rDist < 38 && antokibaDist > 74 && masadoraDist > 68 && ruinsDist > 60 && sunkDist > 48) {
+  if (rDist < 38 && antokibaDist > 82 && masadoraDist > 76 && ruinsDist > 64 && sunkDist > 48) {
     const channel = (1 - smoothstep(10, 36, rDist)) * (1 - bridgeMask);
     h = h * (1 - channel) + -2.65 * channel;
   }
 
-  // Ensure both river bridge causeways are cleanly graded above water
+  // Ensure all 3 river bridge causeways are cleanly graded above water
   if (bridgeMask > 0.01) {
     h = Math.max(h, -0.5 + bridgeMask * 2.7);
   }
@@ -385,6 +437,11 @@ export function isNearLandmark(x: number, z: number, extraPadding = 8): boolean 
       return true;
     }
   }
+  for (const pad of HAMLET_PADS) {
+    if (Math.hypot(x - pad.x, z - pad.z) < pad.radius + extraPadding) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -426,31 +483,35 @@ export function generateWorldProps(): WorldPropsData {
   const fallenLogs: PropPlacement[] = [];
   const rocks: PropPlacement[] = [];
   const ruinColumns: PropPlacement[] = [];
+  const normScratch = { x: 0, y: 1, z: 0 };
 
-  // 1. Clustered forest groves + continent trees (keeping roads, towns & arenas clear)
+  // 1. Clustered forest groves + continent trees (slope & road-clearance masked)
   const groveCenters: Array<[number, number, number]> = [
-    [-190, 40, 85],
-    [160, 220, 95],
-    [-80, -240, 80],
-    [240, 120, 75],
-    [-410, 40, 90],
-    [180, 440, 95],
-    [-210, 450, 90],
-    [320, 460, 80],
-    [-380, -140, 75],
-    [360, -160, 70],
+    [-190, 40, 88],
+    [160, 220, 98],
+    [-80, -240, 85],
+    [240, 120, 82],
+    [-410, 40, 92],
+    [180, 440, 102],
+    [-210, 450, 96],
+    [320, 460, 88],
+    [-380, -140, 82],
+    [360, -160, 76],
+    [540, -110, 85],
+    [-580, -110, 85],
   ];
 
-  // Dense grove clusters
+  // Dense grove clusters (oak & pine groves)
   for (const [gx, gz, gRadius] of groveCenters) {
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 72; i++) {
       const a = rand() * Math.PI * 2;
       const r = Math.sqrt(rand()) * gRadius;
       const x = gx + Math.cos(a) * r;
       const z = gz + Math.sin(a) * r;
       if (isNearLandmark(x, z, 14) || isOnRoadOrBridge(x, z, 7.5)) continue;
       const y = getTerrainHeight(x, z);
-      if (y < 0.5 || y > 32.0) continue;
+      if (y < 0.5 || y > 34.0) continue;
+      if (getTerrainNormal(x, z, normScratch).y < 0.78) continue;
       const biome = getBiomeAt(x, z);
       trees.push({
         x,
@@ -463,16 +524,17 @@ export function generateWorldProps(): WorldPropsData {
     }
   }
 
-  // Continental woodland & valley trees
-  for (let i = 0; i < 3200 && trees.length < 1850; i++) {
+  // Continental woodland & valley trees across 960m continent
+  for (let i = 0; i < 4200 && trees.length < 2180; i++) {
     const angle = rand() * Math.PI * 2;
-    const radius = 72 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.77 - 72);
+    const radius = 78 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.78 - 78);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
 
     if (isNearLandmark(x, z, 14) || isOnRoadOrBridge(x, z, 7.2)) continue;
     const y = getTerrainHeight(x, z);
-    if (y < 0.45 || y > 35.0) continue;
+    if (y < 0.45 || y > 36.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.78) continue;
 
     const biome = getBiomeAt(x, z);
     if (biome === 'volcanic' && rand() < 0.74) continue;
@@ -497,14 +559,14 @@ export function generateWorldProps(): WorldPropsData {
   }
 
   // Dense sacred grove framing Aiai Forest Shrine (35, 510)
-  for (let i = 0; i < 96; i++) {
-    const angle = (i / 96) * Math.PI * 2 + (rand() - 0.5) * 0.14;
-    const radius = 42 + rand() * 68;
+  for (let i = 0; i < 120; i++) {
+    const angle = (i / 120) * Math.PI * 2 + (rand() - 0.5) * 0.14;
+    const radius = 44 + rand() * 76;
     const x = 35 + Math.cos(angle) * radius;
     const z = 510 + Math.sin(angle) * radius;
     if (isOnRoadOrBridge(x, z, 6.5)) continue;
     const y = getTerrainHeight(x, z);
-    if (y < 0.35) continue;
+    if (y < 0.35 || getTerrainNormal(x, z, normScratch).y < 0.78) continue;
 
     trees.push({
       x,
@@ -516,15 +578,37 @@ export function generateWorldProps(): WorldPropsData {
     });
   }
 
+  // Riverside willow groves tracing both banks of the Greed Island River
+  for (let i = 0; i < 360 && trees.length < 2520; i++) {
+    const z = -600 + rand() * 1320;
+    const side = rand() > 0.5 ? 1 : -1;
+    const bankOffset = 20 + rand() * 22;
+    const x = getRiverCenterX(z) + side * bankOffset;
+    if (isNearLandmark(x, z, 14) || isOnRoadOrBridge(x, z, 7.5)) continue;
+    const y = getTerrainHeight(x, z);
+    if (y < 0.25 || y > 22.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.76) continue;
+
+    trees.push({
+      x,
+      y,
+      z,
+      scale: 1.1 + rand() * 0.9,
+      rotation: rand() * Math.PI * 2,
+      variant: 4, // Willow_1.glb
+    });
+  }
+
   // 2. Bushes & berry shrubs
-  for (let i = 0; i < 2200 && bushes.length < 960; i++) {
+  for (let i = 0; i < 3200 && bushes.length < 1260; i++) {
     const angle = rand() * Math.PI * 2;
-    const radius = 56 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.75 - 56);
+    const radius = 64 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.76 - 64);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
     if (isNearLandmark(x, z, 8) || isOnRoadOrBridge(x, z, 5.5)) continue;
     const y = getTerrainHeight(x, z);
-    if (y < 0.25 || y > 24.0) continue;
+    if (y < 0.25 || y > 25.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.75) continue;
     if (getBiomeAt(x, z) === 'volcanic' && rand() < 0.72) continue;
 
     bushes.push({
@@ -538,14 +622,15 @@ export function generateWorldProps(): WorldPropsData {
   }
 
   // 3. GPU-instanced wind-swaying grass tufts
-  for (let i = 0; i < 6500 && grassTufts.length < 3600; i++) {
+  for (let i = 0; i < 9500 && grassTufts.length < 4850; i++) {
     const angle = rand() * Math.PI * 2;
-    const radius = 48 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.75 - 48);
+    const radius = 56 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.76 - 56);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
     if (isNearLandmark(x, z, 5) || isOnRoadOrBridge(x, z, 4.5)) continue;
     const y = getTerrainHeight(x, z);
-    if (y < 0.2 || y > 22.0) continue;
+    if (y < 0.2 || y > 23.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.74) continue;
     if (getBiomeAt(x, z) === 'volcanic' && rand() < 0.82) continue;
 
     grassTufts.push({
@@ -559,14 +644,15 @@ export function generateWorldProps(): WorldPropsData {
   }
 
   // 4. Wildflowers across meadows & forest clearings
-  for (let i = 0; i < 3200 && flowers.length < 1550; i++) {
+  for (let i = 0; i < 4600 && flowers.length < 2100; i++) {
     const angle = rand() * Math.PI * 2;
-    const radius = 48 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.72 - 48);
+    const radius = 56 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.73 - 56);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
     if (isNearLandmark(x, z, 5) || isOnRoadOrBridge(x, z, 4.5)) continue;
     const y = getTerrainHeight(x, z);
-    if (y < 0.3 || y > 18.0) continue;
+    if (y < 0.3 || y > 19.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.76) continue;
     if (getBiomeAt(x, z) === 'volcanic') continue;
 
     flowers.push({
@@ -580,14 +666,15 @@ export function generateWorldProps(): WorldPropsData {
   }
 
   // 5. Ferns & undergrowth
-  for (let i = 0; i < 1400 && plants.length < 620; i++) {
+  for (let i = 0; i < 2000 && plants.length < 820; i++) {
     const angle = rand() * Math.PI * 2;
-    const radius = 50 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.74 - 50);
+    const radius = 58 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.75 - 58);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
     if (isNearLandmark(x, z, 6) || isOnRoadOrBridge(x, z, 5.0)) continue;
     const y = getTerrainHeight(x, z);
-    if (y < 0.25 || y > 19.0) continue;
+    if (y < 0.25 || y > 20.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.74) continue;
 
     plants.push({
       x,
@@ -600,14 +687,15 @@ export function generateWorldProps(): WorldPropsData {
   }
 
   // 6. Fallen mossy logs & stumps
-  for (let i = 0; i < 480 && fallenLogs.length < 190; i++) {
+  for (let i = 0; i < 700 && fallenLogs.length < 250; i++) {
     const angle = rand() * Math.PI * 2;
-    const radius = 64 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.72 - 64);
+    const radius = 72 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.73 - 72);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
     if (isNearLandmark(x, z, 10) || isOnRoadOrBridge(x, z, 6.5)) continue;
     const y = getTerrainHeight(x, z);
     if (y < 0.35 || y > 18.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.8) continue;
     if (getBiomeAt(x, z) === 'volcanic') continue;
 
     fallenLogs.push({
@@ -620,10 +708,10 @@ export function generateWorldProps(): WorldPropsData {
     });
   }
 
-  // 7. Rocks & boulders
-  for (let i = 0; i < 1800 && rocks.length < 740; i++) {
+  // 7. Rocks & boulders (also populate steep ridges & rocky coastlines)
+  for (let i = 0; i < 2500 && rocks.length < 960; i++) {
     const angle = rand() * Math.PI * 2;
-    const radius = 60 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.80 - 60);
+    const radius = 66 + Math.sqrt(rand()) * (ISLAND_RADIUS * 0.81 - 66);
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
     if (isNearLandmark(x, z, 8) || isOnRoadOrBridge(x, z, 6.5)) continue;
@@ -647,20 +735,20 @@ export function generateWorldProps(): WorldPropsData {
   }
 
   // 8. Scattered ancient columns spanning Rubicuta, Limeiro & Sunken Ruins Arena
-  for (let i = 0; i < 180; i++) {
+  for (let i = 0; i < 220; i++) {
     const hub =
-      i < 60
+      i < 75
         ? { x: -220, z: -490 }
-        : i < 120
+        : i < 150
           ? { x: -480, z: -340 }
           : { x: -290, z: -290 };
     const a = rand() * Math.PI * 2;
-    const r = 46 + rand() * 140;
+    const r = 52 + rand() * 145;
     const x = hub.x + Math.cos(a) * r;
     const z = hub.z + Math.sin(a) * r;
     if (isNearLandmark(x, z, 6) || isOnRoadOrBridge(x, z, 6.0)) continue;
     const y = getTerrainHeight(x, z);
-    if (y < 0.8) continue;
+    if (y < 0.8 || getTerrainNormal(x, z, normScratch).y < 0.78) continue;
 
     ruinColumns.push({
       x,

@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { CharacterController } from '../../gameplay/character/CharacterController';
 import { WATER_LEVEL } from '../../domain/world/island';
-import { getGroundHeight, getTerrainNormal } from '../../world/terrain';
+import {
+  BRIDGE_CROSSINGS,
+  HAMLET_PADS,
+  generateWorldProps,
+  getGroundHeight,
+  getTerrainNormal,
+} from '../../world/terrain';
+import {
+  countTownBuildings,
+  generateTownArchitecture,
+} from '../../world/townLayout';
 import {
   AIR_DRAG_COEFF,
   computeFallDamage,
@@ -55,8 +65,8 @@ describe('Real-world physics simulation', () => {
   });
 
   it('applies Archimedes buoyancy so characters float in deep water instead of sinking to the seabed', () => {
-    // Deep ocean perimeter (inside ISLAND_RADIUS=920 boundary) where seabed is ~-5.2m and water is -1.6m
-    const ctrl = new CharacterController(900, 0);
+    // Deep ocean perimeter (inside ISLAND_RADIUS=960 boundary) where seabed is ~-5.2m and water is -1.6m
+    const ctrl = new CharacterController(948, 0);
     ctrl.position.y = WATER_LEVEL - 2.4;
 
     let lastStep = ctrl.update(0.02, 0, 0, false, false, false, 1);
@@ -122,8 +132,38 @@ describe('Real-world physics simulation', () => {
     expect(resolveWorldCollision({ x: 320, y: getGroundHeight(320, -280), z: -280 })).toBe(false);
     expect(resolveWorldCollision({ x: -290, y: getGroundHeight(-290, -290), z: -290 })).toBe(false);
 
-    // Both river bridge crossings stay dry above WATER_LEVEL (-1.6)
-    expect(getGroundHeight(-133, 108)).toBeGreaterThan(WATER_LEVEL + 1.5);
-    expect(getGroundHeight(-208, -208)).toBeGreaterThan(WATER_LEVEL + 1.5);
+    // All 3 river bridge crossings stay dry above WATER_LEVEL (-1.6) with unobstructed center lanes
+    for (const br of BRIDGE_CROSSINGS) {
+      const by = getGroundHeight(br.x, br.z);
+      expect(by).toBeGreaterThan(WATER_LEVEL + 1.5);
+      expect(resolveWorldCollision({ x: br.x, y: by, z: br.z })).toBe(false);
+    }
+
+    // Bridge side rails block walking off the bridge edge
+    const arch = generateTownArchitecture();
+    expect(countTownBuildings(arch)).toBeGreaterThanOrEqual(200);
+    expect(arch.bridge.length).toBeGreaterThan(0);
+    const sampleRail = arch.bridge[0].position;
+    expect(
+      resolveWorldCollision({ x: sampleRail[0], y: sampleRail[1] + 0.2, z: sampleRail[2] })
+    ).toBe(true);
+
+    // Roadside hamlet pads sit flat so no hamlet cottage floats
+    for (const pad of HAMLET_PADS) {
+      expect(getTerrainNormal(pad.x, pad.z).y).toBeGreaterThan(0.96);
+    }
+
+    // Dense 960m continent scatters 10,000+ GPU-instanced nature props
+    const props = generateWorldProps();
+    const totalFlora =
+      props.trees.length +
+      props.bushes.length +
+      props.grassTufts.length +
+      props.flowers.length +
+      props.plants.length +
+      props.fallenLogs.length +
+      props.rocks.length +
+      props.ruinColumns.length;
+    expect(totalFlora).toBeGreaterThanOrEqual(10000);
   });
 });

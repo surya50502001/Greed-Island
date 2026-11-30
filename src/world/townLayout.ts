@@ -1,14 +1,20 @@
-import { BRIDGE_CROSSINGS, getTerrainHeight } from './terrain';
+import { BRIDGE_CROSSINGS, HAMLET_PADS, getMinRoadDistance, getTerrainHeight } from './terrain';
 
 export type TownBucketKey =
   | 'house1'
   | 'house2'
   | 'house3'
+  | 'house4'
   | 'inn'
   | 'bellTower'
   | 'blacksmith'
   | 'mill'
+  | 'sawmill'
+  | 'watchTower'
+  | 'squareTower'
   | 'dock'
+  | 'dockLong'
+  | 'bridge'
   | 'wall'
   | 'entrance'
   | 'market'
@@ -40,11 +46,17 @@ function createEmptyBuckets(): Record<TownBucketKey, TownInstanceTransform[]> {
     house1: [],
     house2: [],
     house3: [],
+    house4: [],
     inn: [],
     bellTower: [],
     blacksmith: [],
     mill: [],
+    sawmill: [],
+    watchTower: [],
+    squareTower: [],
     dock: [],
+    dockLong: [],
+    bridge: [],
     wall: [],
     entrance: [],
     market: [],
@@ -65,6 +77,25 @@ function createEmptyBuckets(): Record<TownBucketKey, TownInstanceTransform[]> {
     bushBerries: [],
     flowers: [],
   };
+}
+
+/** Counts total authored residential and civic building instances across towns & hamlets. */
+export function countTownBuildings(
+  arch: Record<TownBucketKey, TownInstanceTransform[]>
+): number {
+  return (
+    arch.house1.length +
+    arch.house2.length +
+    arch.house3.length +
+    arch.house4.length +
+    arch.inn.length +
+    arch.bellTower.length +
+    arch.blacksmith.length +
+    arch.mill.length +
+    arch.sawmill.length +
+    arch.watchTower.length +
+    arch.squareTower.length
+  );
 }
 
 function addInstance(
@@ -108,16 +139,37 @@ function addWallRing(
   }
 }
 
+function addResidentialRing(
+  buckets: Record<TownBucketKey, TownInstanceTransform[]>,
+  cx: number,
+  cz: number,
+  radius: number,
+  count: number,
+  angleOffset: number,
+  cycle: ReadonlyArray<TownBucketKey>,
+  roadClearance = 8.2
+): void {
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + angleOffset;
+    const rad = radius + (i % 2) * 5.5;
+    const px = cx + Math.cos(a) * rad;
+    const pz = cz + Math.sin(a) * rad;
+    if (getMinRoadDistance(px, pz) < roadClearance) continue;
+    const kind = cycle[i % cycle.length];
+    addInstance(buckets, kind, px, pz, 0.96 + (i % 3) * 0.06, -a - Math.PI / 2);
+  }
+}
+
 /**
  * Deterministic architectural placements shared by both 3D rendering (`Landmarks.tsx`)
  * and spatial-hash physics collision (`worldCollision.ts`) across 9 towns, 3 arenas,
- * 2 stone river bridges, and 4 roadside hamlets (160+ buildings total).
+ * 3 stone river bridges, and 6 roadside hamlets (220+ buildings total).
  */
 export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTransform[]> {
   const b = createEmptyBuckets();
 
   // =========================================================================
-  // 1. ANTOKIBA (HOMETOWN) — (0, 0): Walled Capital + Outer Guild District
+  // 1. ANTOKIBA (HOMETOWN) — (0, 0): Walled Capital + Outer Guild Suburbs
   // =========================================================================
   addInstance(b, 'entrance', 0, -39, 1.05, Math.PI / 2);
   addInstance(b, 'entrance', 0, 39, 1.05, -Math.PI / 2);
@@ -174,23 +226,23 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
     [25, -26, -0.82, 1.0, 'house3'],
     [-18, 13, 2.15, 0.98, 'house1'],
     [-28, 14, 2.55, 1.12, 'house2'],
-    [-14, 25, 1.85, 1.04, 'house3'],
+    [-14, 25, 1.85, 1.04, 'house4'],
     [-25, 26, 2.35, 1.08, 'house2'],
     [18, 22, -2.4, 1.15, 'inn'],
     [28, 14, -2.15, 0.96, 'house1'],
     [14, 27, -1.85, 1.05, 'house3'],
-    [27, 25, -2.35, 1.12, 'house2'],
-    // Outer Guild & Residential District outside walls
+    [27, 25, -2.35, 1.12, 'house4'],
+    // Outer Guild & Suburban Districts outside walls
     [-16, -49, 0.15, 1.08, 'inn'],
     [16, -49, -0.15, 1.05, 'bellTower'],
-    [-28, -46, 0.4, 1.02, 'house3'],
+    [-28, -46, 0.4, 1.02, 'house4'],
     [28, -46, -0.4, 1.04, 'house1'],
     [49, -15, -1.45, 1.06, 'blacksmith'],
     [49, 15, -1.65, 1.05, 'house2'],
     [54, -28, -1.1, 1.08, 'mill'],
     [-49, -16, 1.45, 1.02, 'house3'],
     [-49, 16, 1.65, 1.05, 'house1'],
-    [-55, 28, 1.2, 1.04, 'house2'],
+    [-55, 28, 1.2, 1.04, 'house4'],
     [-16, 49, 3.0, 1.02, 'house3'],
     [16, 49, -3.0, 1.06, 'inn'],
     [-30, 47, 2.7, 1.0, 'house1'],
@@ -199,6 +251,20 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   for (const [hx, hz, hrot, hs, kind] of antokibaBuildings) {
     addInstance(b, kind, hx, hz, hs, hrot);
   }
+  for (let c = 0; c < 4; c++) {
+    const ca = (c + 0.5) * (Math.PI / 2);
+    addInstance(b, 'watchTower', Math.cos(ca) * 41.5, Math.sin(ca) * 41.5, 1.0, -ca);
+  }
+  addResidentialRing(
+    b,
+    0,
+    0,
+    60,
+    24,
+    0.22,
+    ['house1', 'house2', 'house4', 'house3', 'sawmill', 'house2', 'inn', 'house1'],
+    9.0
+  );
 
   for (const [fx, fz] of [
     [8.5, 4.5],
@@ -229,6 +295,8 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   addInstance(b, 'gazebo', mx - 15, mz + 14, 1.0, 1.1);
   addInstance(b, 'bellTower', mx + 16, mz - 16, 1.08, -0.7);
   addInstance(b, 'mill', mx - 46, mz + 18, 1.12, 0.5);
+  addInstance(b, 'watchTower', mx - 39, mz - 39, 1.0, 0.78);
+  addInstance(b, 'watchTower', mx + 39, mz + 39, 1.0, -2.35);
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     addInstance(
@@ -240,30 +308,8 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
       -a + Math.PI / 2
     );
   }
-  const masadoraCycle: TownBucketKey[] = ['house2', 'house1', 'house3', 'inn', 'blacksmith', 'house3'];
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2 + 0.18;
-    const rad = i % 2 === 0 ? 22 : 28;
-    addInstance(
-      b,
-      masadoraCycle[i % masadoraCycle.length],
-      mx + Math.cos(a) * rad,
-      mz + Math.sin(a) * rad,
-      0.98 + (i % 3) * 0.07,
-      -a - Math.PI / 2
-    );
-  }
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + 0.42;
-    addInstance(
-      b,
-      i % 3 === 0 ? 'inn' : i % 2 === 0 ? 'house3' : 'house1',
-      mx + Math.cos(a) * 46,
-      mz + Math.sin(a) * 46,
-      1.02,
-      -a - Math.PI / 2
-    );
-  }
+  addResidentialRing(b, mx, mz, 22, 16, 0.18, ['house2', 'house1', 'house4', 'inn', 'blacksmith', 'house3'], 5.0);
+  addResidentialRing(b, mx, mz, 46, 20, 0.35, ['house4', 'house1', 'house3', 'inn', 'sawmill', 'house2'], 8.5);
 
   // =========================================================================
   // 3. SOUFRABI PORT (520, 310) — Seaside Harbor, Docks & Lighthouse Town
@@ -276,24 +322,15 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   addInstance(b, 'bonfire', sx + 6, sz - 8, 1.1, 0);
   addInstance(b, 'gazebo', sx, sz, 1.12, 0.6);
   addInstance(b, 'bellTower', sx + 15, sz + 13, 1.25, -0.4);
+  addInstance(b, 'watchTower', sx - 28, sz - 24, 1.05, 0.7);
   addInstance(b, 'inn', sx - 16, sz - 12, 1.08, 0.6);
   addInstance(b, 'blacksmith', sx - 18, sz + 14, 1.05, 1.2);
   for (let p = 0; p < 4; p++) {
     addInstance(b, 'dock', sx + 22 + p * 6.5, sz + 16, 1.15, Math.PI / 2, -0.35);
-    addInstance(b, 'dock', sx + 22 + p * 6.5, sz + 26, 1.15, Math.PI / 2, -0.35);
+    addInstance(b, 'dockLong', sx + 22 + p * 7.8, sz + 27, 1.0, Math.PI / 2, -0.35);
   }
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 1.7 - 0.65;
-    const rad = 18 + (i % 2) * 8;
-    addInstance(
-      b,
-      i % 3 === 0 ? 'house3' : i % 2 === 0 ? 'house1' : 'house2',
-      sx + Math.cos(a) * rad,
-      sz + Math.sin(a) * rad,
-      1.0 + (i % 3) * 0.05,
-      -a + Math.PI / 2
-    );
-  }
+  addResidentialRing(b, sx, sz, 19, 14, -0.45, ['house4', 'house1', 'house2', 'house3'], 5.5);
+  addResidentialRing(b, sx, sz, 41, 16, -0.8, ['house1', 'house3', 'house4', 'inn', 'sawmill', 'house2'], 8.2);
   for (let i = -3; i <= 3; i++) {
     addInstance(b, i % 2 === 0 ? 'market' : 'market2', sx + i * 4.8, sz + 14, 1.0, Math.PI);
   }
@@ -310,7 +347,7 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   addWallRing(b, lx, lz, 33, 4);
   for (let c = 0; c < 4; c++) {
     const ca = (c + 0.5) * (Math.PI / 2);
-    addInstance(b, 'bellTower', lx + Math.cos(ca) * 28, lz + Math.sin(ca) * 28, 1.08, -ca);
+    addInstance(b, 'squareTower', lx + Math.cos(ca) * 29, lz + Math.sin(ca) * 29, 1.08, -ca);
   }
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
@@ -323,20 +360,11 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
       a
     );
   }
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 + 0.35;
-    addInstance(
-      b,
-      i === 0 ? 'blacksmith' : i === 5 ? 'inn' : i % 2 === 0 ? 'house2' : 'house3',
-      lx + Math.cos(a) * 23,
-      lz + Math.sin(a) * 23,
-      1.05,
-      -a
-    );
-  }
+  addResidentialRing(b, lx, lz, 21, 10, 0.35, ['blacksmith', 'house2', 'house4', 'house3', 'inn'], 5.5);
+  addResidentialRing(b, lx, lz, 44, 18, 0.2, ['house1', 'house4', 'house2', 'watchTower', 'sawmill', 'house3'], 8.5);
 
   // =========================================================================
-  // 5. RUBICUTA RUINS (-220, -490) — Ancient Temple Valley
+  // 5. RUBICUTA RUINS (-220, -490) — Ancient Temple Valley & Expedition Outpost
   // =========================================================================
   const rx = -220;
   const rz = -490;
@@ -350,13 +378,12 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   addInstance(b, 'wall', rx + 12.5, rz, 1.0, Math.PI / 2);
   addInstance(b, 'candelabrum', rx - 3.2, rz, 1.1, 0);
   addInstance(b, 'candelabrum', rx + 3.2, rz, 1.1, 0);
-  addInstance(b, 'house3', rx - 21, rz - 14, 1.02, 0.6);
-  addInstance(b, 'house1', rx + 21, rz + 14, 1.0, -2.4);
   addInstance(b, 'rockMoss1', rx + 6, rz - 7, 1.15, 0.3);
   addInstance(b, 'rockMoss3', rx - 6, rz + 7, 1.1, 1.1);
+  addResidentialRing(b, rx, rz, 28, 10, 0.5, ['house3', 'house4', 'inn', 'watchTower', 'house1', 'blacksmith'], 8.0);
 
   // =========================================================================
-  // 6. AIAI FOREST SHRINE (35, 510) — Emerald Grove Sanctuary
+  // 6. AIAI FOREST SHRINE (35, 510) — Emerald Grove Sanctuary & Woodland Town
   // =========================================================================
   const fx = 35;
   const fz = 510;
@@ -364,35 +391,35 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   addInstance(b, 'candelabrum', fx - 4.2, fz - 3.0, 1.05, 0);
   addInstance(b, 'candelabrum', fx + 4.2, fz - 3.0, 1.05, 0);
   addInstance(b, 'gazebo', fx - 14, fz - 10, 1.05, 0.5);
-  addInstance(b, 'inn', fx + 18, fz - 12, 0.98, -0.8);
   addInstance(b, 'rockMoss1', fx - 5.6, fz + 3.6, 1.1, 0.2);
   addInstance(b, 'rockMoss3', fx + 5.6, fz + 3.4, 1.05, 1.4);
   addInstance(b, 'bushBerries', fx - 7.0, fz - 1.5, 1.05);
   addInstance(b, 'bushBerries', fx + 7.0, fz - 1.5, 1.05);
   addInstance(b, 'flowers', fx - 2.8, fz + 5.0, 1.1, 0);
   addInstance(b, 'flowers', fx + 2.8, fz + 5.0, 1.1, 0);
+  addResidentialRing(b, fx, fz, 26, 10, 0.4, ['inn', 'house1', 'house4', 'sawmill', 'house3', 'watchTower'], 8.0);
 
   // =========================================================================
-  // 7. EMERALD CLIFFS (-560, 120) — Western Coastal Outpost & Pier
+  // 7. EMERALD CLIFFS (-560, 120) — Western Coastal Settlement & Watchtowers
   // =========================================================================
   const ex = -560;
   const ez = 120;
   addInstance(b, 'gazebo', ex, ez, 1.08, 0.4);
   addInstance(b, 'bellTower', ex - 12, ez - 10, 1.1, 0.5);
+  addInstance(b, 'watchTower', ex - 22, ez + 16, 1.05, 1.1);
+  addInstance(b, 'watchTower', ex + 22, ez - 18, 1.05, -0.7);
   addInstance(b, 'column', ex - 6.0, ez - 4.5, 1.05, 0);
   addInstance(b, 'column', ex + 6.0, ez - 4.5, 1.05, 0);
   addInstance(b, 'bonfire', ex, ez + 5.2, 1.1, 0);
   addInstance(b, 'bench', ex - 4.8, ez + 2.8, 1.0, 0.7);
-  addInstance(b, 'house1', ex - 16, ez + 8, 0.95, 1.1);
-  addInstance(b, 'house2', ex + 15, ez - 10, 0.98, -0.7);
-  addInstance(b, 'house3', ex - 12, ez - 18, 0.98, 0.4);
-  addInstance(b, 'inn', ex + 18, ez + 12, 1.02, -2.1);
+  addResidentialRing(b, ex, ez, 18, 10, 0.3, ['house1', 'house2', 'house4', 'inn', 'house3'], 7.5);
+  addResidentialRing(b, ex, ez, 33, 10, 0.65, ['house4', 'blacksmith', 'house2', 'sawmill', 'house1'], 8.0);
   for (let p = 0; p < 3; p++) {
-    addInstance(b, 'dock', ex - 22 - p * 6.2, ez, 1.1, -Math.PI / 2, -0.3);
+    addInstance(b, 'dockLong', ex - 24 - p * 7.8, ez, 1.0, -Math.PI / 2, -0.3);
   }
 
   // =========================================================================
-  // 8. DORIAS VILLAGE (410, 40) — Eastern Crossroads Village & Mills
+  // 8. DORIAS VILLAGE (410, 40) — Eastern Crossroads Town, Orchard & Mills
   // =========================================================================
   const dx = 410;
   const dz = 40;
@@ -400,20 +427,11 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   addInstance(b, 'well', dx + 6.5, dz - 5.0, 1.0, 0.2);
   addInstance(b, 'bonfire', dx - 6.0, dz + 5.5, 1.0, 0);
   addInstance(b, 'mill', dx + 28, dz - 16, 1.1, -0.4);
+  addInstance(b, 'sawmill', dx - 30, dz - 20, 1.02, 0.7);
   addInstance(b, 'inn', dx - 24, dz + 10, 1.04, 1.2);
   addInstance(b, 'blacksmith', dx - 18, dz - 18, 1.02, 0.6);
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2 + 0.2;
-    const rad = i % 2 === 0 ? 19 : 26;
-    addInstance(
-      b,
-      i % 3 === 0 ? 'house3' : i % 2 === 0 ? 'house1' : 'house2',
-      dx + Math.cos(a) * rad,
-      dz + Math.sin(a) * rad,
-      0.98 + (i % 2) * 0.08,
-      -a - Math.PI / 2
-    );
-  }
+  addResidentialRing(b, dx, dz, 19, 14, 0.2, ['house3', 'house1', 'house2', 'house4'], 6.5);
+  addResidentialRing(b, dx, dz, 36, 14, 0.45, ['house4', 'house2', 'watchTower', 'house1', 'inn', 'house3'], 8.0);
   addInstance(b, 'market', dx + 9, dz + 7, 1.0, -2.1);
   addInstance(b, 'market2', dx - 9, dz - 7, 1.0, 0.9);
   addInstance(b, 'fence', dx + 13, dz, 1.0, Math.PI / 2);
@@ -430,7 +448,6 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   addWallRing(b, gx, gz, 28.0, 4);
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2;
-    // Leave N/S/E/W fighter entrance lanes clear
     if (Math.abs(Math.cos(a)) > 0.94 || Math.abs(Math.sin(a)) > 0.94) continue;
     addInstance(b, 'column', gx + Math.cos(a) * 20.5, gz + Math.sin(a) * 20.5, 1.25, a);
     if (i % 4 === 1) {
@@ -444,6 +461,8 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   }
   addInstance(b, 'bellTower', gx - 35, gz - 14, 1.15, 0.7);
   addInstance(b, 'inn', gx + 37, gz + 12, 1.04, -2.0);
+  addInstance(b, 'watchTower', gx + 34, gz - 20, 1.05, -0.9);
+  addInstance(b, 'watchTower', gx - 34, gz + 20, 1.05, 2.2);
   for (const dist of [12, 20, 34]) {
     addInstance(b, 'path', gx, gz - dist, 1.0, 0, 0.03);
     addInstance(b, 'path', gx, gz + dist, 1.0, 0, 0.03);
@@ -514,7 +533,7 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
   addInstance(b, 'rockMoss3', ux + 19, uz + 11, 1.35, 1.9);
 
   // =========================================================================
-  // 12. TWO STONE RIVER CROSSING BRIDGES + FOUR ROADSIDE HAMLETS
+  // 12. THREE AUTHORED RIVER CROSSING BRIDGES + SIX ROADSIDE HAMLETS
   // =========================================================================
   for (const br of BRIDGE_CROSSINGS) {
     const roadYaw = Math.atan2(br.dx, br.dz);
@@ -527,6 +546,8 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
       const px = br.x + fwdX * s * 6.5;
       const pz = br.z + fwdZ * s * 6.5;
       addInstance(b, 'dock', px, pz, 1.25, roadYaw, -0.05);
+      addInstance(b, 'bridge', px + perpX * 4.4, pz + perpZ * 4.4, 1.0, roadYaw + Math.PI / 2, -0.15);
+      addInstance(b, 'bridge', px - perpX * 4.4, pz - perpZ * 4.4, 1.0, roadYaw - Math.PI / 2, -0.15);
       addInstance(b, 'fence', px + perpX * 4.2, pz + perpZ * 4.2, 1.05, roadYaw + Math.PI / 2);
       addInstance(b, 'fence', px - perpX * 4.2, pz - perpZ * 4.2, 1.05, roadYaw + Math.PI / 2);
     }
@@ -534,20 +555,21 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
     addInstance(b, 'candelabrum', br.x - fwdX * 15 - perpX * 4.0, br.z - fwdZ * 15 - perpZ * 4.0, 1.05);
   }
 
-  // Roadside Hamlets / Watchposts midway along trade highways (offset 14m from road centerline)
-  const hamlets: Array<[number, number, number]> = [
-    [-162, 154, 0.6], // Masadora Bridge Inn & Watchpost
-    [205, 42, -0.3], // Dorias Highway Mill & Tavern
-    [258, -182, -0.9], // Highland Border Watchpost
-    [-108, -142, 0.8], // Northwest Road Gatehouse
-  ];
-  for (const [hx, hz, rot] of hamlets) {
-    addInstance(b, 'inn', hx, hz, 1.0, rot);
-    addInstance(b, 'bellTower', hx + 11, hz - 8, 1.02, rot + 0.4);
-    addInstance(b, 'market2', hx - 9, hz + 7, 1.0, rot - 0.5);
-    addInstance(b, 'well', hx + 7, hz + 8, 0.95, rot);
-    addInstance(b, 'bonfire', hx - 6, hz - 7, 1.0);
-  }
+  // Six flattened roadside hamlets matching HAMLET_PADS in terrain.ts
+  const hamletCycle: TownBucketKey[] = ['inn', 'house4', 'house1', 'house2', 'sawmill', 'house3', 'blacksmith', 'watchTower'];
+  HAMLET_PADS.forEach((pad, idx) => {
+    addInstance(b, 'well', pad.x + 3.5, pad.z - 2.5, 0.95, idx * 0.4);
+    addInstance(b, 'bonfire', pad.x - 3.5, pad.z + 2.5, 1.0);
+    addInstance(b, 'market2', pad.x + 4.5, pad.z + 5.5, 0.95, idx * 0.7);
+    addInstance(b, 'bench', pad.x - 4.0, pad.z - 3.5, 1.0, idx * 0.5);
+    for (let j = 0; j < 6; j++) {
+      const a = (j / 6) * Math.PI * 2 + idx * 0.45;
+      const hx = pad.x + Math.cos(a) * 14.5;
+      const hz = pad.z + Math.sin(a) * 14.5;
+      const kind = hamletCycle[(idx * 3 + j) % hamletCycle.length];
+      addInstance(b, kind, hx, hz, 0.96 + (j % 2) * 0.06, -a - Math.PI / 2);
+    }
+  });
 
   return b;
 }
