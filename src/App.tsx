@@ -937,9 +937,10 @@ export function App() {
         shadows="soft"
         dpr={[1, 2]}
         gl={{
-          antialias: true,
+          antialias: false,
+          powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 0.95,
+          toneMappingExposure: 1.0,
         }}
         camera={{ fov: 60, near: 0.1, far: 4800, position: [0, 6, 10] }}
         onContextMenu={(e) => e.preventDefault()}
@@ -949,31 +950,31 @@ export function App() {
         <Environment resolution={256}>
           <Lightformer
             form="rect"
-            intensity={2.2}
-            color="#e0f4ff"
+            intensity={1.5}
+            color="#bfe4ff"
             position={[0, 12, 0]}
             rotation={[Math.PI / 2, 0, 0]}
             scale={[24, 24, 1]}
           />
           <Lightformer
             form="circle"
-            intensity={3.0}
-            color="#fff6e0"
-            position={[12, 10, 8]}
+            intensity={2.6}
+            color="#fff4db"
+            position={[14, 9, -8]}
             scale={[8, 8, 1]}
           />
           <Lightformer
             form="rect"
-            intensity={1.4}
-            color="#d8f0ff"
-            position={[-10, 5, -10]}
-            rotation={[0, Math.PI / 4, 0]}
+            intensity={0.95}
+            color="#cbe6ff"
+            position={[-12, 5, 10]}
+            rotation={[0, -Math.PI / 4, 0]}
             scale={[18, 10, 1]}
           />
           <Lightformer
             form="rect"
-            intensity={1.1}
-            color="#9bbf8a"
+            intensity={0.65}
+            color="#5b7c4e"
             position={[0, -8, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
             scale={[24, 24, 1]}

@@ -167,10 +167,10 @@ export function Landmarks() {
       <InstancedGLB url="/models/landmarks/Column_Broken.glb" instances={buckets.columnBroken} targetHeight={3.6} chunkSize={240} />
       <InstancedGLB url="/models/landmarks/Column_Broken2.glb" instances={buckets.columnBroken2} targetHeight={2.9} chunkSize={240} />
       <InstancedGLB url="/models/landmarks/Crystal2.glb" instances={buckets.crystal2} targetHeight={0.95} chunkSize={240} castShadow={false} />
-      <InstancedGLB url="/models/nature/Rock_Moss_1.glb" instances={buckets.rockMoss1} targetHeight={1.55} chunkSize={240} castShadow={false} />
-      <InstancedGLB url="/models/nature/Rock_Moss_3.glb" instances={buckets.rockMoss3} targetHeight={1.45} chunkSize={240} castShadow={false} />
-      <InstancedGLB url="/models/nature/BushBerries_1.glb" instances={buckets.bushBerries} targetHeight={1.45} chunkSize={240} castShadow={false} />
-      <InstancedGLB url="/models/nature/Flowers.glb" instances={buckets.flowers} targetHeight={0.68} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/nature/Rock_Moss_1.glb" instances={buckets.rockMoss1} targetHeight={1.55} chunkSize={240} castShadow={false} stylizedNature />
+      <InstancedGLB url="/models/nature/Rock_Moss_3.glb" instances={buckets.rockMoss3} targetHeight={1.45} chunkSize={240} castShadow={false} stylizedNature />
+      <InstancedGLB url="/models/nature/BushBerries_1.glb" instances={buckets.bushBerries} targetHeight={1.45} chunkSize={240} castShadow={false} stylizedNature windSway={{ amplitude: 0.055, speed: 1.45 }} />
+      <InstancedGLB url="/models/nature/Flowers.glb" instances={buckets.flowers} targetHeight={0.68} chunkSize={240} castShadow={false} stylizedNature windSway={{ amplitude: 0.12, speed: 2.0 }} />
     </group>
   );
 }

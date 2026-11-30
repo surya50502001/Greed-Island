@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useEffect, useMemo } from 'react';
 import { Sparkles, useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import { ISLAND_RADIUS, WATER_LEVEL } from '../types/game';
@@ -7,11 +6,19 @@ import {
   FALLEN_LOG_WORLD_SCALE,
   ROCK_WORLD_SCALE,
   TREE_WORLD_SCALE,
+  getCachedBenchmarkFlora,
   getCachedWorldProps,
+  getRiverCenterX,
   getTerrainHeight,
   getTerrainSurfaceAttributes,
+  seededRandom,
 } from '../world/terrain';
-import { InstancedGLB, InstanceTransform, sharedWindUniform } from './InstancedGLB';
+import {
+  InstancedGLB,
+  InstanceTransform,
+  sharedSunDirUniform,
+  sharedWindUniform,
+} from './InstancedGLB';
 import { Landmarks } from './Landmarks';
 
 const TREE_URLS = [
@@ -515,73 +522,262 @@ function IslandTerrain() {
   );
 }
 
+function createWaterDepthTexture(
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  size: number
+): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+
+  for (let py = 0; py < size; py++) {
+    const wz = minZ + ((py + 0.5) / size) * spanZ;
+    const riverX = getRiverCenterX(wz);
+    const riverSlopeX = (getRiverCenterX(wz + 1.0) - getRiverCenterX(wz - 1.0)) * 0.5;
+    const inRiverSpan = wz > -680 && wz < 880;
+    const flowByte = Math.max(0, Math.min(255, Math.round(((riverSlopeX / 0.8) * 0.5 + 0.5) * 255)));
+
+    for (let px = 0; px < size; px++) {
+      const wx = minX + ((px + 0.5) / size) * spanX;
+      const h = getTerrainHeight(wx, wz);
+      const signedDepth = WATER_LEVEL - h;
+      const depthNorm = Math.max(0, Math.min(1, (signedDepth + 2.0) / 8.0));
+
+      const rDist = inRiverSpan ? Math.abs(wx - riverX) : 9999;
+      const riverMask = inRiverSpan
+        ? Math.max(0, Math.min(1, 1 - (rDist - 12) / 26))
+        : 0;
+
+      const idx = (py * size + px) * 4;
+      data[idx] = Math.round(depthNorm * 255);
+      data[idx + 1] = Math.round(riverMask * 255);
+      data[idx + 2] = flowByte;
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function Ocean() {
-  const foamRef = useRef<THREE.Mesh>(null);
-  const normalMap = useTexture('/textures/grass_nor.jpg');
+  const { innerGeo, outerGeo, depthTex, benchDepthTex, waterMaterial } = useMemo(() => {
+    const inner = new THREE.PlaneGeometry(TERRAIN_GLOBAL_SIZE, TERRAIN_GLOBAL_SIZE, 224, 224);
+    inner.rotateX(-Math.PI / 2);
 
-  useEffect(() => {
-    normalMap.wrapS = THREE.RepeatWrapping;
-    normalMap.wrapT = THREE.RepeatWrapping;
-    normalMap.repeat.set(90, 90);
-    normalMap.needsUpdate = true;
-  }, [normalMap]);
+    const outer = new THREE.PlaneGeometry(6768, 6768, 48, 48); // step = 141m -> 8 * 141 = 1128m exact align with innerGeo
+    outer.rotateX(-Math.PI / 2);
+    const oPos = outer.attributes.position;
+    const oIdx = outer.getIndex();
+    if (oIdx) {
+      const kept: number[] = [];
+      for (let t = 0; t < oIdx.count; t += 3) {
+        const a = oIdx.getX(t);
+        const b = oIdx.getX(t + 1);
+        const c = oIdx.getX(t + 2);
+        const cx = (oPos.getX(a) + oPos.getX(b) + oPos.getX(c)) / 3;
+        const cz = (oPos.getZ(a) + oPos.getZ(b) + oPos.getZ(c)) / 3;
+        if (Math.abs(cx) < TERRAIN_HALF && Math.abs(cz) < TERRAIN_HALF) continue;
+        kept.push(a, b, c);
+      }
+      outer.setIndex(kept);
+    }
 
-  const waterGeo = useMemo(() => {
-    const geo = new THREE.PlaneGeometry(6400, 6400, 112, 112);
-    geo.rotateX(-Math.PI / 2);
-    return geo;
-  }, []);
+    const globalDepth = createWaterDepthTexture(
+      -TERRAIN_HALF,
+      TERRAIN_HALF,
+      -TERRAIN_HALF,
+      TERRAIN_HALF,
+      512
+    );
+    const benchDepth = createWaterDepthTexture(
+      BENCH_MIN_X,
+      BENCH_MAX_X,
+      BENCH_MIN_Z,
+      BENCH_MAX_Z,
+      256
+    );
 
-  const waterMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
-      color: '#1682b5',
-      normalMap,
-      normalScale: new THREE.Vector2(0.32, 0.32),
-      roughness: 0.14,
-      metalness: 0.28,
-      envMapIntensity: 1.65,
+      color: '#1b9ac8',
+      roughness: 0.1,
+      metalness: 0.04,
+      envMapIntensity: 1.15,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.94,
     });
-    mat.customProgramCacheKey = () => 'gpu_ocean_waves_v1';
+
+    mat.customProgramCacheKey = () => 'anime_depth_water_v2';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWaveTime = sharedWindUniform;
+      shader.uniforms.uSunDir = sharedSunDirUniform;
+      shader.uniforms.uDepthTex = { value: globalDepth };
+      shader.uniforms.uBenchDepthTex = { value: benchDepth };
+      shader.uniforms.uGlobalHalf = { value: TERRAIN_HALF };
+      shader.uniforms.uBenchBounds = {
+        value: new THREE.Vector4(BENCH_MIN_X, BENCH_MAX_X, BENCH_MIN_Z, BENCH_MAX_Z),
+      };
+
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uWaveTime;')
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uWaveTime;
+          uniform vec3 uSunDir;
+          uniform sampler2D uDepthTex;
+          uniform float uGlobalHalf;
+          varying vec3 vWaterWorldPos;
+          varying vec3 vViewSunDir;
+          varying vec3 vViewAxisX;
+          varying vec3 vViewAxisZ;`
+        )
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+          vec2 wMapUv = clamp((position.xz + uGlobalHalf) / (2.0 * uGlobalHalf), 0.0, 1.0);
+          float wRiverMask = texture2D(uDepthTex, wMapUv).g;
+          float waveAmp = mix(1.0, 0.25, wRiverMask);
+          float dhdx = cos(position.x * 0.035 + uWaveTime * 1.15) * 0.035 * 0.18 * waveAmp;
+          float dhdz = -sin(position.z * 0.042 + uWaveTime * 0.92) * 0.042 * 0.15 * waveAmp;
+          objectNormal = normalize(vec3(-dhdx, 1.0, -dhdz));`
+        )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-          transformed.y += sin(transformed.x * 0.035 + uWaveTime * 1.15) * 0.18
-                         + cos(transformed.z * 0.042 + uWaveTime * 0.92) * 0.15;`
+          float wH = (sin(transformed.x * 0.035 + uWaveTime * 1.15) * 0.18
+                    + cos(transformed.z * 0.042 + uWaveTime * 0.92) * 0.15) * waveAmp;
+          transformed.y += wH;
+          vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vViewSunDir = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+          vViewAxisX = (viewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz;
+          vViewAxisZ = (viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz;`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uWaveTime;
+          uniform sampler2D uDepthTex;
+          uniform sampler2D uBenchDepthTex;
+          uniform float uGlobalHalf;
+          uniform vec4 uBenchBounds;
+          varying vec3 vWaterWorldPos;
+          varying vec3 vViewSunDir;
+          varying vec3 vViewAxisX;
+          varying vec3 vViewAxisZ;`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `vec2 gUv = clamp((vWaterWorldPos.xz + uGlobalHalf) / (2.0 * uGlobalHalf), 0.0, 1.0);
+          vec4 dSample = texture2D(uDepthTex, gUv);
+          vec2 bUv = (vWaterWorldPos.xz - vec2(uBenchBounds.x, uBenchBounds.z)) /
+                     vec2(uBenchBounds.y - uBenchBounds.x, uBenchBounds.w - uBenchBounds.z);
+          if (bUv.x > 0.0 && bUv.x < 1.0 && bUv.y > 0.0 && bUv.y < 1.0) {
+            float bBlend = smoothstep(0.0, 0.05, min(min(bUv.x, 1.0 - bUv.x), min(bUv.y, 1.0 - bUv.y)));
+            dSample = mix(dSample, texture2D(uBenchDepthTex, bUv), bBlend);
+          }
+
+          float waterDepth = mix(-2.0, 6.0, dSample.r);
+          if (waterDepth < -0.22) discard;
+
+          float edgeFeather = smoothstep(-0.08, 0.08, waterDepth);
+          float posDepth = max(0.0, waterDepth);
+          float depthAlpha = mix(0.32, 0.96, smoothstep(0.0, 2.2, posDepth));
+
+          vec3 shallowCol = vec3(0.24, 0.78, 0.76);
+          vec3 midCol = vec3(0.07, 0.52, 0.78);
+          vec3 deepCol = vec3(0.03, 0.25, 0.46);
+          vec3 baseWater = mix(shallowCol, midCol, smoothstep(0.0, 1.15, posDepth));
+          baseWater = mix(baseWater, deepCol, smoothstep(1.1, 4.2, posDepth));
+
+          // Animated coastline & riverbank shoreline foam
+          float foamNoise =
+            sin(vWaterWorldPos.x * 0.85 + uWaveTime * 1.3) *
+            cos(vWaterWorldPos.z * 0.92 - uWaveTime * 1.05) * 0.5 + 0.5;
+          float foamWaves = sin(posDepth * 26.0 - uWaveTime * 2.8 + foamNoise * 3.8);
+          float shoreBand = (1.0 - smoothstep(0.03, 0.45, posDepth)) * smoothstep(-0.04, 0.04, waterDepth);
+          float contactRim = 1.0 - smoothstep(0.0, 0.14, posDepth);
+          float waterFoam = clamp(
+            contactRim * (0.55 + 0.45 * foamNoise) +
+            shoreBand * smoothstep(0.28, 0.86, foamWaves) * (0.45 + 0.55 * foamNoise),
+            0.0,
+            1.0
+          );
+
+          diffuseColor.rgb = mix(baseWater, vec3(0.92, 0.98, 1.0), waterFoam * 0.92);
+          diffuseColor.a = max(edgeFeather * depthAlpha, waterFoam * 0.9 * edgeFeather);`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `float roughnessFactor = mix(0.08, 0.76, waterFoam);`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `vec2 rUv = vWaterWorldPos.xz;
+          float riverMask = dSample.g;
+          float flowSlopeX = mix(-0.8, 0.8, dSample.b);
+          vec2 flowDir = normalize(vec2(flowSlopeX, 1.0));
+          vec2 riverFlowUv = rUv - flowDir * (uWaveTime * 2.1);
+
+          // Multi-directional ripples (ocean swells + downstream river current)
+          float nxA = cos(rUv.x * 0.62 + rUv.y * 0.48 + uWaveTime * 1.45) * 0.08
+                    + cos(rUv.x * 1.35 - rUv.y * 1.1 + uWaveTime * 2.2) * 0.045;
+          float nzA = sin(rUv.y * 0.58 - rUv.x * 0.41 + uWaveTime * 1.25) * 0.08
+                    + sin(rUv.y * 1.28 + rUv.x * 1.15 - uWaveTime * 2.0) * 0.045;
+
+          float nxR = cos(riverFlowUv.x * 1.4 + riverFlowUv.y * 0.65) * 0.075
+                    + sin(riverFlowUv.x * 2.6 - riverFlowUv.y * 1.9) * 0.04;
+          float nzR = sin(riverFlowUv.y * 1.15 + riverFlowUv.x * 0.85) * 0.075
+                    + cos(riverFlowUv.y * 2.4 + riverFlowUv.x * 1.5) * 0.04;
+
+          float nx = mix(nxA, nxR, riverMask) * (1.0 - waterFoam * 0.7);
+          float nz = mix(nzA, nzR, riverMask) * (1.0 - waterFoam * 0.7);
+          normal = normalize(normal + vViewAxisX * nx + vViewAxisZ * nz);`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          float fresnel = pow(1.0 - clamp(dot(normal, geometryViewDir), 0.0, 1.0), 4.0);
+          reflectedLight.indirectSpecular += vec3(0.45, 0.76, 0.98) * fresnel * (1.0 - waterFoam) * 0.36;
+          vec3 halfSun = normalize(normalize(vViewSunDir) + geometryViewDir);
+          float sunSpec = pow(clamp(dot(normal, halfSun), 0.0, 1.0), 190.0);
+          reflectedLight.directSpecular += vec3(1.0, 0.94, 0.80) * sunSpec * (1.0 - waterFoam) * 0.55;`
         );
     };
-    return mat;
-  }, [normalMap]);
+
+    return {
+      innerGeo: inner,
+      outerGeo: outer,
+      depthTex: globalDepth,
+      benchDepthTex: benchDepth,
+      waterMaterial: mat,
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
-      waterGeo.dispose();
+      innerGeo.dispose();
+      outerGeo.dispose();
+      depthTex.dispose();
+      benchDepthTex.dispose();
       waterMaterial.dispose();
     };
-  }, [waterGeo, waterMaterial]);
-
-  useFrame(({ clock }) => {
-    const t = clock.getElapsedTime();
-    normalMap.offset.x = t * 0.014;
-    normalMap.offset.y = t * 0.01;
-    if (foamRef.current) {
-      foamRef.current.position.y = WATER_LEVEL + 0.08 + Math.sin(t * 1.3) * 0.05;
-    }
-  });
+  }, [innerGeo, outerGeo, depthTex, benchDepthTex, waterMaterial]);
 
   return (
-    <group>
-      <mesh geometry={waterGeo} material={waterMaterial} position={[0, WATER_LEVEL, 0]} receiveShadow />
-      {/* Subtle animated coastal surf ring */}
-      <mesh ref={foamRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, WATER_LEVEL + 0.08, 0]}>
-        <ringGeometry args={[ISLAND_RADIUS * 0.78, ISLAND_RADIUS * 0.90, 128]} />
-        <meshBasicMaterial color="#d8f5ff" transparent opacity={0.14} depthWrite={false} />
-      </mesh>
+    <group position={[0, WATER_LEVEL, 0]}>
+      <mesh geometry={innerGeo} material={waterMaterial} receiveShadow />
+      <mesh geometry={outerGeo} material={waterMaterial} />
     </group>
   );
 }
@@ -640,20 +836,40 @@ function DistantHorizonMountains() {
   return <mesh geometry={geometry} material={material} />;
 }
 
+function makeFoliageTint(x: number, z: number, warmShift = 0.06): [number, number, number] {
+  const h = Math.sin(x * 0.173 + z * 0.241) * 43758.5453;
+  const f1 = h - Math.floor(h);
+  const h2 = Math.cos(x * 0.317 - z * 0.193) * 19341.123;
+  const f2 = h2 - Math.floor(h2);
+  const l = 0.88 + f1 * 0.24;
+  return [
+    l * (1 + (f2 - 0.5) * warmShift * 2.2),
+    l * (1 + (f1 - 0.45) * warmShift * 1.4),
+    l * (1 - (f2 - 0.5) * warmShift * 1.8),
+  ];
+}
+
 export function World() {
   const propsData = useMemo(() => getCachedWorldProps(), []);
+  const benchFlora = useMemo(() => getCachedBenchmarkFlora(), []);
+  void seededRandom;
 
-  const toInstances = (items: typeof propsData.trees, baseScale = 1): InstanceTransform[] =>
+  const toInstances = (
+    items: typeof propsData.trees,
+    baseScale = 1,
+    tintWarmth = 0
+  ): InstanceTransform[] =>
     items.map((item) => ({
       position: [item.x, item.y - 0.04, item.z],
       rotation: [0, item.rotation, 0],
       scale: item.scale * baseScale,
+      color: tintWarmth > 0 ? makeFoliageTint(item.x, item.z, tintWarmth) : undefined,
     }));
 
   const treeBuckets = useMemo(
     () =>
       TREE_URLS.map((_, variantIdx) =>
-        toInstances(propsData.trees.filter((t) => t.variant === variantIdx), TREE_WORLD_SCALE)
+        toInstances(propsData.trees.filter((t) => t.variant === variantIdx), TREE_WORLD_SCALE, 0.075)
       ),
     [propsData.trees]
   );
@@ -661,7 +877,7 @@ export function World() {
   const rockBuckets = useMemo(
     () =>
       ROCK_URLS.map((_, variantIdx) =>
-        toInstances(propsData.rocks.filter((r) => r.variant === variantIdx), ROCK_WORLD_SCALE)
+        toInstances(propsData.rocks.filter((r) => r.variant === variantIdx), ROCK_WORLD_SCALE, 0.04)
       ),
     [propsData.rocks]
   );
@@ -669,37 +885,49 @@ export function World() {
   const ruinColumnBuckets = useMemo(
     () =>
       RUIN_COLUMN_URLS.map((_, variantIdx) =>
-        toInstances(propsData.ruinColumns.filter((c) => c.variant === variantIdx), 1.0)
+        toInstances(propsData.ruinColumns.filter((c) => c.variant === variantIdx), 1.0, 0.03)
       ),
     [propsData.ruinColumns]
   );
 
   const bush0 = useMemo(
-    () => toInstances(propsData.bushes.filter((b) => b.variant === 0), 1.15),
+    () => toInstances(propsData.bushes.filter((b) => b.variant === 0), 1.15, 0.08),
     [propsData.bushes]
   );
   const bush1 = useMemo(
-    () => toInstances(propsData.bushes.filter((b) => b.variant === 1), 1.15),
+    () => toInstances(propsData.bushes.filter((b) => b.variant === 1), 1.15, 0.07),
     [propsData.bushes]
   );
   const grassInstances = useMemo(
-    () => toInstances(propsData.grassTufts, 1.1),
+    () => toInstances(propsData.grassTufts, 1.1, 0.085),
     [propsData.grassTufts]
   );
   const flowerInstances = useMemo(
-    () => toInstances(propsData.flowers, 1.1),
+    () => toInstances(propsData.flowers, 1.1, 0.05),
     [propsData.flowers]
   );
   const plantInstances = useMemo(
-    () => toInstances(propsData.plants, 1.05),
+    () => toInstances(propsData.plants, 1.05, 0.075),
     [propsData.plants]
   );
+  const benchGrassInstances = useMemo(
+    () => toInstances(benchFlora.grassTufts, 1.08, 0.095),
+    [benchFlora.grassTufts]
+  );
+  const benchFlowerInstances = useMemo(
+    () => toInstances(benchFlora.flowers, 1.05, 0.05),
+    [benchFlora.flowers]
+  );
+  const benchPlantInstances = useMemo(
+    () => toInstances(benchFlora.plants, 1.05, 0.08),
+    [benchFlora.plants]
+  );
   const logInstances = useMemo(
-    () => toInstances(propsData.fallenLogs.filter((l) => l.variant === 0), FALLEN_LOG_WORLD_SCALE),
+    () => toInstances(propsData.fallenLogs.filter((l) => l.variant === 0), FALLEN_LOG_WORLD_SCALE, 0.04),
     [propsData.fallenLogs]
   );
   const stumpInstances = useMemo(
-    () => toInstances(propsData.fallenLogs.filter((l) => l.variant === 1), FALLEN_LOG_WORLD_SCALE),
+    () => toInstances(propsData.fallenLogs.filter((l) => l.variant === 1), FALLEN_LOG_WORLD_SCALE, 0.04),
     [propsData.fallenLogs]
   );
 
@@ -713,14 +941,15 @@ export function World() {
       {/* Ambient fantasy pollen / light motes */}
       <Sparkles count={150} scale={[560, 28, 560]} position={[0, 12, 0]} size={2.4} speed={0.25} color="#fef9c3" opacity={0.45} />
 
-      {/* GPU Wind-Swaying Instanced Trees (spatially chunked for frustum & shadow culling) */}
+      {/* GPU Wind-Swaying Instanced Trees (stylized SSS + coherent wind + chunked culling) */}
       {TREE_URLS.map((url, idx) => (
         <InstancedGLB
           key={url}
           url={url}
           instances={treeBuckets[idx]}
           chunkSize={220}
-          windSway={{ amplitude: 0.025, speed: 1.1 }}
+          stylizedNature
+          windSway={{ amplitude: 0.032, speed: 1.15 }}
         />
       ))}
 
@@ -730,48 +959,83 @@ export function World() {
         instances={bush0}
         chunkSize={200}
         castShadow={false}
-        windSway={{ amplitude: 0.045, speed: 1.4 }}
+        stylizedNature
+        windSway={{ amplitude: 0.055, speed: 1.45 }}
       />
       <InstancedGLB
         url="/models/nature/BushBerries_1.glb"
         instances={bush1}
         chunkSize={200}
         castShadow={false}
-        windSway={{ amplitude: 0.045, speed: 1.4 }}
+        stylizedNature
+        windSway={{ amplitude: 0.055, speed: 1.45 }}
       />
       <InstancedGLB
         url="/models/nature/Grass.glb"
         instances={grassInstances}
         chunkSize={140}
-        maxDistance={260}
+        maxDistance={240}
         castShadow={false}
-        windSway={{ amplitude: 0.14, speed: 2.2 }}
+        stylizedNature
+        windSway={{ amplitude: 0.16, speed: 2.25 }}
       />
       <InstancedGLB
         url="/models/nature/Flowers.glb"
         instances={flowerInstances}
         chunkSize={140}
-        maxDistance={260}
+        maxDistance={240}
         castShadow={false}
-        windSway={{ amplitude: 0.11, speed: 2.0 }}
+        stylizedNature
+        windSway={{ amplitude: 0.12, speed: 2.0 }}
       />
       <InstancedGLB
         url="/models/nature/Plant_1.glb"
         instances={plantInstances}
         chunkSize={140}
-        maxDistance={260}
+        maxDistance={240}
         castShadow={false}
-        windSway={{ amplitude: 0.08, speed: 1.8 }}
+        stylizedNature
+        windSway={{ amplitude: 0.09, speed: 1.85 }}
       />
-      <InstancedGLB url="/models/nature/WoodLog_Moss.glb" instances={logInstances} chunkSize={200} castShadow={false} />
-      <InstancedGLB url="/models/nature/TreeStump_Moss.glb" instances={stumpInstances} chunkSize={200} castShadow={false} />
+
+      {/* High-Density Benchmark Meadow & Riverbank Flora (Antokiba -> Westbridge Corridor) */}
+      <InstancedGLB
+        url="/models/nature/Grass.glb"
+        instances={benchGrassInstances}
+        chunkSize={75}
+        maxDistance={115}
+        castShadow={false}
+        stylizedNature
+        windSway={{ amplitude: 0.17, speed: 2.3 }}
+      />
+      <InstancedGLB
+        url="/models/nature/Flowers.glb"
+        instances={benchFlowerInstances}
+        chunkSize={75}
+        maxDistance={120}
+        castShadow={false}
+        stylizedNature
+        windSway={{ amplitude: 0.12, speed: 2.05 }}
+      />
+      <InstancedGLB
+        url="/models/nature/Plant_1.glb"
+        instances={benchPlantInstances}
+        chunkSize={75}
+        maxDistance={120}
+        castShadow={false}
+        stylizedNature
+        windSway={{ amplitude: 0.09, speed: 1.9 }}
+      />
+
+      <InstancedGLB url="/models/nature/WoodLog_Moss.glb" instances={logInstances} chunkSize={200} castShadow={false} stylizedNature />
+      <InstancedGLB url="/models/nature/TreeStump_Moss.glb" instances={stumpInstances} chunkSize={200} castShadow={false} stylizedNature />
 
       {/* Instanced Rocks & Ancient Ruin Columns */}
       {ROCK_URLS.map((url, idx) => (
-        <InstancedGLB key={url} url={url} instances={rockBuckets[idx]} chunkSize={220} />
+        <InstancedGLB key={url} url={url} instances={rockBuckets[idx]} chunkSize={220} stylizedNature />
       ))}
       {RUIN_COLUMN_URLS.map((url, idx) => (
-        <InstancedGLB key={url} url={url} instances={ruinColumnBuckets[idx]} chunkSize={220} />
+        <InstancedGLB key={url} url={url} instances={ruinColumnBuckets[idx]} chunkSize={220} stylizedNature />
       ))}
     </group>
   );

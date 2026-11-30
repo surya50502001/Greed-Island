@@ -7,6 +7,7 @@ export interface InstanceTransform {
   position: [number, number, number];
   rotation?: [number, number, number];
   scale?: number | [number, number, number];
+  color?: [number, number, number];
 }
 
 export interface WindSwayConfig {
@@ -16,6 +17,11 @@ export interface WindSwayConfig {
 
 /** Shared GPU wind/wave clock uniform updated once per frame in WorldAtmosphere (zero allocs). */
 export const sharedWindUniform = { value: 0 };
+
+/** Shared sun world-direction uniform for foliage backlit subsurface scattering. */
+export const sharedSunDirUniform = {
+  value: new THREE.Vector3(95, 62, -55).normalize(),
+};
 
 interface InstancedGLBProps {
   url: string;
@@ -28,6 +34,8 @@ interface InstancedGLBProps {
   targetHeight?: number;
   /** Optional GPU vertex wind-sway (trees, grass, flowers, bushes) */
   windSway?: WindSwayConfig;
+  /** Enable painterly anime foliage SSS, canopy AO gradient, and bark/stone micro-grain */
+  stylizedNature?: boolean;
   /** World-space spatial chunk size in meters for tight per-chunk frustum/shadow culling (0 disables). */
   chunkSize?: number;
   /** Optional horizontal distance culling radius (meters from camera) for small ground clutter. */
@@ -39,6 +47,8 @@ interface ExtractedPart {
   material: THREE.Material;
   localMatrix: THREE.Matrix4;
   ownsClonedMaterial: boolean;
+  isFoliage: boolean;
+  tintWeight: number;
 }
 
 interface InstanceChunk {
@@ -49,37 +59,171 @@ interface InstanceChunk {
 const _dummyObj = new THREE.Object3D();
 const _worldM = new THREE.Matrix4();
 const _offsetM = new THREE.Matrix4();
+const _tmpColor = new THREE.Color();
 
-function applyWindSwayToMaterial(
+interface PartShaderMeta {
+  localUp: THREE.Vector3;
+  localMinH: number;
+  localSpanH: number;
+  partWorldHeight: number;
+  isFoliage: boolean;
+  isCanopy: boolean;
+  stylizedNature: boolean;
+}
+
+function enhanceInstancedMaterial(
   baseMat: THREE.Material,
-  wind: WindSwayConfig
+  wind: WindSwayConfig,
+  meta: PartShaderMeta
 ): THREE.Material {
   const cloned = baseMat.clone();
+
+  if ((cloned as THREE.MeshStandardMaterial).isMeshStandardMaterial && meta.stylizedNature) {
+    const std = cloned as THREE.MeshStandardMaterial;
+    std.roughness = Math.max(std.roughness ?? 0.78, meta.isFoliage ? 0.82 : 0.84);
+    std.envMapIntensity = meta.isFoliage ? 0.30 : 0.36;
+  }
+
   const amp = wind.amplitude.toFixed(4);
   const spd = (wind.speed ?? 1.8).toFixed(2);
-  const spdZ = ((wind.speed ?? 1.8) * 0.85).toFixed(2);
-  const ampZ = (wind.amplitude * 0.65).toFixed(4);
+  const ux = meta.localUp.x.toFixed(4);
+  const uy = meta.localUp.y.toFixed(4);
+  const uz = meta.localUp.z.toFixed(4);
+  const minH = meta.localMinH.toFixed(5);
+  const invSpanH = (1 / Math.max(1e-5, meta.localSpanH)).toFixed(4);
+  const worldH = meta.partWorldHeight.toFixed(3);
+  const foliageFlag = meta.isFoliage ? 1 : 0;
+  const canopyFlag = meta.isCanopy ? 1 : 0;
+  const styleFlag = meta.stylizedNature ? 1 : 0;
 
-  cloned.customProgramCacheKey = () => `wind_sway_${amp}_${spd}`;
+  cloned.customProgramCacheKey = () =>
+    `inst_glbpbr_${amp}_${spd}_${ux}_${uy}_${uz}_${minH}_${invSpanH}_${worldH}_f${foliageFlag}_c${canopyFlag}_s${styleFlag}`;
+
   cloned.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
+    shader.uniforms.uSunDir = sharedSunDirUniform;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\nuniform float uWindTime;`
+        `#include <common>
+        uniform float uWindTime;
+        uniform vec3 uSunDir;
+        varying float vStylizedH;
+        varying vec3 vStylizedWorldPos;
+        varying vec3 vViewSunDir;`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+        ${
+          canopyFlag
+            ? `objectNormal = normalize(mix(objectNormal, vec3(${ux}, ${uy}, ${uz}), 0.38));`
+            : ''
+        }`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+        float hNorm = clamp((dot(transformed, vec3(${ux}, ${uy}, ${uz})) - (${minH})) * (${invSpanH}), 0.0, 1.0);
+        vStylizedH = hNorm;
+        vViewSunDir = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+        vec3 instWorldOrigin = vec3(0.0);
         #ifdef USE_INSTANCING
-          float swayPhase = instanceMatrix[3][0] * 0.27 + instanceMatrix[3][2] * 0.23;
-        #else
-          float swayPhase = 0.0;
+          instWorldOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         #endif
-        float heightFactor = max(0.0, transformed.y);
-        transformed.x += sin(uWindTime * ${spd} + swayPhase) * ${amp} * heightFactor;
-        transformed.z += cos(uWindTime * ${spdZ} + swayPhase * 1.15) * ${ampZ} * heightFactor;`
+        vec3 worldWindDelta = vec3(0.0);
+        ${
+          wind.amplitude > 0
+            ? `
+          float swayPhase = instWorldOrigin.x * 0.19 + instWorldOrigin.z * 0.16;
+          float gust = sin(instWorldOrigin.x * 0.045 + instWorldOrigin.z * 0.032 - uWindTime * 0.85);
+          ${
+            foliageFlag
+              ? `
+            float swayBend = pow(hNorm, 1.35) * (${amp}) * (${worldH});
+            float flutter = sin(uWindTime * (${( (wind.speed ?? 1.8) * 2.6 ).toFixed(2)}) + instWorldOrigin.x * 1.7 + instWorldOrigin.z * 2.1 + hNorm * 4.0) * (${(wind.amplitude * 0.28).toFixed(4)}) * (${worldH}) * hNorm;
+            worldWindDelta.x = sin(uWindTime * ${spd} + swayPhase + gust * 0.8) * swayBend + flutter;
+            worldWindDelta.z = cos(uWindTime * ${((wind.speed ?? 1.8) * 0.82).toFixed(2)} + swayPhase * 1.12 + gust * 0.7) * swayBend * 0.68 - flutter * 0.55;
+            `
+              : `
+            float trunkBend = pow(hNorm, 2.0) * (${(wind.amplitude * 0.36).toFixed(4)}) * (${worldH});
+            worldWindDelta.x = sin(uWindTime * ${spd} + swayPhase + gust * 0.8) * trunkBend;
+            worldWindDelta.z = cos(uWindTime * ${((wind.speed ?? 1.8) * 0.82).toFixed(2)} + swayPhase * 1.12 + gust * 0.7) * trunkBend * 0.68;
+            `
+          }
+        `
+            : ''
+        }`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `vec4 mvPosition = vec4( transformed, 1.0 );
+        #ifdef USE_BATCHING
+          mvPosition = batchingMatrix * mvPosition;
+        #endif
+        #ifdef USE_INSTANCING
+          mvPosition = instanceMatrix * mvPosition;
+        #endif
+        mvPosition.xyz += worldWindDelta;
+        vStylizedWorldPos = (modelMatrix * mvPosition).xyz;
+        mvPosition = modelViewMatrix * mvPosition;
+        gl_Position = projectionMatrix * mvPosition;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+          vec4 worldPosition = vec4( transformed, 1.0 );
+          #ifdef USE_BATCHING
+            worldPosition = batchingMatrix * worldPosition;
+          #endif
+          #ifdef USE_INSTANCING
+            worldPosition = instanceMatrix * worldPosition;
+          #endif
+          worldPosition.xyz += worldWindDelta;
+          worldPosition = modelMatrix * worldPosition;
+        #endif`
       );
+
+    if (styleFlag) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying float vStylizedH;
+          varying vec3 vStylizedWorldPos;
+          varying vec3 vViewSunDir;`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          ${
+            foliageFlag
+              ? `
+            float leafGrain = 0.94 + 0.06 * sin(vStylizedWorldPos.x * 5.2 + vStylizedWorldPos.y * 7.1) * cos(vStylizedWorldPos.z * 5.7 - vStylizedWorldPos.y * 4.3);
+            float crownAO = mix(${canopyFlag ? '0.75' : '0.68'}, 1.15, smoothstep(0.02, 0.90, vStylizedH));
+            diffuseColor.rgb *= leafGrain * crownAO;
+            `
+              : `
+            float rootAO = mix(0.76, 1.0, smoothstep(0.0, 0.24, vStylizedH));
+            float matGrain = 0.95 + 0.05 * sin(vStylizedWorldPos.y * 9.5 + sin(vStylizedWorldPos.x * 13.0 + vStylizedWorldPos.z * 13.0));
+            diffuseColor.rgb *= rootAO * matGrain;
+            `
+          }`
+        );
+
+      if (foliageFlag) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          float backLit = pow(clamp(dot(geometryViewDir, -normalize(vViewSunDir)), 0.0, 1.0), 2.8);
+          float sunWrap = clamp(dot(geometryNormal, normalize(vViewSunDir)) * 0.5 + 0.5, 0.0, 1.0);
+          float skyRim = pow(1.0 - clamp(dot(geometryNormal, geometryViewDir), 0.0, 1.0), 2.6);
+          reflectedLight.directDiffuse += diffuseColor.rgb * vec3(0.54, 0.72, 0.16) * (backLit * 0.58 + sunWrap * 0.12) * vStylizedH;
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.42, 0.68, 0.92) * skyRim * 0.14 * (0.35 + 0.65 * vStylizedH);`
+        );
+      }
+    }
   };
   cloned.needsUpdate = true;
   return cloned;
@@ -138,6 +282,7 @@ function InstancedChunkMesh({
     parts.forEach((part, partIdx) => {
       const inst = meshRefs.current[partIdx];
       if (!inst) return;
+      let hasAnyColor = false;
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         _dummyObj.position.set(item.position[0], item.position[1], item.position[2]);
@@ -160,8 +305,22 @@ function InstancedChunkMesh({
         _dummyObj.updateMatrix();
         _worldM.multiplyMatrices(_dummyObj.matrix, _offsetM).multiply(part.localMatrix);
         inst.setMatrixAt(i, _worldM);
+
+        if (item.color && part.tintWeight > 0) {
+          hasAnyColor = true;
+          const tw = part.tintWeight;
+          _tmpColor.setRGB(
+            1 + (item.color[0] - 1) * tw,
+            1 + (item.color[1] - 1) * tw,
+            1 + (item.color[2] - 1) * tw
+          );
+          inst.setColorAt(i, _tmpColor);
+        }
       }
       inst.instanceMatrix.needsUpdate = true;
+      if (hasAnyColor && inst.instanceColor) {
+        inst.instanceColor.needsUpdate = true;
+      }
       inst.computeBoundingSphere();
       if (inst.boundingSphere) {
         inst.boundingSphere.radius += spherePadding;
@@ -206,6 +365,7 @@ export function InstancedGLB({
   groundAtZero = true,
   targetHeight,
   windSway,
+  stylizedNature = false,
   chunkSize = 220,
   maxDistance = 0,
 }: InstancedGLBProps) {
@@ -222,6 +382,11 @@ export function InstancedGLB({
     box.getSize(size);
     const offsetY = groundAtZero && isFinite(box.min.y) ? -box.min.y : 0;
     const normScale = targetHeight && size.y > 0.01 ? targetHeight / size.y : 1;
+    const partWorldHeight = (size.y > 0.01 ? size.y : 1) * normScale;
+
+    const invRot = new THREE.Matrix3();
+    const localUp = new THREE.Vector3();
+    const corner = new THREE.Vector3();
 
     scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
@@ -229,21 +394,68 @@ export function InstancedGLB({
         const localMatrix = new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld);
         const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
         if (mat) {
-          const finalMat =
-            windAmp > 0
-              ? applyWindSwayToMaterial(mat, { amplitude: windAmp, speed: windSpeed })
-              : mat;
+          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+          const gBox = mesh.geometry.boundingBox;
+
+          invRot.setFromMatrix4(localMatrix).invert();
+          localUp.set(0, 1, 0).applyMatrix3(invRot).normalize();
+
+          let minH = Infinity;
+          let maxH = -Infinity;
+          if (gBox) {
+            for (let cx = 0; cx <= 1; cx++) {
+              for (let cy = 0; cy <= 1; cy++) {
+                for (let cz = 0; cz <= 1; cz++) {
+                  corner.set(
+                    cx ? gBox.max.x : gBox.min.x,
+                    cy ? gBox.max.y : gBox.min.y,
+                    cz ? gBox.max.z : gBox.min.z
+                  );
+                  const h = corner.dot(localUp);
+                  if (h < minH) minH = h;
+                  if (h > maxH) maxH = h;
+                }
+              }
+            }
+          } else {
+            minH = 0;
+            maxH = 1;
+          }
+
+          const isFoliage = /green|leaf|foliage|canopy|grass|plant|bush|moss|flower|cyan|yellow|berry/i.test(
+            mat.name
+          );
+          const isCanopy = isFoliage && /green|leaf|foliage|canopy|bush/i.test(mat.name);
+          const needsCustomMat = windAmp > 0 || stylizedNature;
+          const finalMat = needsCustomMat
+            ? enhanceInstancedMaterial(
+                mat,
+                { amplitude: windAmp, speed: windSpeed },
+                {
+                  localUp: localUp.clone(),
+                  localMinH: isFinite(minH) ? minH : 0,
+                  localSpanH: isFinite(maxH - minH) ? Math.max(1e-4, maxH - minH) : 1,
+                  partWorldHeight,
+                  isFoliage,
+                  isCanopy,
+                  stylizedNature,
+                }
+              )
+            : mat;
+
           result.push({
             geometry: mesh.geometry,
             material: finalMat,
             localMatrix,
-            ownsClonedMaterial: windAmp > 0,
+            ownsClonedMaterial: needsCustomMat,
+            isFoliage,
+            tintWeight: isFoliage ? 1.0 : stylizedNature ? 0.3 : 0.0,
           });
         }
       }
     });
     return { parts: result, baseOffsetY: offsetY, baseNormScale: normScale };
-  }, [scene, groundAtZero, targetHeight, windAmp, windSpeed]);
+  }, [scene, groundAtZero, targetHeight, windAmp, windSpeed, stylizedNature]);
 
   useEffect(() => {
     return () => {

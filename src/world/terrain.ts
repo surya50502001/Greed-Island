@@ -543,6 +543,113 @@ export function getCachedWorldProps(): WorldPropsData {
   return cachedWorldProps;
 }
 
+export interface BenchmarkFloraData {
+  grassTufts: PropPlacement[];
+  flowers: PropPlacement[];
+  plants: PropPlacement[];
+}
+
+let cachedBenchmarkFlora: BenchmarkFloraData | null = null;
+
+/**
+ * Generates lush, organically clustered meadow & riverbank grass, wildflowers, and ferns
+ * inside the Antokiba West Gate -> Greed Island River & Westbridge Benchmark Corridor
+ * (x in [-218, +56], z in [-56, +198]), avoiding roads, bridge spans, plazas, and water.
+ */
+export function getCachedBenchmarkFlora(): BenchmarkFloraData {
+  if (cachedBenchmarkFlora) return cachedBenchmarkFlora;
+
+  const rand = seededRandom(98123);
+  const grassTufts: PropPlacement[] = [];
+  const flowers: PropPlacement[] = [];
+  const plants: PropPlacement[] = [];
+  const normScratch = { x: 0, y: 1, z: 0 };
+
+  const minX = -218;
+  const maxX = 56;
+  const minZ = -56;
+  const maxZ = 198;
+
+  for (let i = 0; i < 16000 && grassTufts.length < 4200; i++) {
+    const x = minX + rand() * (maxX - minX);
+    const z = minZ + rand() * (maxZ - minZ);
+    if (isNearLandmark(x, z, 6.5) || isOnRoadOrBridge(x, z, 4.6)) continue;
+    if (getPlazaProximity(x, z) > 0.22) continue;
+
+    const y = getTerrainHeight(x, z);
+    if (y < WATER_LEVEL + 1.15 || y > 24.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.78) continue;
+
+    // Organic meadow swathes + denser lush growth near riverbanks
+    const rDist = riverDistance(x, z);
+    const nearBank = rDist > 16 && rDist < 62 ? 0.25 : 0.0;
+    const swathe =
+      0.5 +
+      0.32 * Math.sin(x * 0.068 + z * 0.052) +
+      0.18 * Math.cos(x * 0.14 - z * 0.12);
+    if (rand() > Math.min(0.95, swathe + nearBank)) continue;
+
+    grassTufts.push({
+      x,
+      y,
+      z,
+      scale: 0.78 + rand() * 0.92,
+      rotation: rand() * Math.PI * 2,
+      variant: 0,
+    });
+  }
+
+  for (let i = 0; i < 5000 && flowers.length < 1100; i++) {
+    const x = minX + rand() * (maxX - minX);
+    const z = minZ + rand() * (maxZ - minZ);
+    if (isNearLandmark(x, z, 6.5) || isOnRoadOrBridge(x, z, 4.8)) continue;
+    if (getPlazaProximity(x, z) > 0.2) continue;
+
+    const y = getTerrainHeight(x, z);
+    if (y < WATER_LEVEL + 1.35 || y > 20.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.8) continue;
+
+    const patch = 0.5 + 0.5 * Math.sin(x * 0.09 - z * 0.08);
+    if (rand() > patch * 0.75) continue;
+
+    flowers.push({
+      x,
+      y,
+      z,
+      scale: 0.8 + rand() * 0.7,
+      rotation: rand() * Math.PI * 2,
+      variant: 0,
+    });
+  }
+
+  for (let i = 0; i < 2400 && plants.length < 420; i++) {
+    const x = minX + rand() * (maxX - minX);
+    const z = minZ + rand() * (maxZ - minZ);
+    if (isNearLandmark(x, z, 7.5) || isOnRoadOrBridge(x, z, 5.2)) continue;
+    if (getPlazaProximity(x, z) > 0.15) continue;
+
+    const y = getTerrainHeight(x, z);
+    if (y < WATER_LEVEL + 1.0 || y > 22.0) continue;
+    if (getTerrainNormal(x, z, normScratch).y < 0.76) continue;
+
+    const rDist = riverDistance(x, z);
+    const groveDist = Math.hypot(x + 190, z - 40);
+    if (rDist > 58 && groveDist > 96 && rand() < 0.65) continue;
+
+    plants.push({
+      x,
+      y,
+      z,
+      scale: 0.8 + rand() * 0.75,
+      rotation: rand() * Math.PI * 2,
+      variant: 0,
+    });
+  }
+
+  cachedBenchmarkFlora = { grassTufts, flowers, plants };
+  return cachedBenchmarkFlora;
+}
+
 export function generateWorldProps(): WorldPropsData {
   const rand = seededRandom(42077);
   const trees: PropPlacement[] = [];

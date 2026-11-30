@@ -7,7 +7,9 @@ import {
   ROCK_WORLD_SCALE,
   TREE_WORLD_SCALE,
   generateWorldProps,
+  getCachedBenchmarkFlora,
   getGroundHeight,
+  getMinRoadDistance,
   getTerrainHeight,
   getTerrainNormal,
 } from '../../world/terrain';
@@ -191,5 +193,14 @@ describe('Real-world physics simulation', () => {
       props.rocks.length +
       props.ruinColumns.length;
     expect(totalFlora).toBeGreaterThanOrEqual(10000);
+
+    // Dense benchmark corridor flora sits cleanly above water and clear of trade roads
+    const benchFlora = getCachedBenchmarkFlora();
+    expect(benchFlora.grassTufts.length).toBeGreaterThanOrEqual(3000);
+    for (let i = 0; i < benchFlora.grassTufts.length; i += 250) {
+      const g = benchFlora.grassTufts[i];
+      expect(g.y).toBeGreaterThan(WATER_LEVEL + 1.0);
+      expect(getMinRoadDistance(g.x, g.z)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

@@ -48,9 +48,9 @@ const NaNSanitizeShader = {
 };
 
 export function CinematicPostProcessing({
-  bloomStrength = 0.42,
-  bloomRadius = 0.36,
-  bloomThreshold = 1.08,
+  bloomStrength = 0.2,
+  bloomRadius = 0.34,
+  bloomThreshold = 1.32,
   enabled = true,
 }: CinematicPostProcessingProps) {
   const { gl, scene, camera, size } = useThree();
@@ -92,7 +92,7 @@ export function CinematicPostProcessing({
 
   useEffect(() => {
     composer.setSize(size.width, size.height);
-    composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileGpu ? 1.5 : 2));
+    composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileGpu ? 1.25 : 2));
   }, [composer, size.width, size.height, isMobileGpu]);
 
   useEffect(() => {
