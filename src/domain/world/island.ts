@@ -1,8 +1,10 @@
 export type BiomeId = 'meadow' | 'ruins' | 'volcanic' | 'forest' | 'coastal';
+export type LandmarkKind = 'town' | 'arena' | 'landmark';
 
 export interface LandmarkInfo {
   id: string;
   name: string;
+  kind?: LandmarkKind;
   biome: BiomeId;
   subtitle: string;
   x: number;
@@ -94,10 +96,41 @@ export const LANDMARKS: LandmarkInfo[] = [
   {
     id: 'sunspire_harbor',
     name: 'Dorias Village',
+    kind: 'town',
     biome: 'meadow',
     subtitle: 'Eastern Crossroads Town & Orchard',
     x: 410,
     z: 40,
     radius: 36,
+  },
+  {
+    id: 'grand_colosseum',
+    name: 'Grand Duel Colosseum',
+    kind: 'arena',
+    biome: 'meadow',
+    subtitle: 'Sunken Stone Amphitheater & PvP Duel Bowl',
+    x: 175,
+    z: -140,
+    radius: 44,
+  },
+  {
+    id: 'crimson_crucible',
+    name: 'Crimson Crucible Arena',
+    kind: 'arena',
+    biome: 'volcanic',
+    subtitle: 'Volcanic Basalt Boss Ring & Crystal Spires',
+    x: 320,
+    z: -280,
+    radius: 38,
+  },
+  {
+    id: 'sunken_trial_arena',
+    name: 'Sunken Ruins Arena',
+    kind: 'arena',
+    biome: 'ruins',
+    subtitle: 'Ancient Mossy Colonnade Battleground',
+    x: -290,
+    z: -290,
+    radius: 38,
   },
 ];

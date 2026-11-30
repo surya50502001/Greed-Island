@@ -107,4 +107,23 @@ describe('Real-world physics simulation', () => {
     clampCameraAgainstColliders(anchor, desiredCam, 0.35);
     expect(desiredCam.x).toBeGreaterThan(-17.0);
   });
+
+  it('sculpts walkable combat arenas, passable arena gates, and dry river bridge crossings', () => {
+    // Grand Duel Colosseum (175, -140) center floor is flat, open, and unobstructed
+    const colY = getGroundHeight(175, -140);
+    expect(colY).toBeCloseTo(2.6, 1);
+    expect(getTerrainNormal(175, -140).y).toBeGreaterThan(0.98);
+    expect(resolveWorldCollision({ x: 175, y: colY, z: -140 })).toBe(false);
+
+    // North Colosseum entrance gate (175, -168.5) remains passable
+    expect(resolveWorldCollision({ x: 175, y: getGroundHeight(175, -168.5), z: -168.5 })).toBe(false);
+
+    // Crimson Crucible (320, -280) & Sunken Ruins Arena (-290, -290) center floors are open
+    expect(resolveWorldCollision({ x: 320, y: getGroundHeight(320, -280), z: -280 })).toBe(false);
+    expect(resolveWorldCollision({ x: -290, y: getGroundHeight(-290, -290), z: -290 })).toBe(false);
+
+    // Both river bridge crossings stay dry above WATER_LEVEL (-1.6)
+    expect(getGroundHeight(-133, 108)).toBeGreaterThan(WATER_LEVEL + 1.5);
+    expect(getGroundHeight(-208, -208)).toBeGreaterThan(WATER_LEVEL + 1.5);
+  });
 });

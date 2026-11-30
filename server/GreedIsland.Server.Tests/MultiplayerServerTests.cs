@@ -140,6 +140,23 @@ public class MultiplayerServerTests
         // Dead player movement rejected
         snap.IsAlive = false;
         Assert.False(gameState.TryApplyMovement(world, s1, validMove, 1300, out _));
+
+        // Continent-wide coordinates (e.g., Soufrabi / Dorias around (400, 200)) are accepted
+        snap.IsAlive = true;
+        snap.X = 398.0;
+        snap.Z = 198.0;
+        var distantMove = new MovementInputDto
+        {
+            X = 400.0,
+            Y = 4.5,
+            Z = 200.0,
+            Yaw = 0.0,
+            LocomotionState = "Jog",
+            HorizSpeed = 7.5
+        };
+        Assert.True(gameState.TryApplyMovement(world, s1, distantMove, 1400, out var farUpdated));
+        Assert.Equal(400.0, farUpdated!.X);
+        Assert.Equal(12, new DestinationRegistry().GetAllTowns().Length);
     }
 
     [Fact]

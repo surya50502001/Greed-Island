@@ -9,7 +9,7 @@ namespace GreedIsland.Server.Services;
 /// </summary>
 public sealed class GameStateManager
 {
-    private const double IslandMaxRadius = 136.0;
+    private const double IslandMaxRadius = 960.0;
     private const double MaxHorizSpeed = 32.0;
     public const long MinMovementIntervalMs = 30;
 

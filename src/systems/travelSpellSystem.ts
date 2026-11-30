@@ -5,7 +5,7 @@
  * scaled 3D sky trajectories across the 2.5x multi-biome island.
  */
 
-import { BiomeId, LANDMARKS } from '../domain/world/island';
+import { BiomeId, LANDMARKS, LandmarkKind } from '../domain/world/island';
 import {
   SpellTravelCardId,
   SpellTravelEvent,
@@ -15,6 +15,7 @@ import { getGroundHeight } from '../world/terrain';
 export interface TravelLandmark {
   id: string;
   name: string;
+  kind?: LandmarkKind;
   biome: BiomeId;
   subtitle: string;
   x: number;
@@ -30,6 +31,7 @@ export function getAllTravelLandmarks(): TravelLandmark[] {
   return LANDMARKS.map((lm) => ({
     id: lm.id,
     name: lm.name,
+    kind: lm.kind,
     biome: lm.biome,
     subtitle: lm.subtitle,
     x: lm.x,

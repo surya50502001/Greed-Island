@@ -7,6 +7,7 @@ import {
   generateWorldProps,
   getTerrainColor,
   getTerrainHeight,
+  getTerrainSplatWeights,
 } from '../world/terrain';
 import { InstancedGLB, InstanceTransform, sharedWindUniform } from './InstancedGLB';
 import { Landmarks } from './Landmarks';
@@ -33,30 +34,34 @@ const RUIN_COLUMN_URLS = [
 ];
 
 function IslandTerrain() {
-  const [diffMap, norMap, roughMap] = useTexture([
+  const [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff] = useTexture([
     '/textures/grass_diff.jpg',
     '/textures/grass_nor.jpg',
     '/textures/grass_rough.jpg',
+    '/textures/forest_diff.jpg',
+    '/textures/rock_diff.jpg',
+    '/textures/cobble_diff.jpg',
   ]);
 
   useEffect(() => {
-    [diffMap, norMap, roughMap].forEach((tex, idx) => {
+    [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff].forEach((tex, idx) => {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.repeat.set(185, 185);
-      tex.colorSpace = idx === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      tex.colorSpace = idx === 1 || idx === 2 ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       tex.needsUpdate = true;
     });
-  }, [diffMap, norMap, roughMap]);
+  }, [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff]);
 
   const geometry = useMemo(() => {
     const size = Math.ceil(ISLAND_RADIUS * 2.35);
-    const segments = 280;
+    const segments = 360;
     const geo = new THREE.PlaneGeometry(size, size, segments, segments);
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
+    const splats = new Float32Array(pos.count * 4);
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -68,34 +73,64 @@ function IslandTerrain() {
       colors[i * 3] = r;
       colors[i * 3 + 1] = g;
       colors[i * 3 + 2] = b;
+
+      const [wGrass, wForest, wRock, wCobble] = getTerrainSplatWeights(x, z, y);
+      splats[i * 4] = wGrass;
+      splats[i * 4 + 1] = wForest;
+      splats[i * 4 + 2] = wRock;
+      splats[i * 4 + 3] = wCobble;
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aSplat', new THREE.BufferAttribute(splats, 4));
     geo.computeVertexNormals();
     return geo;
   }, []);
 
-  // Multi-octave macro tint shader injection eliminates repetitive texture tiling
+  // 4-texture PBR splatmap + multi-octave macro tint eliminates repetitive grass tiling
   const terrainMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
       map: diffMap,
       normalMap: norMap,
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(0.8, 0.8),
       roughnessMap: roughMap,
-      roughness: 0.9,
+      roughness: 0.88,
       metalness: 0.02,
       vertexColors: true,
     });
-    mat.customProgramCacheKey = () => 'terrain_macro_tint_v1';
+    mat.customProgramCacheKey = () => 'terrain_4tex_splat_v2';
     mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uForestMap = { value: forestDiff };
+      shader.uniforms.uRockMap = { value: rockDiff };
+      shader.uniforms.uCobbleMap = { value: cobbleDiff };
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vWorldPosXZ;')
+        .replace('#include <common>', '#include <common>\nattribute vec4 aSplat;\nvarying vec4 vSplat;\nvarying vec2 vWorldPosXZ;')
         .replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\nvWorldPosXZ = position.xz;'
+          '#include <begin_vertex>\nvSplat = aSplat;\nvWorldPosXZ = position.xz;'
         );
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec2 vWorldPosXZ;')
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform sampler2D uForestMap;
+          uniform sampler2D uRockMap;
+          uniform sampler2D uCobbleMap;
+          varying vec4 vSplat;
+          varying vec2 vWorldPosXZ;`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#ifdef USE_MAP
+            vec2 tileUv = vWorldPosXZ * 0.14;
+            vec4 grassTex = texture2D(map, vMapUv);
+            vec4 forestTex = texture2D(uForestMap, tileUv);
+            vec4 rockTex = texture2D(uRockMap, tileUv * 0.72);
+            vec4 cobbleTex = texture2D(uCobbleMap, tileUv * 1.35);
+            vec4 blendedTex = grassTex * vSplat.x + forestTex * vSplat.y + rockTex * vSplat.z + cobbleTex * vSplat.w;
+            diffuseColor *= blendedTex;
+          #endif`
+        )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
@@ -106,7 +141,7 @@ function IslandTerrain() {
         );
     };
     return mat;
-  }, [diffMap, norMap, roughMap]);
+  }, [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff]);
 
   useEffect(() => {
     return () => {

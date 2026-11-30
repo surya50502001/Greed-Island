@@ -190,24 +190,32 @@ export const MiniMap: React.FC<MiniMapProps> = ({
             strokeWidth={0.8}
           />
 
-          {/* Landmarks */}
+          {/* Landmarks & Combat Arenas */}
           {LANDMARKS.map((lm) => {
             const pt = worldToMapPoint(lm.x, lm.z, size, MINI_ZOOM, sample.x, sample.z);
+            const isArena = lm.kind === 'arena';
             return (
               <g key={lm.name}>
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r={3.2}
-                  fill="#38bdf8"
+                  r={isArena ? 3.8 : 3.2}
+                  fill={isArena ? '#f59e0b' : '#38bdf8'}
                   fillOpacity={0.28}
                 />
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={1.9}
-                  fill="#e2e8f0"
-                />
+                {isArena ? (
+                  <polygon
+                    points={`${pt.x},${pt.y - 2.6} ${pt.x + 2.6},${pt.y} ${pt.x},${pt.y + 2.6} ${pt.x - 2.6},${pt.y}`}
+                    fill="#fbbf24"
+                  />
+                ) : (
+                  <circle
+                    cx={pt.x}
+                    cy={pt.y}
+                    r={1.9}
+                    fill="#e2e8f0"
+                  />
+                )}
               </g>
             );
           })}

@@ -368,11 +368,12 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                     );
                   })()}
 
-                {/* Interactive Multi-Biome Fast-Travel Landmarks (All Unlocked) */}
+                {/* Interactive Multi-Biome Fast-Travel Landmarks & Arenas */}
                 {landmarks.map((lm) => {
                   const pt = worldToMapPoint(lm.x, lm.z, MAP_SIZE, zoom, pan.x, pan.z);
                   const isSel = activeLandmark?.id === lm.id;
-                  const pinCol = BIOME_COLOR[lm.biome] ?? '#eab338';
+                  const isArena = lm.kind === 'arena';
+                  const pinCol = isArena ? '#f97316' : (BIOME_COLOR[lm.biome] ?? '#eab338');
                   return (
                     <g
                       key={lm.id}
@@ -388,14 +389,14 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                       <circle
                         cx={pt.x}
                         cy={pt.y}
-                        r={isSel ? 11 : 7.5}
+                        r={isSel ? 11.5 : isArena ? 8.5 : 7.5}
                         fill={pinCol}
-                        fillOpacity={isSel ? 0.28 : 0.14}
+                        fillOpacity={isSel ? 0.3 : 0.16}
                         stroke={pinCol}
-                        strokeWidth={isSel ? 2 : 1.1}
+                        strokeWidth={isSel ? 2 : isArena ? 1.5 : 1.1}
                       />
                       <polygon
-                        points={`${pt.x},${pt.y - 4.5} ${pt.x + 4.5},${pt.y} ${pt.x},${pt.y + 4.5} ${pt.x - 4.5},${pt.y}`}
+                        points={`${pt.x},${pt.y - (isArena ? 5.5 : 4.5)} ${pt.x + (isArena ? 5.5 : 4.5)},${pt.y} ${pt.x},${pt.y + (isArena ? 5.5 : 4.5)} ${pt.x - (isArena ? 5.5 : 4.5)},${pt.y}`}
                         fill={pinCol}
                         stroke="#0f172a"
                         strokeWidth={1}
@@ -406,9 +407,9 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                         textAnchor="middle"
                         fontSize={9.5}
                         fontWeight="700"
-                        fill={isSel ? '#fef08a' : '#f1f5f9'}
+                        fill={isSel ? '#fef08a' : isArena ? '#fed7aa' : '#f1f5f9'}
                       >
-                        {lm.name}
+                        {isArena ? `⚔ ${lm.name}` : lm.name}
                       </text>
                     </g>
                   );

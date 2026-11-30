@@ -119,6 +119,26 @@ function getCollisionGrid(): Map<number, WorldCollider[]> {
     const s = getScaleScalar(h);
     addObb(h.position[0], h.position[1], h.position[2], 6.9 * s, 2.35 * s, 3.63 * s, h.rotation?.[1] ?? 0);
   }
+  for (const h of arch.house3) {
+    const s = getScaleScalar(h);
+    addObb(h.position[0], h.position[1], h.position[2], 6.6 * s, 2.2 * s, 3.0 * s, h.rotation?.[1] ?? 0);
+  }
+  for (const inn of arch.inn) {
+    const s = getScaleScalar(inn);
+    addObb(inn.position[0], inn.position[1], inn.position[2], 7.8 * s, 2.9 * s, 3.8 * s, inn.rotation?.[1] ?? 0);
+  }
+  for (const bt of arch.bellTower) {
+    const s = getScaleScalar(bt);
+    addObb(bt.position[0], bt.position[1], bt.position[2], 11.5 * s, 1.8 * s, 1.8 * s, bt.rotation?.[1] ?? 0);
+  }
+  for (const bs of arch.blacksmith) {
+    const s = getScaleScalar(bs);
+    addObb(bs.position[0], bs.position[1], bs.position[2], 6.2 * s, 2.3 * s, 2.9 * s, bs.rotation?.[1] ?? 0);
+  }
+  for (const mill of arch.mill) {
+    const s = getScaleScalar(mill);
+    addCyl(mill.position[0], mill.position[1], mill.position[2], 10.2 * s, 2.4 * s);
+  }
   for (const w of arch.wall) {
     const s = getScaleScalar(w);
     addObb(w.position[0], w.position[1], w.position[2], 4.0 * s, 0.67 * s, 2.0 * s, w.rotation?.[1] ?? 0);
@@ -134,6 +154,10 @@ function getCollisionGrid(): Map<number, WorldCollider[]> {
     addCyl(e.position[0] - offset * sinR, e.position[1], e.position[2] - offset * cosR, 6.4 * s, 0.45 * s);
   }
   for (const m of arch.market) {
+    const s = getScaleScalar(m);
+    addObb(m.position[0], m.position[1], m.position[2], 3.2 * s, 1.45 * s, 1.8 * s, m.rotation?.[1] ?? 0);
+  }
+  for (const m of arch.market2) {
     const s = getScaleScalar(m);
     addObb(m.position[0], m.position[1], m.position[2], 3.2 * s, 1.45 * s, 1.8 * s, m.rotation?.[1] ?? 0);
   }

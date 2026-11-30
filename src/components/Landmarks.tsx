@@ -1,42 +1,27 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Sparkles, useGLTF, useTexture } from '@react-three/drei';
+import { Sparkles, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getTerrainHeight } from '../world/terrain';
 import { generateTownArchitecture } from '../world/townLayout';
 import { InstancedGLB, PlacedGLB } from './InstancedGLB';
 
-function TownPlazasAndAnimatedLandmarks() {
+/**
+ * Animated floating relics, atmospheric lighting, and Crystal Peak monoliths.
+ * Strictly obeys the Zero-Primitive rule: zero raw geometric slabs or cylinders.
+ */
+function AnimatedWorldLandmarksAndLights() {
   const antokibaBeaconRef = useRef<THREE.Group>(null);
   const rubicutaRelicRef = useRef<THREE.Group>(null);
   const crystalOrbitRef = useRef<THREE.Group>(null);
 
   const yAntokiba = getTerrainHeight(0, 0);
-  const yMasadora = getTerrainHeight(-320, 260);
   const ySoufrabi = getTerrainHeight(520, 310);
-  const yLimeiro = getTerrainHeight(-480, -340);
   const yPeak = getTerrainHeight(490, -390);
   const yForest = getTerrainHeight(35, 510);
   const yRubicuta = getTerrainHeight(-220, -490);
-  const yCliffs = getTerrainHeight(-560, 120);
-  const yDorias = getTerrainHeight(410, 40);
-
-  const [cobbleDiff, cobbleNor, rockDiff, rockNor] = useTexture([
-    '/textures/cobble_diff.jpg',
-    '/textures/cobble_nor.jpg',
-    '/textures/rock_diff.jpg',
-    '/textures/rock_nor.jpg',
-  ]);
-
-  useEffect(() => {
-    [cobbleDiff, cobbleNor, rockDiff, rockNor].forEach((tex, idx) => {
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(6, 6);
-      tex.colorSpace = idx % 2 === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-      tex.needsUpdate = true;
-    });
-  }, [cobbleDiff, cobbleNor, rockDiff, rockNor]);
+  const yColosseum = getTerrainHeight(175, -140);
+  const yCrucible = getTerrainHeight(320, -280);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -56,19 +41,11 @@ function TownPlazasAndAnimatedLandmarks() {
 
   return (
     <group>
-      {/* Antokiba Central Stepped Cobblestone Dais + Floating Beacon */}
+      {/* Antokiba Central Plaza Floating Arcane Beacon */}
       <group position={[0, yAntokiba, 0]}>
-        <mesh receiveShadow position={[0, 0.22, 0]}>
-          <cylinderGeometry args={[10.8, 11.8, 0.48, 32]} />
-          <meshStandardMaterial map={cobbleDiff} normalMap={cobbleNor} color="#d8d4cb" roughness={0.85} />
-        </mesh>
-        <mesh receiveShadow position={[0, 0.48, 0]}>
-          <cylinderGeometry args={[6.6, 6.9, 0.16, 32]} />
-          <meshStandardMaterial map={cobbleDiff} normalMap={cobbleNor} color="#ebe6dc" roughness={0.78} />
-        </mesh>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.57, 0]}>
-          <ringGeometry args={[4.6, 5.1, 40]} />
-          <meshBasicMaterial color="#38bdf8" transparent opacity={0.85} toneMapped={false} />
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.08, 0]}>
+          <ringGeometry args={[4.6, 5.05, 48]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.78} toneMapped={false} />
         </mesh>
         <group ref={antokibaBeaconRef} position={[0, 5.2, 0]}>
           <PlacedGLB url="/models/landmarks/Crystal4.glb" targetHeight={1.8} />
@@ -77,38 +54,18 @@ function TownPlazasAndAnimatedLandmarks() {
         <Sparkles count={32} scale={[18, 7, 18]} position={[0, 3.2, 0]} size={2.5} speed={0.3} color="#7dd3fc" opacity={0.65} />
       </group>
 
-      {/* Masadora Plaza Dais */}
-      <group position={[-320, yMasadora, 260]}>
-        <mesh receiveShadow position={[0, 0.2, 0]}>
-          <cylinderGeometry args={[11.5, 12.6, 0.4, 32]} />
-          <meshStandardMaterial map={cobbleDiff} normalMap={cobbleNor} color="#dfd8c8" roughness={0.85} />
-        </mesh>
-        <Sparkles count={24} scale={[18, 6, 18]} position={[0, 3, 0]} size={2.3} speed={0.3} color="#fde047" opacity={0.6} />
+      {/* Masadora Bazaar Warm Ambient Sparkles */}
+      <group position={[-320, getTerrainHeight(-320, 260), 260]}>
+        <Sparkles count={24} scale={[20, 6, 20]} position={[0, 3, 0]} size={2.3} speed={0.3} color="#fde047" opacity={0.55} />
       </group>
 
-      {/* Soufrabi Harbor Plaza Dais + Lighthouse Glow */}
+      {/* Soufrabi Harbor Lighthouse Glow */}
       <group position={[520, ySoufrabi, 310]}>
-        <mesh receiveShadow position={[0, 0.19, 0]}>
-          <cylinderGeometry args={[10.5, 11.4, 0.38, 28]} />
-          <meshStandardMaterial map={cobbleDiff} normalMap={cobbleNor} color="#d6d2c7" roughness={0.85} />
-        </mesh>
-        <pointLight position={[14, 10, 12]} color="#fde047" intensity={16} distance={42} />
+        <pointLight position={[15, 11, 13]} color="#fde047" intensity={18} distance={48} />
       </group>
 
-      {/* Limeiro Citadel Courtyard */}
-      <group position={[-480, yLimeiro, -340]}>
-        <mesh receiveShadow position={[0, 0.19, 0]}>
-          <cylinderGeometry args={[12.5, 13.5, 0.38, 24]} />
-          <meshStandardMaterial map={rockDiff} normalMap={rockNor} color="#8e948b" roughness={0.9} />
-        </mesh>
-      </group>
-
-      {/* Rubicuta Ruins Temple Floor & Animated Floating Relic */}
+      {/* Rubicuta Ruins Temple Animated Relic */}
       <group position={[-220, yRubicuta, -490]}>
-        <mesh receiveShadow position={[0, 0.17, 0]}>
-          <cylinderGeometry args={[11.6, 12.5, 0.36, 16]} />
-          <meshStandardMaterial map={rockDiff} normalMap={rockNor} color="#949c8c" roughness={0.92} />
-        </mesh>
         <group ref={rubicutaRelicRef} position={[0, 3.1, 0]}>
           <PlacedGLB url="/models/landmarks/Crystal1.glb" targetHeight={2.0} />
         </group>
@@ -144,29 +101,30 @@ function TownPlazasAndAnimatedLandmarks() {
         <Sparkles count={46} scale={[22, 16, 22]} position={[0, 9, 0]} size={3.1} speed={0.4} color="#67e8f9" opacity={0.78} />
       </group>
 
-      {/* Aiai Forest Shrine Sacred Platform & Ancient Willow */}
+      {/* Aiai Forest Shrine Ancient Willow */}
       <group position={[35, yForest, 510]}>
-        <mesh receiveShadow position={[0, 0.18, 0]}>
-          <cylinderGeometry args={[8.8, 9.5, 0.36, 24]} />
-          <meshStandardMaterial map={cobbleDiff} normalMap={cobbleNor} color="#6c7d6e" roughness={0.9} />
-        </mesh>
-        <PlacedGLB url="/models/nature/Willow_1.glb" position={[0, 0.35, 2.0]} targetHeight={11.0} />
+        <PlacedGLB url="/models/nature/Willow_1.glb" position={[0, 0.1, 2.0]} targetHeight={11.0} />
         <pointLight position={[0, 4.0, 0]} color="#4ef58e" intensity={11} distance={26} />
         <Sparkles count={36} scale={[16, 7, 16]} position={[0, 3.6, 0]} size={2.5} speed={0.3} color="#6ee7b7" opacity={0.75} />
       </group>
 
-      {/* Emerald Cliffs & Dorias Village Ground Pads */}
-      <group position={[-560, yCliffs, 120]}>
-        <mesh receiveShadow position={[0, 0.16, 0]}>
-          <cylinderGeometry args={[8.0, 8.8, 0.32, 24]} />
-          <meshStandardMaterial map={cobbleDiff} normalMap={cobbleNor} color="#cfc8ba" roughness={0.86} />
+      {/* Grand Duel Colosseum Combat Ring Runes & Torchlight */}
+      <group position={[175, yColosseum, -140]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.08, 0]}>
+          <ringGeometry args={[12.5, 13.1, 64]} />
+          <meshBasicMaterial color="#f59e0b" transparent opacity={0.55} toneMapped={false} />
         </mesh>
+        <pointLight position={[0, 6.0, 0]} color="#fbbf24" intensity={14} distance={36} />
       </group>
-      <group position={[410, yDorias, 40]}>
-        <mesh receiveShadow position={[0, 0.16, 0]}>
-          <cylinderGeometry args={[8.4, 9.2, 0.32, 24]} />
-          <meshStandardMaterial map={cobbleDiff} normalMap={cobbleNor} color="#d6cebe" roughness={0.86} />
+
+      {/* Crimson Crucible Volcanic Arena Runes & Embers */}
+      <group position={[320, yCrucible, -280]}>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.08, 0]}>
+          <ringGeometry args={[11.2, 11.8, 64]} />
+          <meshBasicMaterial color="#ef4444" transparent opacity={0.6} toneMapped={false} />
         </mesh>
+        <pointLight position={[0, 5.5, 0]} color="#f97316" intensity={16} distance={38} />
+        <Sparkles count={34} scale={[24, 9, 24]} position={[0, 4, 0]} size={2.6} speed={0.45} color="#fb923c" opacity={0.72} />
       </group>
     </group>
   );
@@ -177,14 +135,21 @@ export function Landmarks() {
 
   return (
     <group>
-      <TownPlazasAndAnimatedLandmarks />
+      <AnimatedWorldLandmarksAndLights />
 
-      {/* GPU-Instanced Continent-Scale Town Architecture (60 FPS across 9 towns) */}
+      {/* GPU-Instanced Continent-Scale Town, Arena & Bridge Architecture */}
       <InstancedGLB url="/models/landmarks/House_1.glb" instances={buckets.house1} targetHeight={6.4} />
       <InstancedGLB url="/models/landmarks/House_2.glb" instances={buckets.house2} targetHeight={6.9} />
+      <InstancedGLB url="/models/landmarks/House_3.glb" instances={buckets.house3} targetHeight={6.6} />
+      <InstancedGLB url="/models/landmarks/Inn.glb" instances={buckets.inn} targetHeight={7.8} />
+      <InstancedGLB url="/models/landmarks/Bell_Tower.glb" instances={buckets.bellTower} targetHeight={11.5} />
+      <InstancedGLB url="/models/landmarks/Blacksmith.glb" instances={buckets.blacksmith} targetHeight={6.2} />
+      <InstancedGLB url="/models/landmarks/Mill.glb" instances={buckets.mill} targetHeight={10.2} />
+      <InstancedGLB url="/models/landmarks/Dock_Wide.glb" instances={buckets.dock} targetHeight={1.6} />
       <InstancedGLB url="/models/landmarks/ModularStoneWall.glb" instances={buckets.wall} targetHeight={4.0} />
       <InstancedGLB url="/models/landmarks/Entrance.glb" instances={buckets.entrance} targetHeight={6.4} />
       <InstancedGLB url="/models/landmarks/MarketStand_1.glb" instances={buckets.market} targetHeight={3.2} />
+      <InstancedGLB url="/models/landmarks/MarketStand_2.glb" instances={buckets.market2} targetHeight={3.2} />
       <InstancedGLB url="/models/landmarks/Gazebo.glb" instances={buckets.gazebo} targetHeight={5.0} />
       <InstancedGLB url="/models/landmarks/Well.glb" instances={buckets.well} targetHeight={2.6} />
       <InstancedGLB url="/models/landmarks/Bonfire_Lit.glb" instances={buckets.bonfire} targetHeight={1.25} />
@@ -208,8 +173,15 @@ export function Landmarks() {
   '/models/landmarks/Gazebo.glb',
   '/models/landmarks/House_1.glb',
   '/models/landmarks/House_2.glb',
+  '/models/landmarks/House_3.glb',
+  '/models/landmarks/Inn.glb',
+  '/models/landmarks/Bell_Tower.glb',
+  '/models/landmarks/Blacksmith.glb',
+  '/models/landmarks/Mill.glb',
+  '/models/landmarks/Dock_Wide.glb',
   '/models/landmarks/Well.glb',
   '/models/landmarks/MarketStand_1.glb',
+  '/models/landmarks/MarketStand_2.glb',
   '/models/landmarks/Path_Straight.glb',
   '/models/landmarks/Fence.glb',
   '/models/landmarks/Bench_1.glb',
