@@ -15,6 +15,3 @@ dist/
 .DS_Store
 Thumbs.db
 .vscode/
-
-# Local third-party VRM character model (non-redistributable VRoid Hub asset)
-public/models/hunter.glb

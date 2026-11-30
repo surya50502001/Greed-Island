@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 
-export const VERCEL_SAFE_CHARACTER_MODEL_URL = '/models/human.glb';
-export const SECONDARY_CHARACTER_MODEL_URL = '/models/adventurer.glb';
+export const VERCEL_SAFE_CHARACTER_MODEL_URL = '/models/hunter.glb';
+export const SECONDARY_CHARACTER_MODEL_URL = '/models/human.glb';
 
 const GUARANTEED_TRACKED_MODELS = new Set<string>([
+  '/models/hunter.glb',
   '/models/adventurer_human.glb',
   '/models/adventurer.glb',
   '/models/human.glb',
