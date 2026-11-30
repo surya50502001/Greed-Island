@@ -46,6 +46,7 @@ function RemotePlayerInner({
   const animCtrlRef = useRef(new CharacterAnimationController());
   const prevHpRef = useRef(initialSnapshot.currentHealth);
   const hitFlashRef = useRef(0);
+  const lastTintModeRef = useRef<number>(-1);
   const rightFingersRef = useRef<
     Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }>
   >([]);
@@ -240,9 +241,13 @@ function RemotePlayerInner({
     if (snap.isInvisible !== isInvisible) setIsInvisible(snap.isInvisible);
 
     // Check if this remote player is currently riding a Spell Travel event
-    const activeTravel = activeTravels.find((ev) =>
-      ev.participantPlayerIds.includes(initialSnapshot.playerId)
-    );
+    let activeTravel = null;
+    for (let i = 0; i < activeTravels.length; i++) {
+      if (activeTravels[i].participantPlayerIds.includes(initialSnapshot.playerId)) {
+        activeTravel = activeTravels[i];
+        break;
+      }
+    }
     if (activeTravel) {
       const idx = activeTravel.participantPlayerIds.indexOf(initialSnapshot.playerId);
       const elapsed = performance.now() - (activeTravel.localStartPerfMs ?? performance.now());
@@ -274,18 +279,22 @@ function RemotePlayerInner({
       hitFlashRef.current = Math.max(0, hitFlashRef.current - dt);
     }
 
-    for (const mat of clonedMats) {
-      if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-        const std = mat as THREE.MeshStandardMaterial;
-        if (hitFlashRef.current > 0) {
-          std.emissive.set('#ef4444');
-          std.emissiveIntensity = 1.1;
-        } else if (/Eye/i.test(std.name)) {
-          std.emissive.set('#38bdf8');
-          std.emissiveIntensity = 0.65;
-        } else {
-          std.emissive.set('#000000');
-          std.emissiveIntensity = 0;
+    const tintMode = hitFlashRef.current > 0 ? 1 : 0;
+    if (tintMode !== lastTintModeRef.current) {
+      lastTintModeRef.current = tintMode;
+      for (const mat of clonedMats) {
+        if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          const std = mat as THREE.MeshStandardMaterial;
+          if (tintMode === 1) {
+            std.emissive.setHex(0xef4444);
+            std.emissiveIntensity = 1.1;
+          } else if (/Eye/i.test(std.name)) {
+            std.emissive.setHex(0x38bdf8);
+            std.emissiveIntensity = 0.65;
+          } else {
+            std.emissive.setHex(0x000000);
+            std.emissiveIntensity = 0;
+          }
         }
       }
     }

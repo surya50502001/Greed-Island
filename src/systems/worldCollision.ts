@@ -1,5 +1,11 @@
-import { getTerrainHeight, generateWorldProps } from '../world/terrain';
-import { generateTownArchitecture, TownInstanceTransform } from '../world/townLayout';
+import {
+  FALLEN_LOG_WORLD_SCALE,
+  ROCK_WORLD_SCALE,
+  TREE_WORLD_SCALE,
+  getCachedWorldProps,
+  getTerrainHeight,
+} from '../world/terrain';
+import { TownInstanceTransform, getCachedTownArchitecture } from '../world/townLayout';
 
 interface CylinderCollider {
   kind: 'cyl';
@@ -109,7 +115,7 @@ function getCollisionGrid(): Map<number, WorldCollider[]> {
   };
 
   // 1. Town architecture from shared townLayout.ts
-  const arch = generateTownArchitecture();
+  const arch = getCachedTownArchitecture();
 
   for (const h of arch.house1) {
     const s = getScaleScalar(h);
@@ -210,14 +216,42 @@ function getCollisionGrid(): Map<number, WorldCollider[]> {
     const s = getScaleScalar(r);
     addCyl(r.position[0], r.position[1], r.position[2], 1.45 * s, 0.9 * s);
   }
+  for (const b of arch.bonfire) {
+    const s = getScaleScalar(b);
+    addCyl(b.position[0], b.position[1], b.position[2], 1.25 * s, 0.65 * s);
+  }
+  for (const gz of arch.gazebo) {
+    const s = getScaleScalar(gz);
+    // Register corner support posts rather than center floor so players can walk inside gazebos
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2 + (gz.rotation?.[1] ?? 0) + Math.PI / 4;
+      addCyl(
+        gz.position[0] + Math.cos(a) * 2.1 * s,
+        gz.position[1],
+        gz.position[2] + Math.sin(a) * 2.1 * s,
+        4.6 * s,
+        0.32 * s
+      );
+    }
+  }
 
-  // 2. Forest trunks, rocks & ancient ruins across the continent
-  const props = generateWorldProps();
+  // 2. Forest trunks, rocks, fallen logs/stumps & ancient ruins across the continent
+  const props = getCachedWorldProps();
   for (const t of props.trees) {
-    addCyl(t.x, t.y - 0.1, t.z, 6.2 * t.scale, 0.45 * t.scale);
+    const s = t.scale * TREE_WORLD_SCALE;
+    addCyl(t.x, t.y - 0.1, t.z, 6.2 * s, 0.45 * s);
   }
   for (const r of props.rocks) {
-    addCyl(r.x, r.y - 0.1, r.z, 1.75 * r.scale, 1.0 * r.scale);
+    const s = r.scale * ROCK_WORLD_SCALE;
+    addCyl(r.x, r.y - 0.1, r.z, 1.75 * s, 1.0 * s);
+  }
+  for (const log of props.fallenLogs) {
+    const s = log.scale * FALLEN_LOG_WORLD_SCALE;
+    if (log.variant === 1) {
+      addCyl(log.x, log.y - 0.1, log.z, 1.2 * s, 0.55 * s);
+    } else {
+      addObb(log.x, log.y - 0.1, log.z, 0.95 * s, 0.5 * s, 1.25 * s, log.rotation);
+    }
   }
   for (const c of props.ruinColumns) {
     addCyl(c.x, c.y - 0.1, c.z, 4.0 * c.scale, 0.6 * c.scale);

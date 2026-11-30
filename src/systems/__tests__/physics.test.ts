@@ -4,8 +4,11 @@ import { WATER_LEVEL } from '../../domain/world/island';
 import {
   BRIDGE_CROSSINGS,
   HAMLET_PADS,
+  ROCK_WORLD_SCALE,
+  TREE_WORLD_SCALE,
   generateWorldProps,
   getGroundHeight,
+  getTerrainHeight,
   getTerrainNormal,
 } from '../../world/terrain';
 import {
@@ -132,12 +135,36 @@ describe('Real-world physics simulation', () => {
     expect(resolveWorldCollision({ x: 320, y: getGroundHeight(320, -280), z: -280 })).toBe(false);
     expect(resolveWorldCollision({ x: -290, y: getGroundHeight(-290, -290), z: -290 })).toBe(false);
 
-    // All 3 river bridge crossings stay dry above WATER_LEVEL (-1.6) with unobstructed center lanes
+    // All 3 river bridge crossings keep terrain pad dry while elevating walkable bridge deck
     for (const br of BRIDGE_CROSSINGS) {
-      const by = getGroundHeight(br.x, br.z);
-      expect(by).toBeGreaterThan(WATER_LEVEL + 1.5);
-      expect(resolveWorldCollision({ x: br.x, y: by, z: br.z })).toBe(false);
+      const padY = getTerrainHeight(br.x, br.z);
+      const deckY = getGroundHeight(br.x, br.z);
+      expect(padY).toBeGreaterThanOrEqual(2.19);
+      expect(deckY).toBeCloseTo(padY + 0.66, 2);
+      expect(deckY).toBeGreaterThan(WATER_LEVEL + 1.5);
+      expect(resolveWorldCollision({ x: br.x, y: deckY, z: br.z })).toBe(false);
     }
+
+    // Tree and rock colliders match World.tsx 1.45x / 1.2x scale multipliers
+    const props = generateWorldProps();
+    const firstTree = props.trees[0];
+    const treeEdgeOffset = 0.45 * firstTree.scale * TREE_WORLD_SCALE + 0.1;
+    expect(
+      resolveWorldCollision({
+        x: firstTree.x + treeEdgeOffset,
+        y: firstTree.y + 0.5,
+        z: firstTree.z,
+      })
+    ).toBe(true);
+    const firstRock = props.rocks[0];
+    const rockEdgeOffset = 1.0 * firstRock.scale * ROCK_WORLD_SCALE + 0.1;
+    expect(
+      resolveWorldCollision({
+        x: firstRock.x + rockEdgeOffset,
+        y: firstRock.y + 0.2,
+        z: firstRock.z,
+      })
+    ).toBe(true);
 
     // Bridge side rails block walking off the bridge edge
     const arch = generateTownArchitecture();
@@ -154,7 +181,6 @@ describe('Real-world physics simulation', () => {
     }
 
     // Dense 960m continent scatters 10,000+ GPU-instanced nature props
-    const props = generateWorldProps();
     const totalFlora =
       props.trees.length +
       props.bushes.length +

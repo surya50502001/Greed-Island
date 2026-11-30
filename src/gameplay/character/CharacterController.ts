@@ -103,6 +103,16 @@ export class CharacterController {
   private readonly rightVec = new THREE.Vector3();
   private readonly moveDir = new THREE.Vector3();
   private readonly normalVec = { x: 0, y: 1, z: 0 };
+  private readonly inputState: CharacterInputState = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    sprint: false,
+    jump: false,
+    descend: false,
+    block: false,
+  };
   private readonly stepResult: CharacterStepResult = {
     state: 'Idle',
     horizSpeed: 0,
@@ -335,28 +345,27 @@ export class CharacterController {
   }
 
   private readInputs(isGrimoireOpen: boolean): CharacterInputState {
+    const out = this.inputState;
     if (isGrimoireOpen || this.isDead) {
-      return {
-        forward: false,
-        backward: false,
-        left: false,
-        right: false,
-        sprint: false,
-        jump: false,
-        descend: false,
-        block: false,
-      };
+      out.forward = false;
+      out.backward = false;
+      out.left = false;
+      out.right = false;
+      out.sprint = false;
+      out.jump = false;
+      out.descend = false;
+      out.block = false;
+      return out;
     }
-    return {
-      forward: Boolean(this.keys['KeyW'] || this.keys['ArrowUp']) || this.touchMoveY > 0.2,
-      backward: Boolean(this.keys['KeyS'] || this.keys['ArrowDown']) || this.touchMoveY < -0.2,
-      left: Boolean(this.keys['KeyA'] || this.keys['ArrowLeft']) || this.touchMoveX < -0.2,
-      right: Boolean(this.keys['KeyD'] || this.keys['ArrowRight']) || this.touchMoveX > 0.2,
-      sprint: Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight']) || this.touchSprint,
-      jump: Boolean(this.keys['Space']) || this.touchJump,
-      descend: Boolean(this.keys['KeyC']) || this.touchDescend,
-      block: Boolean(this.keys['KeyF']) || this.touchBlock,
-    };
+    out.forward = Boolean(this.keys['KeyW'] || this.keys['ArrowUp']) || this.touchMoveY > 0.2;
+    out.backward = Boolean(this.keys['KeyS'] || this.keys['ArrowDown']) || this.touchMoveY < -0.2;
+    out.left = Boolean(this.keys['KeyA'] || this.keys['ArrowLeft']) || this.touchMoveX < -0.2;
+    out.right = Boolean(this.keys['KeyD'] || this.keys['ArrowRight']) || this.touchMoveX > 0.2;
+    out.sprint = Boolean(this.keys['ShiftLeft'] || this.keys['ShiftRight']) || this.touchSprint;
+    out.jump = Boolean(this.keys['Space']) || this.touchJump;
+    out.descend = Boolean(this.keys['KeyC']) || this.touchDescend;
+    out.block = Boolean(this.keys['KeyF']) || this.touchBlock;
+    return out;
   }
 
   public update(

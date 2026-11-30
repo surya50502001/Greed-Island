@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { CharacterLocomotionState, resolveClipForState } from './CharacterStates';
+import {
+  CharacterLocomotionState,
+  ClipResolution,
+  resolveClipForState,
+} from './CharacterStates';
 
 export class CharacterAnimationController {
   private currentState: CharacterLocomotionState | null = null;
@@ -11,6 +15,11 @@ export class CharacterAnimationController {
 
   private boundMixer: THREE.AnimationMixer | null = null;
   private onOneShotFinishedCb: ((state: CharacterLocomotionState) => void) | null = null;
+
+  private cachedActionsRef: Record<string, THREE.AnimationAction | null> | null = null;
+  private cachedActiveCount = -1;
+  private cachedAvailableClips: string[] = [];
+  private readonly resolvedClipCache = new Map<CharacterLocomotionState, ClipResolution>();
 
   private readonly handleMixerFinished = (event: { action: THREE.AnimationAction }) => {
     if (
@@ -54,10 +63,27 @@ export class CharacterAnimationController {
     horizSpeed: number,
     actions: Record<string, THREE.AnimationAction | null>
   ): void {
-    const available = Object.keys(actions).filter((k) => Boolean(actions[k]));
-    if (available.length === 0) return;
+    let activeCount = 0;
+    for (const k in actions) {
+      if (actions[k]) activeCount++;
+    }
+    if (activeCount === 0) return;
 
-    const resolved = resolveClipForState(state, available);
+    if (this.cachedActionsRef !== actions || this.cachedActiveCount !== activeCount) {
+      this.cachedActionsRef = actions;
+      this.cachedActiveCount = activeCount;
+      this.cachedAvailableClips.length = 0;
+      for (const k in actions) {
+        if (actions[k]) this.cachedAvailableClips.push(k);
+      }
+      this.resolvedClipCache.clear();
+    }
+
+    let resolved = this.resolvedClipCache.get(state);
+    if (!resolved) {
+      resolved = resolveClipForState(state, this.cachedAvailableClips);
+      this.resolvedClipCache.set(state, resolved);
+    }
     if (!resolved.clipName) return;
     const nextAction = actions[resolved.clipName];
     if (!nextAction) return;
@@ -164,5 +190,9 @@ export class CharacterAnimationController {
     this.currentClipName = null;
     this.currentReverse = false;
     this.currentIsOneShot = false;
+    this.cachedActionsRef = null;
+    this.cachedActiveCount = -1;
+    this.cachedAvailableClips.length = 0;
+    this.resolvedClipCache.clear();
   }
 }

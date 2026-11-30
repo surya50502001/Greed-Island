@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { Sparkles, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getTerrainHeight } from '../world/terrain';
-import { generateTownArchitecture } from '../world/townLayout';
+import { getCachedTownArchitecture } from '../world/townLayout';
 import { InstancedGLB, PlacedGLB } from './InstancedGLB';
 
 /**
@@ -131,46 +131,46 @@ function AnimatedWorldLandmarksAndLights() {
 }
 
 export function Landmarks() {
-  const buckets = useMemo(() => generateTownArchitecture(), []);
+  const buckets = useMemo(() => getCachedTownArchitecture(), []);
 
   return (
     <group>
       <AnimatedWorldLandmarksAndLights />
 
-      {/* GPU-Instanced Continent-Scale Town, Arena & Bridge Architecture */}
-      <InstancedGLB url="/models/landmarks/House_1.glb" instances={buckets.house1} targetHeight={6.4} />
-      <InstancedGLB url="/models/landmarks/House_2.glb" instances={buckets.house2} targetHeight={6.9} />
-      <InstancedGLB url="/models/landmarks/House_3.glb" instances={buckets.house3} targetHeight={6.6} />
-      <InstancedGLB url="/models/landmarks/House_4.glb" instances={buckets.house4} targetHeight={3.6} />
-      <InstancedGLB url="/models/landmarks/Inn.glb" instances={buckets.inn} targetHeight={7.8} />
-      <InstancedGLB url="/models/landmarks/Bell_Tower.glb" instances={buckets.bellTower} targetHeight={11.5} />
-      <InstancedGLB url="/models/landmarks/Blacksmith.glb" instances={buckets.blacksmith} targetHeight={6.2} />
-      <InstancedGLB url="/models/landmarks/Mill.glb" instances={buckets.mill} targetHeight={10.2} />
-      <InstancedGLB url="/models/landmarks/Sawmill.glb" instances={buckets.sawmill} targetHeight={6.6} />
-      <InstancedGLB url="/models/landmarks/WatchTowerWRoof.glb" instances={buckets.watchTower} targetHeight={11.0} />
-      <InstancedGLB url="/models/landmarks/LargeSquareTower.glb" instances={buckets.squareTower} targetHeight={13.0} />
-      <InstancedGLB url="/models/landmarks/Dock_Wide.glb" instances={buckets.dock} targetHeight={1.6} />
-      <InstancedGLB url="/models/landmarks/Dock_Long.glb" instances={buckets.dockLong} targetHeight={3.2} />
-      <InstancedGLB url="/models/landmarks/Bridge.glb" instances={buckets.bridge} targetHeight={4.2} />
-      <InstancedGLB url="/models/landmarks/ModularStoneWall.glb" instances={buckets.wall} targetHeight={4.0} />
-      <InstancedGLB url="/models/landmarks/Entrance.glb" instances={buckets.entrance} targetHeight={6.4} />
-      <InstancedGLB url="/models/landmarks/MarketStand_1.glb" instances={buckets.market} targetHeight={3.2} />
-      <InstancedGLB url="/models/landmarks/MarketStand_2.glb" instances={buckets.market2} targetHeight={3.2} />
-      <InstancedGLB url="/models/landmarks/Gazebo.glb" instances={buckets.gazebo} targetHeight={5.0} />
-      <InstancedGLB url="/models/landmarks/Well.glb" instances={buckets.well} targetHeight={2.6} />
-      <InstancedGLB url="/models/landmarks/Bonfire_Lit.glb" instances={buckets.bonfire} targetHeight={1.25} />
-      <InstancedGLB url="/models/landmarks/Bench_1.glb" instances={buckets.bench} targetHeight={0.9} />
-      <InstancedGLB url="/models/landmarks/Fence.glb" instances={buckets.fence} targetHeight={1.2} />
-      <InstancedGLB url="/models/landmarks/Path_Straight.glb" instances={buckets.path} targetHeight={0.25} />
-      <InstancedGLB url="/models/landmarks/Candelabrum_tall.glb" instances={buckets.candelabrum} targetHeight={2.2} />
-      <InstancedGLB url="/models/landmarks/Column.glb" instances={buckets.column} targetHeight={4.3} />
-      <InstancedGLB url="/models/landmarks/Column_Broken.glb" instances={buckets.columnBroken} targetHeight={3.6} />
-      <InstancedGLB url="/models/landmarks/Column_Broken2.glb" instances={buckets.columnBroken2} targetHeight={2.9} />
-      <InstancedGLB url="/models/landmarks/Crystal2.glb" instances={buckets.crystal2} targetHeight={0.95} />
-      <InstancedGLB url="/models/nature/Rock_Moss_1.glb" instances={buckets.rockMoss1} targetHeight={1.55} />
-      <InstancedGLB url="/models/nature/Rock_Moss_3.glb" instances={buckets.rockMoss3} targetHeight={1.45} />
-      <InstancedGLB url="/models/nature/BushBerries_1.glb" instances={buckets.bushBerries} targetHeight={1.45} />
-      <InstancedGLB url="/models/nature/Flowers.glb" instances={buckets.flowers} targetHeight={0.68} castShadow={false} />
+      {/* GPU-Instanced Continent-Scale Town, Arena & Bridge Architecture (spatially chunked) */}
+      <InstancedGLB url="/models/landmarks/House_1.glb" instances={buckets.house1} targetHeight={6.4} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/House_2.glb" instances={buckets.house2} targetHeight={6.9} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/House_3.glb" instances={buckets.house3} targetHeight={6.6} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/House_4.glb" instances={buckets.house4} targetHeight={3.6} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Inn.glb" instances={buckets.inn} targetHeight={7.8} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Bell_Tower.glb" instances={buckets.bellTower} targetHeight={11.5} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Blacksmith.glb" instances={buckets.blacksmith} targetHeight={6.2} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Mill.glb" instances={buckets.mill} targetHeight={10.2} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Sawmill.glb" instances={buckets.sawmill} targetHeight={6.6} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/WatchTowerWRoof.glb" instances={buckets.watchTower} targetHeight={11.0} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/LargeSquareTower.glb" instances={buckets.squareTower} targetHeight={13.0} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Dock_Wide.glb" instances={buckets.dock} targetHeight={1.6} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Dock_Long.glb" instances={buckets.dockLong} targetHeight={3.2} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Bridge.glb" instances={buckets.bridge} targetHeight={4.2} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/ModularStoneWall.glb" instances={buckets.wall} targetHeight={4.0} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Entrance.glb" instances={buckets.entrance} targetHeight={6.4} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/MarketStand_1.glb" instances={buckets.market} targetHeight={3.2} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/MarketStand_2.glb" instances={buckets.market2} targetHeight={3.2} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Gazebo.glb" instances={buckets.gazebo} targetHeight={5.0} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Well.glb" instances={buckets.well} targetHeight={2.6} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Bonfire_Lit.glb" instances={buckets.bonfire} targetHeight={1.25} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/landmarks/Bench_1.glb" instances={buckets.bench} targetHeight={0.9} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/landmarks/Fence.glb" instances={buckets.fence} targetHeight={1.2} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/landmarks/Path_Straight.glb" instances={buckets.path} targetHeight={0.25} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/landmarks/Candelabrum_tall.glb" instances={buckets.candelabrum} targetHeight={2.2} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/landmarks/Column.glb" instances={buckets.column} targetHeight={4.3} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Column_Broken.glb" instances={buckets.columnBroken} targetHeight={3.6} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Column_Broken2.glb" instances={buckets.columnBroken2} targetHeight={2.9} chunkSize={240} />
+      <InstancedGLB url="/models/landmarks/Crystal2.glb" instances={buckets.crystal2} targetHeight={0.95} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/nature/Rock_Moss_1.glb" instances={buckets.rockMoss1} targetHeight={1.55} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/nature/Rock_Moss_3.glb" instances={buckets.rockMoss3} targetHeight={1.45} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/nature/BushBerries_1.glb" instances={buckets.bushBerries} targetHeight={1.45} chunkSize={240} castShadow={false} />
+      <InstancedGLB url="/models/nature/Flowers.glb" instances={buckets.flowers} targetHeight={0.68} chunkSize={240} castShadow={false} />
     </group>
   );
 }

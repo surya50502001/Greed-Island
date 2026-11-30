@@ -573,3 +573,13 @@ export function generateTownArchitecture(): Record<TownBucketKey, TownInstanceTr
 
   return b;
 }
+
+let cachedTownArchitecture: Record<TownBucketKey, TownInstanceTransform[]> | null = null;
+
+/** Returns the shared deterministic town architecture layout for both rendering and collision. */
+export function getCachedTownArchitecture(): Record<TownBucketKey, TownInstanceTransform[]> {
+  if (!cachedTownArchitecture) {
+    cachedTownArchitecture = generateTownArchitecture();
+  }
+  return cachedTownArchitecture;
+}

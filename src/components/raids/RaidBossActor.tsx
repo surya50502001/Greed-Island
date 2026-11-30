@@ -36,6 +36,7 @@ export function RaidBossActor({
   const beaconRef = useRef<THREE.Mesh>(null);
   const currentClipRef = useRef<string | null>(null);
   const smoothYawRef = useRef(0);
+  const lastEmissiveModeRef = useRef<number>(-1);
 
   const targetsRef = useRef<BossTarget[]>([
     { id: 'local-player', position: { x: 0, y: 0, z: 0 }, isDead: false, isInvisible: false },
@@ -172,17 +173,22 @@ export function RaidBossActor({
       actions[currentClipRef.current]!.timeScale = timeScale;
     }
 
-    // Hit flash, Arcane Shield, & Exposed Weak Point Crest
-    for (const mat of matList) {
-      if (boss.hitFlash > 0) {
-        mat.emissive.set('#f43f5e');
-        mat.emissiveIntensity = 1.3;
-      } else if (boss.weakPointExposed) {
-        mat.emissive.set('#f59e0b');
-        mat.emissiveIntensity = 0.45;
-      } else {
-        mat.emissive.set('#3b0764');
-        mat.emissiveIntensity = boss.phase >= 2 ? 0.35 : 0.15;
+    // Hit flash, Arcane Shield, & Exposed Weak Point Crest (avoid redundant per-frame hex parsing)
+    const emissiveMode =
+      boss.hitFlash > 0 ? 3 : boss.weakPointExposed ? 2 : boss.phase >= 2 ? 1 : 0;
+    if (emissiveMode !== lastEmissiveModeRef.current) {
+      lastEmissiveModeRef.current = emissiveMode;
+      for (const mat of matList) {
+        if (emissiveMode === 3) {
+          mat.emissive.setHex(0xf43f5e);
+          mat.emissiveIntensity = 1.3;
+        } else if (emissiveMode === 2) {
+          mat.emissive.setHex(0xf59e0b);
+          mat.emissiveIntensity = 0.45;
+        } else {
+          mat.emissive.setHex(0x3b0764);
+          mat.emissiveIntensity = emissiveMode === 1 ? 0.35 : 0.15;
+        }
       }
     }
 

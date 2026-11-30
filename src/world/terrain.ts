@@ -290,10 +290,41 @@ export function getTerrainHeight(x: number, z: number): number {
 }
 
 /**
- * Returns the smoothly sculpted walkable ground height at world (x, z).
+ * Returns the smoothly sculpted walkable ground height at world (x, z),
+ * including smooth deck ramps across all three authored river bridges.
  */
+export function getBridgeWalkableHeight(x: number, z: number, terrainY: number): number {
+  let y = terrainY;
+  for (const br of BRIDGE_CROSSINGS) {
+    const dx = x - br.x;
+    const dz = z - br.z;
+    if (dx * dx + dz * dz > 22 * 22) continue;
+
+    const roadYaw = Math.atan2(br.dx, br.dz);
+    const fwdX = Math.sin(roadYaw);
+    const fwdZ = Math.cos(roadYaw);
+    const perpX = Math.cos(roadYaw);
+    const perpZ = -Math.sin(roadYaw);
+
+    const along = Math.abs(dx * fwdX + dz * fwdZ);
+    const perp = Math.abs(dx * perpX + dz * perpZ);
+    if (along > 18.0 || perp > 4.3) continue;
+
+    const alongMask = 1 - smoothstep(13.2, 17.8, along);
+    const perpMask = 1 - smoothstep(3.35, 4.25, perp);
+    const deckMask = alongMask * perpMask;
+    if (deckMask > 0.001) {
+      const deckY = terrainY + 0.66;
+      const blended = terrainY + (deckY - terrainY) * deckMask;
+      if (blended > y) y = blended;
+    }
+  }
+  return y;
+}
+
 export function getGroundHeight(x: number, z: number): number {
-  return getTerrainHeight(x, z);
+  const terrainY = getTerrainHeight(x, z);
+  return getBridgeWalkableHeight(x, z, terrainY);
 }
 
 /**
@@ -348,50 +379,40 @@ function fbmTint(x: number, z: number): number {
   );
 }
 
-/**
- * Returns normalized 4-channel PBR texture splat weights [grass, forest, rock, cobble]
- * for GLSL multi-texture blending across terrain vertices.
- */
-export function getTerrainSplatWeights(
+function computeTerrainSurfaceAttributes(
   x: number,
   z: number,
-  y: number
-): [number, number, number, number] {
-  const forestDist = Math.hypot(x - 35, z - 510);
-  const forestW = (1 - smoothstep(45, 250, forestDist)) * 0.88;
+  y: number,
+  slope: number
+): { color: [number, number, number]; splat: [number, number, number, number] } {
+  const n = fbmTint(x, z) * 0.085;
+  const roadDist = getMinRoadDistance(x, z);
+  const roadWidth = 6.5 + Math.sin(x * 0.04 + z * 0.04) * 1.4;
+  const roadProx = 1 - smoothstep(2.4, roadWidth, roadDist);
+  const plazaProx = getPlazaProximity(x, z);
 
-  const hDx = getTerrainHeight(x + 3.0, z) - y;
-  const hDz = getTerrainHeight(x, z + 3.0) - y;
-  const slope = Math.hypot(hDx, hDz) * 0.34;
+  // Splat weights [grass, forest, rock, cobble]
+  const forestDist = Math.hypot(x - 35, z - 510);
+  const forestBlend = 1 - smoothstep(45, 250, forestDist);
+  const forestW = forestBlend * 0.88;
+
   const volDist = Math.hypot(x - 490, z + 390);
   const volW = 1 - smoothstep(55, 250, volDist);
   const altRockW = smoothstep(22.0, 38.0, y);
   const slopeRockW = smoothstep(0.24, 0.54, slope);
   const rockW = Math.min(1, Math.max(slopeRockW, altRockW * 0.85, volW * 0.72));
 
-  const roadW = getRoadProximity(x, z) * smoothstep(-0.3, 1.4, y);
-  const plazaW = getPlazaProximity(x, z);
-  const cobbleW = Math.min(1, Math.max(roadW * 0.85, plazaW * 0.92));
+  const roadW = roadProx * smoothstep(-0.3, 1.4, y);
+  const cobbleW = Math.min(1, Math.max(roadW * 0.85, plazaProx * 0.92));
 
   const wCobble = cobbleW;
   const wRock = rockW * (1 - wCobble * 0.7);
   const wForest = forestW * (1 - wCobble) * (1 - wRock * 0.8);
   const wGrass = Math.max(0.05, 1 - wCobble - wRock - wForest);
   const sum = wGrass + wForest + wRock + wCobble;
-  return [wGrass / sum, wForest / sum, wRock / sum, wCobble / sum];
-}
 
-/**
- * Multi-octave biome, trade-road, plaza cobble, steep-cliff rock, volcanic crag,
- * and coastal sand vertex tinting across the expanded continent.
- */
-export function getTerrainColor(x: number, z: number, y: number): [number, number, number] {
-  const n = fbmTint(x, z) * 0.085;
-
+  // Vertex tint RGB
   let col: [number, number, number] = [0.58 + n, 0.87 + n * 0.7, 0.42 + n * 0.5];
-
-  const forestDist = Math.hypot(x - 35, z - 510);
-  const forestBlend = 1 - smoothstep(45, 250, forestDist);
   col = mixColor(col, [0.36 + n, 0.68 + n * 0.6, 0.41], forestBlend);
 
   const ruinsDist = Math.min(
@@ -402,19 +423,13 @@ export function getTerrainColor(x: number, z: number, y: number): [number, numbe
   const ruinsBiome = 1 - smoothstep(45, 240, ruinsDist);
   col = mixColor(col, [0.56 + n, 0.72 + n * 0.5, 0.47], ruinsBiome * 0.74);
 
-  const volDist = Math.hypot(x - 490, z + 390);
   const volBiome = 1 - smoothstep(55, 260, volDist);
   col = mixColor(col, [0.43 + n * 0.5, 0.38 + n * 0.3, 0.36], volBiome * 0.85);
 
-  const roadBlend = getRoadProximity(x, z) * smoothstep(-0.2, 1.4, y);
+  const roadBlend = roadProx * smoothstep(-0.2, 1.4, y);
   col = mixColor(col, [0.84 + n * 0.4, 0.78 + n * 0.35, 0.66 + n * 0.3], roadBlend * 0.82);
+  col = mixColor(col, [0.88, 0.85, 0.78], plazaProx * 0.78);
 
-  const townPadBlend = getPlazaProximity(x, z);
-  col = mixColor(col, [0.88, 0.85, 0.78], townPadBlend * 0.78);
-
-  const hDx = getTerrainHeight(x + 3.0, z) - y;
-  const hDz = getTerrainHeight(x, z + 3.0) - y;
-  const slope = Math.hypot(hDx, hDz) * 0.34;
   const cliffRockBlend = smoothstep(0.28, 0.62, slope);
   const cliffCol: [number, number, number] =
     volBiome > 0.35 ? [0.42, 0.40, 0.44] : [0.64, 0.62, 0.59];
@@ -428,7 +443,48 @@ export function getTerrainColor(x: number, z: number, y: number): [number, numbe
   const sandBlend = 1 - smoothstep(-1.2, 0.95, y + n * 5.0);
   col = mixColor(col, [0.93, 0.87, 0.68], sandBlend);
 
-  return col;
+  return {
+    color: col,
+    splat: [wGrass / sum, wForest / sum, wRock / sum, wCobble / sum],
+  };
+}
+
+/**
+ * Fast vertex-attribute helper sharing slope & road-distance checks for terrain mesh generation.
+ */
+export function getTerrainSurfaceAttributes(
+  x: number,
+  z: number,
+  y: number,
+  precomputedSlope?: number
+): { color: [number, number, number]; splat: [number, number, number, number] } {
+  let slope = precomputedSlope;
+  if (slope === undefined) {
+    const hDx = getTerrainHeight(x + 3.0, z) - y;
+    const hDz = getTerrainHeight(x, z + 3.0) - y;
+    slope = Math.hypot(hDx, hDz) * 0.34;
+  }
+  return computeTerrainSurfaceAttributes(x, z, y, slope);
+}
+
+/**
+ * Returns normalized 4-channel PBR texture splat weights [grass, forest, rock, cobble]
+ * for GLSL multi-texture blending across terrain vertices.
+ */
+export function getTerrainSplatWeights(
+  x: number,
+  z: number,
+  y: number
+): [number, number, number, number] {
+  return getTerrainSurfaceAttributes(x, z, y).splat;
+}
+
+/**
+ * Multi-octave biome, trade-road, plaza cobble, steep-cliff rock, volcanic crag,
+ * and coastal sand vertex tinting across the expanded continent.
+ */
+export function getTerrainColor(x: number, z: number, y: number): [number, number, number] {
+  return getTerrainSurfaceAttributes(x, z, y).color;
 }
 
 export function isNearLandmark(x: number, z: number, extraPadding = 8): boolean {
@@ -453,6 +509,10 @@ export function isOnRoadOrBridge(x: number, z: number, padding = 4.5): boolean {
   return false;
 }
 
+export const TREE_WORLD_SCALE = 1.45;
+export const ROCK_WORLD_SCALE = 1.2;
+export const FALLEN_LOG_WORLD_SCALE = 1.2;
+
 export interface PropPlacement {
   x: number;
   y: number;
@@ -471,6 +531,16 @@ export interface WorldPropsData {
   fallenLogs: PropPlacement[];
   rocks: PropPlacement[];
   ruinColumns: PropPlacement[];
+}
+
+let cachedWorldProps: WorldPropsData | null = null;
+
+/** Returns the shared deterministic continent props without rebuilding arrays across systems. */
+export function getCachedWorldProps(): WorldPropsData {
+  if (!cachedWorldProps) {
+    cachedWorldProps = generateWorldProps();
+  }
+  return cachedWorldProps;
 }
 
 export function generateWorldProps(): WorldPropsData {

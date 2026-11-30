@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 
@@ -27,6 +28,10 @@ interface InstancedGLBProps {
   targetHeight?: number;
   /** Optional GPU vertex wind-sway (trees, grass, flowers, bushes) */
   windSway?: WindSwayConfig;
+  /** World-space spatial chunk size in meters for tight per-chunk frustum/shadow culling (0 disables). */
+  chunkSize?: number;
+  /** Optional horizontal distance culling radius (meters from camera) for small ground clutter. */
+  maxDistance?: number;
 }
 
 interface ExtractedPart {
@@ -35,6 +40,15 @@ interface ExtractedPart {
   localMatrix: THREE.Matrix4;
   ownsClonedMaterial: boolean;
 }
+
+interface InstanceChunk {
+  key: string;
+  items: InstanceTransform[];
+}
+
+const _dummyObj = new THREE.Object3D();
+const _worldM = new THREE.Matrix4();
+const _offsetM = new THREE.Matrix4();
 
 function applyWindSwayToMaterial(
   baseMat: THREE.Material,
@@ -71,9 +85,118 @@ function applyWindSwayToMaterial(
   return cloned;
 }
 
+function InstancedChunkMesh({
+  parts,
+  items,
+  baseOffsetY,
+  baseNormScale,
+  castShadow,
+  receiveShadow,
+  spherePadding,
+  maxDistance,
+}: {
+  parts: ExtractedPart[];
+  items: InstanceTransform[];
+  baseOffsetY: number;
+  baseNormScale: number;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  spherePadding: number;
+  maxDistance: number;
+}) {
+  const groupRef = useRef<THREE.Group>(null);
+  const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const boundsRef = useRef<{ cx: number; cz: number; cullRadiusSq: number }>({
+    cx: 0,
+    cz: 0,
+    cullRadiusSq: Infinity,
+  });
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    _offsetM.makeTranslation(0, baseOffsetY, 0);
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < items.length; i++) {
+      const p = items[i].position;
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[2] < minZ) minZ = p[2];
+      if (p[2] > maxZ) maxZ = p[2];
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const halfDiag = Math.hypot((maxX - minX) * 0.5, (maxZ - minZ) * 0.5);
+    const maxDist = maxDistance > 0 ? maxDistance + halfDiag + spherePadding : Infinity;
+    boundsRef.current.cx = cx;
+    boundsRef.current.cz = cz;
+    boundsRef.current.cullRadiusSq = maxDist * maxDist;
+
+    parts.forEach((part, partIdx) => {
+      const inst = meshRefs.current[partIdx];
+      if (!inst) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        _dummyObj.position.set(item.position[0], item.position[1], item.position[2]);
+        if (item.rotation) {
+          _dummyObj.rotation.set(item.rotation[0], item.rotation[1], item.rotation[2]);
+        } else {
+          _dummyObj.rotation.set(0, 0, 0);
+        }
+        if (typeof item.scale === 'number') {
+          _dummyObj.scale.setScalar(item.scale * baseNormScale);
+        } else if (item.scale) {
+          _dummyObj.scale.set(
+            item.scale[0] * baseNormScale,
+            item.scale[1] * baseNormScale,
+            item.scale[2] * baseNormScale
+          );
+        } else {
+          _dummyObj.scale.setScalar(baseNormScale);
+        }
+        _dummyObj.updateMatrix();
+        _worldM.multiplyMatrices(_dummyObj.matrix, _offsetM).multiply(part.localMatrix);
+        inst.setMatrixAt(i, _worldM);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      if (inst.boundingSphere) {
+        inst.boundingSphere.radius += spherePadding;
+      }
+    });
+  }, [parts, items, baseOffsetY, baseNormScale, spherePadding, maxDistance]);
+
+  useFrame(({ camera }) => {
+    if (maxDistance <= 0 || !groupRef.current) return;
+    const dx = camera.position.x - boundsRef.current.cx;
+    const dz = camera.position.z - boundsRef.current.cz;
+    groupRef.current.visible = dx * dx + dz * dz <= boundsRef.current.cullRadiusSq;
+  });
+
+  return (
+    <group ref={groupRef}>
+      {parts.map((part, idx) => (
+        <instancedMesh
+          key={idx}
+          ref={(el) => {
+            meshRefs.current[idx] = el;
+          }}
+          args={[part.geometry, part.material, items.length]}
+          castShadow={castShadow}
+          receiveShadow={receiveShadow}
+          frustumCulled
+        />
+      ))}
+    </group>
+  );
+}
+
 /**
- * Renders an array of world transforms for any multi-mesh GLB using
- * `THREE.InstancedMesh` (one instanced draw call per sub-mesh).
+ * Renders an array of world transforms for any multi-mesh GLB using spatially
+ * chunked `THREE.InstancedMesh` batches with per-chunk frustum & shadow culling.
  */
 export function InstancedGLB({
   url,
@@ -83,9 +206,10 @@ export function InstancedGLB({
   groundAtZero = true,
   targetHeight,
   windSway,
+  chunkSize = 220,
+  maxDistance = 0,
 }: InstancedGLBProps) {
   const { scene } = useGLTF(url);
-  const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const windAmp = windSway?.amplitude ?? 0;
   const windSpeed = windSway?.speed ?? 1.8;
 
@@ -131,57 +255,46 @@ export function InstancedGLB({
     };
   }, [parts]);
 
-  useEffect(() => {
-    if (instances.length === 0) return;
-    const dummy = new THREE.Object3D();
-    const worldM = new THREE.Matrix4();
-    const offsetM = new THREE.Matrix4().makeTranslation(0, baseOffsetY, 0);
-
-    parts.forEach((part, partIdx) => {
-      const inst = meshRefs.current[partIdx];
-      if (!inst) return;
-      for (let i = 0; i < instances.length; i++) {
-        const item = instances[i];
-        dummy.position.set(item.position[0], item.position[1], item.position[2]);
-        if (item.rotation) {
-          dummy.rotation.set(item.rotation[0], item.rotation[1], item.rotation[2]);
-        } else {
-          dummy.rotation.set(0, 0, 0);
-        }
-        if (typeof item.scale === 'number') {
-          dummy.scale.setScalar(item.scale * baseNormScale);
-        } else if (item.scale) {
-          dummy.scale.set(
-            item.scale[0] * baseNormScale,
-            item.scale[1] * baseNormScale,
-            item.scale[2] * baseNormScale
-          );
-        } else {
-          dummy.scale.setScalar(baseNormScale);
-        }
-        dummy.updateMatrix();
-        worldM.multiplyMatrices(dummy.matrix, offsetM).multiply(part.localMatrix);
-        inst.setMatrixAt(i, worldM);
+  const chunks = useMemo<InstanceChunk[]>(() => {
+    if (instances.length === 0) return [];
+    if (chunkSize <= 0 || instances.length <= 1) {
+      return [{ key: 'all', items: instances }];
+    }
+    const grouped = new Map<string, InstanceTransform[]>();
+    for (let i = 0; i < instances.length; i++) {
+      const item = instances[i];
+      const cx = Math.floor(item.position[0] / chunkSize);
+      const cz = Math.floor(item.position[2] / chunkSize);
+      const key = `${cx}_${cz}`;
+      let list = grouped.get(key);
+      if (!list) {
+        list = [];
+        grouped.set(key, list);
       }
-      inst.instanceMatrix.needsUpdate = true;
-      inst.computeBoundingSphere();
-    });
-  }, [parts, instances, baseOffsetY, baseNormScale]);
+      list.push(item);
+    }
+    const res: InstanceChunk[] = [];
+    grouped.forEach((items, key) => res.push({ key, items }));
+    return res;
+  }, [instances, chunkSize]);
 
-  if (instances.length === 0) return null;
+  if (chunks.length === 0) return null;
+
+  const spherePadding = windAmp > 0 ? 3.0 : 1.0;
 
   return (
     <group>
-      {parts.map((part, idx) => (
-        <instancedMesh
-          key={idx}
-          ref={(el) => {
-            meshRefs.current[idx] = el;
-          }}
-          args={[part.geometry, part.material, instances.length]}
+      {chunks.map((chunk) => (
+        <InstancedChunkMesh
+          key={`${chunk.key}_${chunk.items.length}`}
+          parts={parts}
+          items={chunk.items}
+          baseOffsetY={baseOffsetY}
+          baseNormScale={baseNormScale}
           castShadow={castShadow}
           receiveShadow={receiveShadow}
-          frustumCulled={false}
+          spherePadding={spherePadding}
+          maxDistance={maxDistance}
         />
       ))}
     </group>

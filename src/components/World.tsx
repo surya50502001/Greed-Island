@@ -4,10 +4,12 @@ import { Sparkles, useGLTF, useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import { ISLAND_RADIUS, WATER_LEVEL } from '../types/game';
 import {
-  generateWorldProps,
-  getTerrainColor,
+  FALLEN_LOG_WORLD_SCALE,
+  ROCK_WORLD_SCALE,
+  TREE_WORLD_SCALE,
+  getCachedWorldProps,
   getTerrainHeight,
-  getTerrainSplatWeights,
+  getTerrainSurfaceAttributes,
 } from '../world/terrain';
 import { InstancedGLB, InstanceTransform, sharedWindUniform } from './InstancedGLB';
 import { Landmarks } from './Landmarks';
@@ -33,103 +35,435 @@ const RUIN_COLUMN_URLS = [
   '/models/landmarks/Column_Broken2.glb',
 ];
 
+// Global terrain plane grid & aligned Antokiba -> Westbridge River Benchmark Corridor patch
+const TERRAIN_GLOBAL_SIZE = Math.ceil(ISLAND_RADIUS * 2.35); // 2256m
+const TERRAIN_GLOBAL_SEGMENTS = 384;
+const TERRAIN_GLOBAL_STEP = TERRAIN_GLOBAL_SIZE / TERRAIN_GLOBAL_SEGMENTS; // 5.875m
+const TERRAIN_HALF = TERRAIN_GLOBAL_SIZE * 0.5; // 1128m
+
+// Exact grid-aligned bounds enclosing x in [-220, +60], z in [-60, +200]
+const BENCH_IX_MIN = 154; // -223.25m
+const BENCH_IX_MAX = 203; // +64.625m
+const BENCH_IZ_MIN = 181; // -64.625m
+const BENCH_IZ_MAX = 227; // +205.625m
+const BENCH_SUBDIV = 4; // 1.46875m vertex spacing inside benchmark corridor
+
+const BENCH_MIN_X = -TERRAIN_HALF + BENCH_IX_MIN * TERRAIN_GLOBAL_STEP;
+const BENCH_MAX_X = -TERRAIN_HALF + BENCH_IX_MAX * TERRAIN_GLOBAL_STEP;
+const BENCH_MIN_Z = -TERRAIN_HALF + BENCH_IZ_MIN * TERRAIN_GLOBAL_STEP;
+const BENCH_MAX_Z = -TERRAIN_HALF + BENCH_IZ_MAX * TERRAIN_GLOBAL_STEP;
+
+function populateTerrainAttributes(
+  geo: THREE.PlaneGeometry,
+  segX: number,
+  segZ: number,
+  stepX: number,
+  stepZ: number
+): Float32Array {
+  const pos = geo.attributes.position;
+  const stride = segX + 1;
+  const rows = segZ + 1;
+  const heights = new Float32Array(pos.count);
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const y = getTerrainHeight(x, z);
+    heights[i] = y;
+    pos.setY(i, y);
+  }
+
+  const colors = new Float32Array(pos.count * 3);
+  const splats = new Float32Array(pos.count * 4);
+
+  for (let iz = 0; iz < rows; iz++) {
+    const izPrev = Math.max(0, iz - 1);
+    const izNext = Math.min(segZ, iz + 1);
+    const spanZ = izPrev === izNext ? stepZ : (izNext - izPrev) * stepZ;
+    for (let ix = 0; ix < stride; ix++) {
+      const idx = iz * stride + ix;
+      const ixPrev = Math.max(0, ix - 1);
+      const ixNext = Math.min(segX, ix + 1);
+      const spanX = ixPrev === ixNext ? stepX : (ixNext - ixPrev) * stepX;
+
+      const x = pos.getX(idx);
+      const z = pos.getZ(idx);
+      const y = heights[idx];
+      const dhdx = (heights[iz * stride + ixNext] - heights[iz * stride + ixPrev]) / (spanX || 1);
+      const dhdz = (heights[izNext * stride + ix] - heights[izPrev * stride + ix]) / (spanZ || 1);
+      const slope = Math.hypot(dhdx, dhdz) * (stepX > 3 ? 1.02 : 1.0);
+
+      const { color, splat } = getTerrainSurfaceAttributes(x, z, y, slope);
+      colors[idx * 3] = color[0];
+      colors[idx * 3 + 1] = color[1];
+      colors[idx * 3 + 2] = color[2];
+
+      splats[idx * 4] = splat[0];
+      splats[idx * 4 + 1] = splat[1];
+      splats[idx * 4 + 2] = splat[2];
+      splats[idx * 4 + 3] = splat[3];
+    }
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aSplat', new THREE.BufferAttribute(splats, 4));
+  geo.computeVertexNormals();
+  return heights;
+}
+
 function IslandTerrain() {
-  const [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff] = useTexture([
+  const [
+    diffMap,
+    norMap,
+    roughMap,
+    forestDiff,
+    forestNor,
+    rockDiff,
+    rockNor,
+    cobbleDiff,
+    cobbleNor,
+  ] = useTexture([
     '/textures/grass_diff.jpg',
     '/textures/grass_nor.jpg',
     '/textures/grass_rough.jpg',
     '/textures/forest_diff.jpg',
+    '/textures/forest_nor.jpg',
     '/textures/rock_diff.jpg',
+    '/textures/rock_nor.jpg',
     '/textures/cobble_diff.jpg',
+    '/textures/cobble_nor.jpg',
   ]);
 
   useEffect(() => {
-    [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff].forEach((tex, idx) => {
+    const textures = [
+      diffMap,
+      norMap,
+      roughMap,
+      forestDiff,
+      forestNor,
+      rockDiff,
+      rockNor,
+      cobbleDiff,
+      cobbleNor,
+    ];
+    textures.forEach((tex, idx) => {
       tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.RepeatWrapping;
       tex.repeat.set(195, 195);
-      tex.colorSpace = idx === 1 || idx === 2 ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+      // Diffuse maps are indices 0, 3, 5, 7; normal & roughness maps are linear
+      tex.colorSpace =
+        idx === 0 || idx === 3 || idx === 5 || idx === 7
+          ? THREE.SRGBColorSpace
+          : THREE.NoColorSpace;
       tex.needsUpdate = true;
     });
-  }, [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff]);
+  }, [diffMap, norMap, roughMap, forestDiff, forestNor, rockDiff, rockNor, cobbleDiff, cobbleNor]);
 
-  const geometry = useMemo(() => {
-    const size = Math.ceil(ISLAND_RADIUS * 2.35);
-    const segments = 384;
-    const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+  const { globalGeometry, benchmarkGeometry } = useMemo(() => {
+    const geo = new THREE.PlaneGeometry(
+      TERRAIN_GLOBAL_SIZE,
+      TERRAIN_GLOBAL_SIZE,
+      TERRAIN_GLOBAL_SEGMENTS,
+      TERRAIN_GLOBAL_SEGMENTS
+    );
     geo.rotateX(-Math.PI / 2);
+    populateTerrainAttributes(
+      geo,
+      TERRAIN_GLOBAL_SEGMENTS,
+      TERRAIN_GLOBAL_SEGMENTS,
+      TERRAIN_GLOBAL_STEP,
+      TERRAIN_GLOBAL_STEP
+    );
 
-    const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    const splats = new Float32Array(pos.count * 4);
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const y = getTerrainHeight(x, z);
-      pos.setY(i, y);
-
-      const [r, g, b] = getTerrainColor(x, z, y);
-      colors[i * 3] = r;
-      colors[i * 3 + 1] = g;
-      colors[i * 3 + 2] = b;
-
-      const [wGrass, wForest, wRock, wCobble] = getTerrainSplatWeights(x, z, y);
-      splats[i * 4] = wGrass;
-      splats[i * 4 + 1] = wForest;
-      splats[i * 4 + 2] = wRock;
-      splats[i * 4 + 3] = wCobble;
+    // Index lookup helper on global plane (world coords -> exact global vertex index)
+    const gPos = geo.attributes.position;
+    const gNorm = geo.attributes.normal;
+    const gColor = geo.attributes.color;
+    const gSplat = geo.attributes.aSplat;
+    const gLookup = new Map<string, number>();
+    for (let i = 0; i < gPos.count; i++) {
+      const gx = Math.round((gPos.getX(i) + TERRAIN_HALF) / TERRAIN_GLOBAL_STEP);
+      const gz = Math.round((gPos.getZ(i) + TERRAIN_HALF) / TERRAIN_GLOBAL_STEP);
+      if (
+        gx >= BENCH_IX_MIN - 1 &&
+        gx <= BENCH_IX_MAX + 1 &&
+        gz >= BENCH_IZ_MIN - 1 &&
+        gz <= BENCH_IZ_MAX + 1
+      ) {
+        gLookup.set(`${gx}_${gz}`, i);
+      }
     }
 
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setAttribute('aSplat', new THREE.BufferAttribute(splats, 4));
-    geo.computeVertexNormals();
-    return geo;
+    // Build 4x refined BenchmarkTerrainPatch covering Antokiba West Gate -> Greed Island River
+    const patchW = BENCH_MAX_X - BENCH_MIN_X;
+    const patchH = BENCH_MAX_Z - BENCH_MIN_Z;
+    const patchSegX = (BENCH_IX_MAX - BENCH_IX_MIN) * BENCH_SUBDIV;
+    const patchSegZ = (BENCH_IZ_MAX - BENCH_IZ_MIN) * BENCH_SUBDIV;
+    const patchStep = TERRAIN_GLOBAL_STEP / BENCH_SUBDIV;
+
+    const patch = new THREE.PlaneGeometry(patchW, patchH, patchSegX, patchSegZ);
+    patch.rotateX(-Math.PI / 2);
+    patch.translate((BENCH_MIN_X + BENCH_MAX_X) * 0.5, 0, (BENCH_MIN_Z + BENCH_MAX_Z) * 0.5);
+
+    // Align patch UVs identically to the global terrain plane
+    const pPos = patch.attributes.position;
+    const pUv = patch.attributes.uv;
+    for (let i = 0; i < pPos.count; i++) {
+      const x = pPos.getX(i);
+      const z = pPos.getZ(i);
+      pUv.setXY(i, x / TERRAIN_GLOBAL_SIZE + 0.5, 0.5 - z / TERRAIN_GLOBAL_SIZE);
+    }
+    pUv.needsUpdate = true;
+
+    populateTerrainAttributes(patch, patchSegX, patchSegZ, patchStep, patchStep);
+
+    // Watertight edge seam: linearly interpolate outer boundary vertices onto adjacent global triangle edges
+    const pNorm = patch.attributes.normal;
+    const pColor = patch.attributes.color;
+    const pSplat = patch.attributes.aSplat;
+
+    const blendFromGlobal = (pIdx: number, gIdxA: number, gIdxB: number, t: number) => {
+      pPos.setY(pIdx, THREE.MathUtils.lerp(gPos.getY(gIdxA), gPos.getY(gIdxB), t));
+
+      const nx = THREE.MathUtils.lerp(gNorm.getX(gIdxA), gNorm.getX(gIdxB), t);
+      const ny = THREE.MathUtils.lerp(gNorm.getY(gIdxA), gNorm.getY(gIdxB), t);
+      const nz = THREE.MathUtils.lerp(gNorm.getZ(gIdxA), gNorm.getZ(gIdxB), t);
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      pNorm.setXYZ(pIdx, nx / nLen, ny / nLen, nz / nLen);
+
+      pColor.setXYZ(
+        pIdx,
+        THREE.MathUtils.lerp(gColor.getX(gIdxA), gColor.getX(gIdxB), t),
+        THREE.MathUtils.lerp(gColor.getY(gIdxA), gColor.getY(gIdxB), t),
+        THREE.MathUtils.lerp(gColor.getZ(gIdxA), gColor.getZ(gIdxB), t)
+      );
+      pSplat.setXYZW(
+        pIdx,
+        THREE.MathUtils.lerp(gSplat.getX(gIdxA), gSplat.getX(gIdxB), t),
+        THREE.MathUtils.lerp(gSplat.getY(gIdxA), gSplat.getY(gIdxB), t),
+        THREE.MathUtils.lerp(gSplat.getZ(gIdxA), gSplat.getZ(gIdxB), t),
+        THREE.MathUtils.lerp(gSplat.getW(gIdxA), gSplat.getW(gIdxB), t)
+      );
+    };
+
+    for (let i = 0; i < pPos.count; i++) {
+      const fx = (pPos.getX(i) + TERRAIN_HALF) / TERRAIN_GLOBAL_STEP;
+      const fz = (pPos.getZ(i) + TERRAIN_HALF) / TERRAIN_GLOBAL_STEP;
+      const onWestEast = Math.abs(fx - BENCH_IX_MIN) < 1e-4 || Math.abs(fx - BENCH_IX_MAX) < 1e-4;
+      const onNorthSouth = Math.abs(fz - BENCH_IZ_MIN) < 1e-4 || Math.abs(fz - BENCH_IZ_MAX) < 1e-4;
+      if (!onWestEast && !onNorthSouth) continue;
+
+      if (onWestEast) {
+        const gx = Math.round(fx);
+        const gz0 = Math.floor(fz + 1e-5);
+        const gz1 = Math.min(BENCH_IZ_MAX, gz0 + 1);
+        const t = Math.max(0, Math.min(1, fz - gz0));
+        const gA = gLookup.get(`${gx}_${gz0}`);
+        const gB = gLookup.get(`${gx}_${gz1}`);
+        if (gA !== undefined && gB !== undefined) blendFromGlobal(i, gA, gB, t);
+      } else if (onNorthSouth) {
+        const gz = Math.round(fz);
+        const gx0 = Math.floor(fx + 1e-5);
+        const gx1 = Math.min(BENCH_IX_MAX, gx0 + 1);
+        const t = Math.max(0, Math.min(1, fx - gx0));
+        const gA = gLookup.get(`${gx0}_${gz}`);
+        const gB = gLookup.get(`${gx1}_${gz}`);
+        if (gA !== undefined && gB !== undefined) blendFromGlobal(i, gA, gB, t);
+      }
+    }
+    pPos.needsUpdate = true;
+    pNorm.needsUpdate = true;
+    pColor.needsUpdate = true;
+    pSplat.needsUpdate = true;
+
+    // Punch out the coarse interior triangles from the global terrain mesh (zero Z-fighting/overdraw)
+    const oldIndex = geo.getIndex();
+    if (oldIndex) {
+      const keptIndices: number[] = [];
+      for (let t = 0; t < oldIndex.count; t += 3) {
+        const a = oldIndex.getX(t);
+        const b = oldIndex.getX(t + 1);
+        const c = oldIndex.getX(t + 2);
+        const cx = (gPos.getX(a) + gPos.getX(b) + gPos.getX(c)) / 3;
+        const cz = (gPos.getZ(a) + gPos.getZ(b) + gPos.getZ(c)) / 3;
+        if (
+          cx > BENCH_MIN_X &&
+          cx < BENCH_MAX_X &&
+          cz > BENCH_MIN_Z &&
+          cz < BENCH_MAX_Z
+        ) {
+          continue;
+        }
+        keptIndices.push(a, b, c);
+      }
+      geo.setIndex(keptIndices);
+    }
+
+    return { globalGeometry: geo, benchmarkGeometry: patch };
   }, []);
 
-  // 4-texture PBR splatmap + multi-octave macro tint eliminates repetitive grass tiling
+  // Full PBR 4-biome + riverbank sand/gravel splatmap with height-sharpening & dual-octave UV rotation
   const terrainMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
       map: diffMap,
       normalMap: norMap,
-      normalScale: new THREE.Vector2(0.8, 0.8),
+      normalScale: new THREE.Vector2(0.88, 0.88),
       roughnessMap: roughMap,
-      roughness: 0.88,
+      roughness: 0.9,
       metalness: 0.02,
       vertexColors: true,
     });
-    mat.customProgramCacheKey = () => 'terrain_4tex_splat_v3';
+    mat.customProgramCacheKey = () => 'terrain_4tex_pbr_splat_v4';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uForestMap = { value: forestDiff };
+      shader.uniforms.uForestNor = { value: forestNor };
       shader.uniforms.uRockMap = { value: rockDiff };
+      shader.uniforms.uRockNor = { value: rockNor };
       shader.uniforms.uCobbleMap = { value: cobbleDiff };
+      shader.uniforms.uCobbleNor = { value: cobbleNor };
+      shader.uniforms.uWaterLevel = { value: WATER_LEVEL };
+
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aSplat;\nvarying vec4 vSplat;\nvarying vec2 vWorldPosXZ;')
+        .replace(
+          '#include <common>',
+          '#include <common>\nattribute vec4 aSplat;\nvarying vec4 vSplat;\nvarying vec3 vWorldPos;'
+        )
         .replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\nvSplat = aSplat;\nvWorldPosXZ = position.xz;'
+          '#include <begin_vertex>\nvSplat = aSplat;\nvWorldPos = position;'
         );
+
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
           `#include <common>
           uniform sampler2D uForestMap;
+          uniform sampler2D uForestNor;
           uniform sampler2D uRockMap;
+          uniform sampler2D uRockNor;
           uniform sampler2D uCobbleMap;
+          uniform sampler2D uCobbleNor;
+          uniform float uWaterLevel;
           varying vec4 vSplat;
-          varying vec2 vWorldPosXZ;`
+          varying vec3 vWorldPos;
+
+          vec3 rotateNorXY(vec3 n, float c, float s) {
+            return vec3(n.x * c + n.y * s, -n.x * s + n.y * c, n.z);
+          }`
         )
         .replace(
           '#include <map_fragment>',
-          `#ifdef USE_MAP
-            vec2 tileUv = vWorldPosXZ * 0.14;
+          `vec4 terrainSharpSw = vec4(1.0, 0.0, 0.0, 0.0);
+          vec3 terrainBlendedNor = vec3(0.0, 0.0, 1.0);
+          float terrainGrassRough = 0.88;
+          float terrainShoreMask = 0.0;
+          float terrainWetMask = 0.0;
+          #ifdef USE_MAP
+            const float ROT_C = 0.7838;
+            const float ROT_S = 0.6210;
+            // +U along +X, +V along -Z matching PlaneGeometry tangent frame
+            vec2 pUv = vec2(vWorldPos.x, -vWorldPos.z);
+            vec2 pUvRot = vec2(pUv.x * ROT_C - pUv.y * ROT_S, pUv.x * ROT_S + pUv.y * ROT_C);
+
+            float tileBlend = smoothstep(
+              0.22,
+              0.78,
+              0.5 +
+                0.34 * sin(vWorldPos.x * 0.043 + vWorldPos.z * 0.037) +
+                0.16 * cos(vWorldPos.x * 0.11 - vWorldPos.z * 0.095)
+            );
+
             vec4 sw = max(vSplat, vec4(0.0));
             sw /= max(sw.x + sw.y + sw.z + sw.w, 0.001);
-            vec4 grassTex = texture2D(map, vMapUv);
-            vec4 forestTex = texture2D(uForestMap, tileUv);
-            vec4 rockTex = texture2D(uRockMap, tileUv * 0.72);
-            vec4 cobbleTex = texture2D(uCobbleMap, tileUv * 1.35);
-            vec4 blendedTex = grassTex * sw.x + forestTex * sw.y + rockTex * sw.z + cobbleTex * sw.w;
+
+            vec4 grassCol = vec4(0.5);
+            vec3 grassNor = vec3(0.0, 0.0, 1.0);
+            if (sw.x > 0.005) {
+              vec2 gUv1 = pUv * 0.08644;
+              vec2 gUv2 = pUvRot * 0.048 + vec2(3.1, 7.4);
+              grassCol = mix(texture2D(map, gUv1), texture2D(map, gUv2), tileBlend);
+              vec3 gn1 = texture2D(normalMap, gUv1).xyz * 2.0 - 1.0;
+              vec3 gn2 = rotateNorXY(texture2D(normalMap, gUv2).xyz * 2.0 - 1.0, ROT_C, ROT_S);
+              grassNor = normalize(mix(gn1, gn2, tileBlend));
+              terrainGrassRough = mix(
+                texture2D(roughnessMap, gUv1).g,
+                texture2D(roughnessMap, gUv2).g,
+                tileBlend
+              );
+            }
+
+            vec4 forestCol = vec4(0.45);
+            vec3 forestNor = vec3(0.0, 0.0, 1.0);
+            if (sw.y > 0.005) {
+              vec2 fUv1 = pUv * 0.14;
+              vec2 fUv2 = pUvRot * 0.068 + vec2(5.2, 1.9);
+              forestCol = mix(texture2D(uForestMap, fUv1), texture2D(uForestMap, fUv2), tileBlend);
+              vec3 fn1 = texture2D(uForestNor, fUv1).xyz * 2.0 - 1.0;
+              vec3 fn2 = rotateNorXY(texture2D(uForestNor, fUv2).xyz * 2.0 - 1.0, ROT_C, ROT_S);
+              forestNor = normalize(mix(fn1, fn2, tileBlend));
+            }
+
+            vec4 rockCol = vec4(0.5);
+            vec3 rockNor = vec3(0.0, 0.0, 1.0);
+            if (sw.z > 0.005) {
+              vec2 rUv1 = pUv * 0.105;
+              vec2 rUv2 = pUvRot * 0.052 + vec2(2.3, 8.7);
+              rockCol = mix(texture2D(uRockMap, rUv1), texture2D(uRockMap, rUv2), tileBlend);
+              vec3 rn1 = texture2D(uRockNor, rUv1).xyz * 2.0 - 1.0;
+              vec3 rn2 = rotateNorXY(texture2D(uRockNor, rUv2).xyz * 2.0 - 1.0, ROT_C, ROT_S);
+              rockNor = normalize(mix(rn1, rn2, tileBlend));
+            }
+
+            vec4 cobbleCol = vec4(0.6);
+            vec3 cobbleNor = vec3(0.0, 0.0, 1.0);
+            if (sw.w > 0.005) {
+              vec2 cUv = pUv * 0.19;
+              cobbleCol = texture2D(uCobbleMap, cUv);
+              cobbleNor = texture2D(uCobbleNor, cUv).xyz * 2.0 - 1.0;
+            }
+
+            // Height-sharpened splat blending so cobbles & rocks break organically into turf
+            vec4 hLum = vec4(grassCol.g, forestCol.g, rockCol.r, cobbleCol.r);
+            vec4 hBias = sw + hLum * 0.28;
+            float maxH = max(max(hBias.x, hBias.y), max(hBias.z, hBias.w));
+            terrainSharpSw = pow(max(hBias - maxH + 0.22, 0.0), vec4(2.2));
+            terrainSharpSw /= max(terrainSharpSw.x + terrainSharpSw.y + terrainSharpSw.z + terrainSharpSw.w, 0.001);
+
+            vec4 blendedTex =
+              grassCol * terrainSharpSw.x +
+              forestCol * terrainSharpSw.y +
+              rockCol * terrainSharpSw.z +
+              cobbleCol * terrainSharpSw.w;
+            terrainBlendedNor = normalize(
+              grassNor * terrainSharpSw.x +
+              forestNor * terrainSharpSw.y +
+              rockNor * terrainSharpSw.z +
+              cobbleNor * terrainSharpSw.w
+            );
+
+            // Per-pixel riverbank & coastal sand/gravel transition (y < WATER_LEVEL + 1.1)
+            float shoreNoise =
+              sin(vWorldPos.x * 0.41 + vWorldPos.z * 0.37) * 0.16 +
+              cos(vWorldPos.x * 0.93 - vWorldPos.z * 0.89) * 0.09;
+            terrainShoreMask =
+              (1.0 - smoothstep(uWaterLevel + 0.12, uWaterLevel + 1.1, vWorldPos.y + shoreNoise)) *
+              (1.0 - terrainSharpSw.w * 0.85);
+            terrainWetMask =
+              (1.0 - smoothstep(uWaterLevel - 0.18, uWaterLevel + 0.34, vWorldPos.y + shoreNoise * 0.5)) *
+              terrainShoreMask;
+
+            if (terrainShoreMask > 0.005) {
+              vec2 sUv1 = pUv * 0.28;
+              vec2 sUv2 = pUvRot * 0.17 + vec2(4.4, 2.8);
+              vec4 gravelSample = mix(texture2D(uRockMap, sUv1), texture2D(uRockMap, sUv2), tileBlend);
+              vec3 sn1 = texture2D(uRockNor, sUv1).xyz * 2.0 - 1.0;
+              vec3 sn2 = rotateNorXY(texture2D(uRockNor, sUv2).xyz * 2.0 - 1.0, ROT_C, ROT_S);
+              vec3 sandNor = normalize(mix(sn1, sn2, tileBlend)) * vec3(0.65, 0.65, 1.0);
+              vec3 sandBase = vec3(0.84) + (gravelSample.rgb - vec3(0.45)) * 0.36;
+              blendedTex.rgb = mix(blendedTex.rgb, sandBase, terrainShoreMask);
+              terrainBlendedNor = normalize(mix(terrainBlendedNor, sandNor, terrainShoreMask));
+            }
+
             diffuseColor *= blendedTex;
             diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.0));
           #endif`
@@ -137,23 +471,48 @@ function IslandTerrain() {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          float macroA = sin(vWorldPosXZ.x * 0.028) * cos(vWorldPosXZ.y * 0.031);
-          float macroB = sin(vWorldPosXZ.x * 0.075 - vWorldPosXZ.y * 0.068);
+          float macroA = sin(vWorldPos.x * 0.028) * cos(vWorldPos.z * 0.031);
+          float macroB = sin(vWorldPos.x * 0.075 - vWorldPos.z * 0.068);
           float macroVar = 1.0 + macroA * 0.08 + macroB * 0.045;
-          diffuseColor.rgb *= macroVar;`
+          diffuseColor.rgb *= macroVar;
+          diffuseColor.rgb *= mix(1.0, 0.64, terrainWetMask);`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `float baseRough =
+            terrainGrassRough * roughness * terrainSharpSw.x +
+            0.92 * terrainSharpSw.y +
+            0.82 * terrainSharpSw.z +
+            0.72 * terrainSharpSw.w;
+          baseRough = mix(baseRough, 0.84, terrainShoreMask * (1.0 - terrainWetMask));
+          float roughnessFactor = mix(baseRough, 0.26, terrainWetMask);`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#ifdef USE_NORMALMAP_TANGENTSPACE
+            vec3 mapN = terrainBlendedNor;
+            mapN.xy *= normalScale;
+            normal = normalize( tbn * mapN );
+          #endif`
         );
     };
     return mat;
-  }, [diffMap, norMap, roughMap, forestDiff, rockDiff, cobbleDiff]);
+  }, [diffMap, norMap, roughMap, forestDiff, forestNor, rockDiff, rockNor, cobbleDiff, cobbleNor]);
 
   useEffect(() => {
     return () => {
-      geometry.dispose();
+      globalGeometry.dispose();
+      benchmarkGeometry.dispose();
       terrainMaterial.dispose();
     };
-  }, [geometry, terrainMaterial]);
+  }, [globalGeometry, benchmarkGeometry, terrainMaterial]);
 
-  return <mesh geometry={geometry} material={terrainMaterial} receiveShadow />;
+  return (
+    <group>
+      <mesh geometry={globalGeometry} material={terrainMaterial} receiveShadow />
+      <mesh geometry={benchmarkGeometry} material={terrainMaterial} receiveShadow />
+    </group>
+  );
 }
 
 function Ocean() {
@@ -282,7 +641,7 @@ function DistantHorizonMountains() {
 }
 
 export function World() {
-  const propsData = useMemo(() => generateWorldProps(), []);
+  const propsData = useMemo(() => getCachedWorldProps(), []);
 
   const toInstances = (items: typeof propsData.trees, baseScale = 1): InstanceTransform[] =>
     items.map((item) => ({
@@ -294,7 +653,7 @@ export function World() {
   const treeBuckets = useMemo(
     () =>
       TREE_URLS.map((_, variantIdx) =>
-        toInstances(propsData.trees.filter((t) => t.variant === variantIdx), 1.45)
+        toInstances(propsData.trees.filter((t) => t.variant === variantIdx), TREE_WORLD_SCALE)
       ),
     [propsData.trees]
   );
@@ -302,7 +661,7 @@ export function World() {
   const rockBuckets = useMemo(
     () =>
       ROCK_URLS.map((_, variantIdx) =>
-        toInstances(propsData.rocks.filter((r) => r.variant === variantIdx), 1.2)
+        toInstances(propsData.rocks.filter((r) => r.variant === variantIdx), ROCK_WORLD_SCALE)
       ),
     [propsData.rocks]
   );
@@ -336,11 +695,11 @@ export function World() {
     [propsData.plants]
   );
   const logInstances = useMemo(
-    () => toInstances(propsData.fallenLogs.filter((l) => l.variant === 0), 1.2),
+    () => toInstances(propsData.fallenLogs.filter((l) => l.variant === 0), FALLEN_LOG_WORLD_SCALE),
     [propsData.fallenLogs]
   );
   const stumpInstances = useMemo(
-    () => toInstances(propsData.fallenLogs.filter((l) => l.variant === 1), 1.2),
+    () => toInstances(propsData.fallenLogs.filter((l) => l.variant === 1), FALLEN_LOG_WORLD_SCALE),
     [propsData.fallenLogs]
   );
 
@@ -354,12 +713,13 @@ export function World() {
       {/* Ambient fantasy pollen / light motes */}
       <Sparkles count={150} scale={[560, 28, 560]} position={[0, 12, 0]} size={2.4} speed={0.25} color="#fef9c3" opacity={0.45} />
 
-      {/* GPU Wind-Swaying Instanced Trees */}
+      {/* GPU Wind-Swaying Instanced Trees (spatially chunked for frustum & shadow culling) */}
       {TREE_URLS.map((url, idx) => (
         <InstancedGLB
           key={url}
           url={url}
           instances={treeBuckets[idx]}
+          chunkSize={220}
           windSway={{ amplitude: 0.025, speed: 1.1 }}
         />
       ))}
@@ -368,40 +728,50 @@ export function World() {
       <InstancedGLB
         url="/models/nature/Bush_1.glb"
         instances={bush0}
+        chunkSize={200}
+        castShadow={false}
         windSway={{ amplitude: 0.045, speed: 1.4 }}
       />
       <InstancedGLB
         url="/models/nature/BushBerries_1.glb"
         instances={bush1}
+        chunkSize={200}
+        castShadow={false}
         windSway={{ amplitude: 0.045, speed: 1.4 }}
       />
       <InstancedGLB
         url="/models/nature/Grass.glb"
         instances={grassInstances}
+        chunkSize={140}
+        maxDistance={260}
         castShadow={false}
         windSway={{ amplitude: 0.14, speed: 2.2 }}
       />
       <InstancedGLB
         url="/models/nature/Flowers.glb"
         instances={flowerInstances}
+        chunkSize={140}
+        maxDistance={260}
         castShadow={false}
         windSway={{ amplitude: 0.11, speed: 2.0 }}
       />
       <InstancedGLB
         url="/models/nature/Plant_1.glb"
         instances={plantInstances}
+        chunkSize={140}
+        maxDistance={260}
         castShadow={false}
         windSway={{ amplitude: 0.08, speed: 1.8 }}
       />
-      <InstancedGLB url="/models/nature/WoodLog_Moss.glb" instances={logInstances} />
-      <InstancedGLB url="/models/nature/TreeStump_Moss.glb" instances={stumpInstances} />
+      <InstancedGLB url="/models/nature/WoodLog_Moss.glb" instances={logInstances} chunkSize={200} castShadow={false} />
+      <InstancedGLB url="/models/nature/TreeStump_Moss.glb" instances={stumpInstances} chunkSize={200} castShadow={false} />
 
       {/* Instanced Rocks & Ancient Ruin Columns */}
       {ROCK_URLS.map((url, idx) => (
-        <InstancedGLB key={url} url={url} instances={rockBuckets[idx]} />
+        <InstancedGLB key={url} url={url} instances={rockBuckets[idx]} chunkSize={220} />
       ))}
       {RUIN_COLUMN_URLS.map((url, idx) => (
-        <InstancedGLB key={url} url={url} instances={ruinColumnBuckets[idx]} />
+        <InstancedGLB key={url} url={url} instances={ruinColumnBuckets[idx]} chunkSize={220} />
       ))}
     </group>
   );

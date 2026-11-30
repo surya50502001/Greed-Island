@@ -42,6 +42,7 @@ function EnemyCreature({ enemy }: { enemy: EnemyEntity }) {
   const prevHpRef = useRef(enemy.maxHp);
   const prevAliveRef = useRef(true);
   const smoothYawRef = useRef(enemy.yaw);
+  const wasFlashingRef = useRef(false);
 
   const { cloned, normScale, offsetY, matList } = useMemo(() => {
     const c = cloneSkinned(scene);
@@ -224,14 +225,18 @@ function EnemyCreature({ enemy }: { enemy: EnemyEntity }) {
       actions[currentClipRef.current]!.timeScale = timeScale;
     }
 
-    // Hit flash tint
-    for (const mat of matList) {
-      if (enemy.hitFlash > 0) {
-        mat.emissive.set('#ef4444');
-        mat.emissiveIntensity = 1.2;
-      } else {
-        mat.emissive.set('#000000');
-        mat.emissiveIntensity = 0;
+    // Hit flash tint (only mutate materials when flash state changes)
+    const isFlashing = enemy.hitFlash > 0;
+    if (isFlashing !== wasFlashingRef.current) {
+      wasFlashingRef.current = isFlashing;
+      for (const mat of matList) {
+        if (isFlashing) {
+          mat.emissive.setHex(0xef4444);
+          mat.emissiveIntensity = 1.2;
+        } else {
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 0;
+        }
       }
     }
 
