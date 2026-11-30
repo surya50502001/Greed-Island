@@ -123,12 +123,15 @@ function IslandTerrain() {
           '#include <map_fragment>',
           `#ifdef USE_MAP
             vec2 tileUv = vWorldPosXZ * 0.14;
+            vec4 sw = max(vSplat, vec4(0.0));
+            sw /= max(sw.x + sw.y + sw.z + sw.w, 0.001);
             vec4 grassTex = texture2D(map, vMapUv);
             vec4 forestTex = texture2D(uForestMap, tileUv);
             vec4 rockTex = texture2D(uRockMap, tileUv * 0.72);
             vec4 cobbleTex = texture2D(uCobbleMap, tileUv * 1.35);
-            vec4 blendedTex = grassTex * vSplat.x + forestTex * vSplat.y + rockTex * vSplat.z + cobbleTex * vSplat.w;
+            vec4 blendedTex = grassTex * sw.x + forestTex * sw.y + rockTex * sw.z + cobbleTex * sw.w;
             diffuseColor *= blendedTex;
+            diffuseColor.rgb = max(diffuseColor.rgb, vec3(0.0));
           #endif`
         )
         .replace(

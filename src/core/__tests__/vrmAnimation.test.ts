@@ -251,4 +251,39 @@ describe('VRM animation & dual-arm IK verification', () => {
     }
     parentGroup.remove(vrm.scene);
   });
+
+  it('retargets animations_mixamo.glb cleanly onto ReadyPlayerMe/Mixamo human.glb without T-posing', () => {
+    const cwd = getCwd();
+    const humanPath = path.resolve(cwd, 'public/models/human.glb');
+    const mixamoPath = path.resolve(cwd, 'public/models/animations_mixamo.glb');
+    if (!fs.existsSync(humanPath) || !fs.existsSync(mixamoPath)) return;
+
+    const human = parseGlbHierarchy(humanPath);
+    const mixamo = parseGlbHierarchy(mixamoPath);
+    const clips = retargetMixamoToVrm(human.scene, mixamo.scene, mixamo.animations);
+
+    expect(clips.map((c) => c.name).sort()).toEqual(['Idle', 'Run', 'Sneak', 'Walk']);
+
+    const mixer = new THREE.AnimationMixer(human.scene);
+    const idle = clips.find((c) => c.name === 'Idle')!;
+    const action = mixer.clipAction(idle);
+    action.play();
+    mixer.update(0.25);
+    human.scene.updateMatrixWorld(true);
+
+    let shoulderL: THREE.Object3D | null = null;
+    let handL: THREE.Object3D | null = null;
+    human.scene.traverse((o) => {
+      if (o.name === 'LeftArm') shoulderL = o;
+      if (o.name === 'LeftHand') handL = o;
+    });
+    expect(shoulderL).not.toBeNull();
+    expect(handL).not.toBeNull();
+    const sPos = new THREE.Vector3();
+    const hPos = new THREE.Vector3();
+    (shoulderL as unknown as THREE.Object3D).getWorldPosition(sPos);
+    (handL as unknown as THREE.Object3D).getWorldPosition(hPos);
+    // Arms hang naturally downward below the shoulder instead of sticking out in a T-pose
+    expect(hPos.y).toBeLessThan(sPos.y - 0.15);
+  });
 });

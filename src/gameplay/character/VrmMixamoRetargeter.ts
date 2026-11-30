@@ -1,9 +1,10 @@
 /**
  * VrmMixamoRetargeter.ts
  * Retargets Mixamo T-pose motion-capture clips (`animations_mixamo.glb`: idle,
- * walk, run, sneak_pose) cleanly onto VRM 0.0 (`J_Bip_*`) skeletons such as
- * `public/models/hunter.glb`, accounting for VRM 0.0's -Z facing orientation
- * and locking horizontal root translation in-place.
+ * walk, run, sneak_pose) cleanly onto BOTH:
+ * - VRM 0.0 (`J_Bip_*`) skeletons such as `public/models/hunter.glb` (-Z facing)
+ * - Standard Mixamo / ReadyPlayerMe (`Hips`, `LeftArm`, etc.) skeletons such as `public/models/human.glb` (+Z facing)
+ * Locks horizontal root translation in-place.
  */
 
 import * as THREE from 'three';
@@ -41,12 +42,43 @@ const VRM_TO_MIXAMO_BONE: Record<string, string> = {
   J_Bip_R_ToeBase: 'mixamorig:RightToeBase',
 };
 
+const STANDARD_HUMANOID_TO_MIXAMO: Record<string, string> = {
+  Hips: 'mixamorig:Hips',
+  Spine: 'mixamorig:Spine',
+  Spine1: 'mixamorig:Spine1',
+  Spine2: 'mixamorig:Spine2',
+  Neck: 'mixamorig:Neck',
+  Head: 'mixamorig:Head',
+  LeftShoulder: 'mixamorig:LeftShoulder',
+  LeftArm: 'mixamorig:LeftArm',
+  LeftForeArm: 'mixamorig:LeftForeArm',
+  LeftHand: 'mixamorig:LeftHand',
+  RightShoulder: 'mixamorig:RightShoulder',
+  RightArm: 'mixamorig:RightArm',
+  RightForeArm: 'mixamorig:RightForeArm',
+  RightHand: 'mixamorig:RightHand',
+  LeftUpLeg: 'mixamorig:LeftUpLeg',
+  LeftLeg: 'mixamorig:LeftLeg',
+  LeftFoot: 'mixamorig:LeftFoot',
+  LeftToeBase: 'mixamorig:LeftToeBase',
+  RightUpLeg: 'mixamorig:RightUpLeg',
+  RightLeg: 'mixamorig:RightLeg',
+  RightFoot: 'mixamorig:RightFoot',
+  RightToeBase: 'mixamorig:RightToeBase',
+};
+
 const ROT_Y_PI = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 const ROT_Y_PI_INV = ROT_Y_PI.clone().invert();
 
+function resolveStandardMixamoName(nodeName: string): string | undefined {
+  const clean = nodeName.replace(/^mixamorig:?/i, '').replace(/_\d+$/, '');
+  return STANDARD_HUMANOID_TO_MIXAMO[clean];
+}
+
 /**
  * Converts `idle`, `walk`, `run`, `sneak_pose` from `animations_mixamo.glb`
- * onto a VRM 0.0 skeleton (`hunter.glb`). Returns `[]` for non-VRM models.
+ * onto a VRM 0.0 skeleton (`hunter.glb`) or Mixamo/ReadyPlayerMe skeleton (`human.glb`).
+ * Returns `[]` for incompatible rigs.
  */
 export function retargetMixamoToVrm(
   targetScene: THREE.Object3D,
@@ -64,7 +96,14 @@ export function retargetMixamoToVrm(
     }
   });
 
-  const targetHips = targetNodes.get('J_Bip_C_Hips');
+  const vrmHips = targetNodes.get('J_Bip_C_Hips');
+  const isVrm0 = Boolean(vrmHips);
+  const targetHips =
+    vrmHips ??
+    targetNodes.get('Hips') ??
+    targetNodes.get('mixamorigHips') ??
+    targetNodes.get('mixamorig:Hips');
+
   if (!targetHips) return [];
 
   const mappedBones: Array<{
@@ -74,9 +113,13 @@ export function retargetMixamoToVrm(
     parentTarget: THREE.Object3D | null;
   }> = [];
 
+  const seenMixamo = new Set<string>();
   targetRoot.traverse((obj) => {
-    const mixamoName = VRM_TO_MIXAMO_BONE[obj.name];
-    if (!mixamoName) return;
+    const mixamoName = isVrm0
+      ? VRM_TO_MIXAMO_BONE[obj.name]
+      : resolveStandardMixamoName(obj.name);
+    if (!mixamoName || seenMixamo.has(mixamoName)) return;
+    seenMixamo.add(mixamoName);
     const restWorldQ = new THREE.Quaternion();
     obj.getWorldQuaternion(restWorldQ).normalize();
     mappedBones.push({
@@ -86,6 +129,8 @@ export function retargetMixamoToVrm(
       parentTarget: obj.parent,
     });
   });
+
+  if (mappedBones.length < 10) return [];
 
   const targetHipsWorldPos = new THREE.Vector3();
   targetHips.getWorldPosition(targetHipsWorldPos);
@@ -131,7 +176,7 @@ export function retargetMixamoToVrm(
 
   const srcWorldQ = new THREE.Quaternion();
   const deltaWorldMixamo = new THREE.Quaternion();
-  const deltaWorldVrm = new THREE.Quaternion();
+  const deltaWorldTarget = new THREE.Quaternion();
   const desiredWorldQ = new THREE.Quaternion();
   const parentWorldQ = new THREE.Quaternion();
   const localQ = new THREE.Quaternion();
@@ -187,12 +232,16 @@ export function retargetMixamoToVrm(
 
         src.getWorldQuaternion(srcWorldQ).normalize();
         deltaWorldMixamo.multiplyQuaternions(srcWorldQ, srcRestInv);
-        // Conjugate Mixamo (+Z forward) world delta into VRM 0.0 (-Z forward) space
-        deltaWorldVrm
-          .multiplyQuaternions(ROT_Y_PI, deltaWorldMixamo)
-          .multiply(ROT_Y_PI_INV);
+        if (isVrm0) {
+          // Conjugate Mixamo (+Z forward) world delta into VRM 0.0 (-Z forward) space
+          deltaWorldTarget
+            .multiplyQuaternions(ROT_Y_PI, deltaWorldMixamo)
+            .multiply(ROT_Y_PI_INV);
+        } else {
+          deltaWorldTarget.copy(deltaWorldMixamo);
+        }
 
-        desiredWorldQ.multiplyQuaternions(deltaWorldVrm, entry.restWorldQ).normalize();
+        desiredWorldQ.multiplyQuaternions(deltaWorldTarget, entry.restWorldQ).normalize();
         computedWorldQ.set(entry.targetBone, desiredWorldQ.clone());
 
         if (entry.parentTarget && computedWorldQ.has(entry.parentTarget)) {
@@ -216,7 +265,7 @@ export function retargetMixamoToVrm(
 
     const tracks: THREE.KeyframeTrack[] = [];
     if (srcHips) {
-      tracks.push(new THREE.VectorKeyframeTrack('J_Bip_C_Hips.position', times, hipsPosValues));
+      tracks.push(new THREE.VectorKeyframeTrack(`${targetHips.name}.position`, times, hipsPosValues));
     }
     for (const [boneName, buf] of quatBuffers.entries()) {
       tracks.push(new THREE.QuaternionKeyframeTrack(`${boneName}.quaternion`, times, buf));

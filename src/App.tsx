@@ -1020,7 +1020,7 @@ export function App() {
             fallback={
               <Suspense fallback={null}>
                 <Player
-                  modelUrl="/models/adventurer_human.glb"
+                  modelUrl="/models/human.glb"
                   appearanceConfig={characterConfig}
                   combatStyle={deckState.combatStyle}
                   playerPosRef={playerPosRef}

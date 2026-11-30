@@ -5,7 +5,7 @@
  * options to switch between authored `.glb` models and apply subtle color tints.
  */
 
-export type BaseModelId = 'vroid_hunter' | 'adventurer_armored' | 'adventurer_human';
+export type BaseModelId = 'vroid_hunter' | 'human_mixamo' | 'adventurer_armored' | 'adventurer_human';
 export type HairStyleId = 'default';
 export type OutfitStyleId = 'default' | 'arcane_coat' | 'wanderer_tunic';
 export type BootsStyleId = 'default' | 'leather_boots' | 'arcane_greaves';
@@ -47,12 +47,14 @@ export const DEFAULT_CHARACTER_CONFIG: CharacterAppearanceConfig = {
 
 export const BASE_MODEL_URLS: Record<BaseModelId, string> = {
   vroid_hunter: '/models/hunter.glb',
+  human_mixamo: '/models/human.glb',
   adventurer_armored: '/models/adventurer.glb',
   adventurer_human: '/models/adventurer_human.glb',
 };
 
 export const BASE_MODEL_OPTIONS: Array<{ id: BaseModelId; label: string }> = [
   { id: 'vroid_hunter', label: 'Anime Hunter (VRM)' },
+  { id: 'human_mixamo', label: 'Mixamo Human Hunter' },
   { id: 'adventurer_armored', label: 'Armored Hunter' },
   { id: 'adventurer_human', label: 'Stylized Adventurer' },
 ];
