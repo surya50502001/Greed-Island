@@ -5,12 +5,17 @@
  * scaled 3D sky trajectories across the 2.5x multi-biome island.
  */
 
-import { BiomeId, LANDMARKS, LandmarkKind } from '../domain/world/island';
+import { BiomeId, LandmarkKind } from '../domain/world/island';
 import {
   SpellTravelCardId,
   SpellTravelEvent,
 } from '../domain/cards/spellTravel';
-import { getGroundHeight } from '../world/terrain';
+import {
+  DISTANT_STONE_ARCHES,
+  FLOATING_MONOLITHS,
+  getPhotorealGroundHeight,
+  getValleyRiverCenterX,
+} from '../world/photorealWorld';
 
 export interface TravelLandmark {
   id: string;
@@ -24,30 +29,124 @@ export interface TravelLandmark {
   radius: number;
 }
 
-const DISCOVERED_STORAGE_KEY = 'greed_island_discovered_landmarks_v1';
+const DISCOVERED_STORAGE_KEY = 'greed_island_discovered_landmarks_v2';
 
-/** Returns every major town, shrine, and biome landmark with exact walkable ground height. */
+const PHOTOREAL_CONTINENT_LANDMARKS: ReadonlyArray<Omit<TravelLandmark, 'y'>> = [
+  {
+    id: 'starting_plaza',
+    name: 'Emerald Bluff Overlook',
+    kind: 'town',
+    biome: 'meadow',
+    subtitle: 'Sunlit Wildflower Cliff & Starting Sanctuary',
+    x: 0,
+    z: 0,
+    radius: 42,
+  },
+  {
+    id: 'hero_stone_arch',
+    name: 'Colossal Stone Arch',
+    kind: 'landmark',
+    biome: 'forest',
+    subtitle: 'Towering Stratified Sandstone Arch over the Valley',
+    x: DISTANT_STONE_ARCHES[0].centerX,
+    z: DISTANT_STONE_ARCHES[0].centerZ,
+    radius: 46,
+  },
+  {
+    id: 'valley_river_crossing',
+    name: 'Sunlit River Bend',
+    kind: 'landmark',
+    biome: 'coastal',
+    subtitle: 'Turquoise Winding Valley River & Sandy Banks',
+    x: Math.round(getValleyRiverCenterX(180) + 26),
+    z: 180,
+    radius: 36,
+  },
+  {
+    id: 'floating_monoliths',
+    name: 'Sky Monolith Spire',
+    kind: 'landmark',
+    biome: 'ruins',
+    subtitle: 'Valley Floor Beneath the Drifting Sky Islands',
+    x: FLOATING_MONOLITHS[0].x,
+    z: FLOATING_MONOLITHS[0].z,
+    radius: 42,
+  },
+  {
+    id: 'deep_forest_heart',
+    name: 'Aiai Deepwood Sea',
+    kind: 'landmark',
+    biome: 'forest',
+    subtitle: 'Heart of the Endless Emerald Forest Canopy',
+    x: 280,
+    z: 620,
+    radius: 44,
+  },
+  {
+    id: 'crystal_peak',
+    name: 'Crystal Peak — Alpine Ridge',
+    kind: 'landmark',
+    biome: 'volcanic',
+    subtitle: 'High Panoramic Granite Peaks Overlooking the Continent',
+    x: 40,
+    z: 1220,
+    radius: 48,
+  },
+  {
+    id: 'western_arch_valley',
+    name: 'Western Arch Canyon',
+    kind: 'town',
+    biome: 'ruins',
+    subtitle: 'Far Western Stone Arch & Misty River Basin',
+    x: DISTANT_STONE_ARCHES[1].centerX,
+    z: DISTANT_STONE_ARCHES[1].centerZ,
+    radius: 46,
+  },
+  {
+    id: 'eastern_arch_highlands',
+    name: 'Eastern Arch Highlands',
+    kind: 'town',
+    biome: 'meadow',
+    subtitle: 'Sunlit Eastern Mountain Pass & Distant Arch',
+    x: DISTANT_STONE_ARCHES[2].centerX,
+    z: DISTANT_STONE_ARCHES[2].centerZ,
+    radius: 46,
+  },
+  {
+    id: 'northern_frontier',
+    name: 'Northern Frontier Basin',
+    kind: 'town',
+    biome: 'meadow',
+    subtitle: 'Expansive Northern Meadowlands & Alpine Rim',
+    x: -240,
+    z: -940,
+    radius: 44,
+  },
+  {
+    id: 'grand_colosseum',
+    name: 'Highland Summit Spire',
+    kind: 'arena',
+    biome: 'volcanic',
+    subtitle: 'Towering Eastern Alpine Peak (1,000 km Frontier)',
+    x: 1120,
+    z: 420,
+    radius: 46,
+  },
+];
+
+/** Returns every major landmark across the 1,000 km photoreal continent with exact ground height. */
 export function getAllTravelLandmarks(): TravelLandmark[] {
-  return LANDMARKS.map((lm) => ({
-    id: lm.id,
-    name: lm.name,
-    kind: lm.kind,
-    biome: lm.biome,
-    subtitle: lm.subtitle,
-    x: lm.x,
-    y: getGroundHeight(lm.x, lm.z) + 0.08,
-    z: lm.z,
-    radius: lm.radius,
+  return PHOTOREAL_CONTINENT_LANDMARKS.map((lm) => ({
+    ...lm,
+    y: getPhotorealGroundHeight(lm.x, lm.z) + 0.08,
   }));
 }
 
 /**
- * Returns unlocked/discovered landmark IDs.
- * Per user preference ("everything should be unlocked"), all biome landmarks
- * are unlocked by default so players can immediately cast Accompany & Return anywhere.
+ * Returns unlocked/discovered landmark IDs (all unlocked by default for immediate Accompany & Return).
  */
 export function getDiscoveredLandmarkIds(): string[] {
-  const allIds = LANDMARKS.map((l) => l.id);
+  const allIds = PHOTOREAL_CONTINENT_LANDMARKS.map((l) => l.id);
   if (typeof window === 'undefined') return allIds;
   try {
     const raw = window.localStorage.getItem(DISCOVERED_STORAGE_KEY);
@@ -56,8 +155,7 @@ export function getDiscoveredLandmarkIds(): string[] {
       return allIds;
     }
     const parsed = JSON.parse(raw) as string[];
-    const merged = Array.from(new Set([...allIds, ...(Array.isArray(parsed) ? parsed : [])]));
-    return merged;
+    return Array.from(new Set([...allIds, ...(Array.isArray(parsed) ? parsed : [])]));
   } catch {
     return allIds;
   }
@@ -68,8 +166,8 @@ export function isTravelSpellCard(cardId: string): cardId is 'accompany' | 'retu
 }
 
 /**
- * Creates a deterministic sky-flight SpellTravelEvent scaled to the 2.5x expanded island.
- * Uses high cloud-piercing arc height (46–72m) and crisp vertical launch/landing timing.
+ * Creates a deterministic 5+ second sky-flight SpellTravelEvent across the 1,000 km photoreal world
+ * with soaring cloud-piercing arc height and exact landing ground elevation.
  */
 export function createSkyTravelEvent(
   cardId: SpellTravelCardId,
@@ -78,15 +176,15 @@ export function createSkyTravelEvent(
   landmark: Pick<TravelLandmark, 'name' | 'x' | 'y' | 'z'>,
   participantPlayerIds?: string[]
 ): SpellTravelEvent {
-  const destY = getGroundHeight(landmark.x, landmark.z) + 0.08;
+  const destY = getPhotorealGroundHeight(landmark.x, landmark.z) + 0.08;
   const dist = Math.hypot(landmark.x - origin.x, landmark.z - origin.z);
 
   const launchDurationMs = 1400;
   const descendDurationMs = 1200;
-  const flightDurationMs = Math.max(3200, Math.min(6400, Math.round(3000 + dist * 4.2)));
-  const arcHeight = Math.round(72 + Math.min(64, dist * 0.085));
+  const flightDurationMs = Math.max(3600, Math.min(7500, Math.round(3400 + dist * 3.2)));
+  const arcHeight = Math.round(92 + Math.min(140, dist * 0.085));
   const curveOffset =
-    cardId === 'drift' ? 42 : Math.max(14, Math.min(38, Math.round(dist * 0.045)));
+    cardId === 'drift' ? 48 : Math.max(18, Math.min(54, Math.round(dist * 0.045)));
   const seed = Math.floor(Math.random() * 900000) + 1000;
 
   return {

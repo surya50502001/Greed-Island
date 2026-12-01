@@ -12,7 +12,7 @@ import {
   getAllTravelLandmarks,
   getDiscoveredLandmarkIds,
 } from '../../systems/travelSpellSystem';
-import { getGroundHeight } from '../../world/terrain';
+import { getPhotorealGroundHeight } from '../../world/photorealWorld';
 
 describe('Greed Island spell travel & summoning cards', () => {
   it('registers all five spell cards in CARD_DEFINITIONS and gives 1 copy of every card in starter inventory', () => {
@@ -82,7 +82,7 @@ describe('Greed Island spell travel & summoning cards', () => {
     const ev = createSkyTravelEvent(
       'accompany',
       'p1',
-      { x: 0, y: getGroundHeight(0, 0), z: 0 },
+      { x: 0, y: getPhotorealGroundHeight(0, 0), z: 0 },
       crystalPeak
     );
 
@@ -94,6 +94,6 @@ describe('Greed Island spell travel & summoning cards', () => {
     const end = evaluateTravelCurve(ev, ev.totalDurationMs, 0, 1);
     expect(end.x).toBeCloseTo(crystalPeak.x);
     expect(end.z).toBeCloseTo(crystalPeak.z);
-    expect(end.y).toBeCloseTo(getGroundHeight(crystalPeak.x, crystalPeak.z) + 0.08);
+    expect(end.y).toBeCloseTo(getPhotorealGroundHeight(crystalPeak.x, crystalPeak.z) + 0.08);
   });
 });

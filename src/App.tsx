@@ -105,6 +105,7 @@ import {
   getSlotIndexForAction,
   resolveKeyboardGameAction,
 } from './domain/input/controls';
+import { IslandMapModal } from './components/raids/IslandMapModal';
 import { RaidRewardModal } from './components/raids/RaidRewardModal';
 import {
   GreedSignalRClient,
@@ -952,9 +953,6 @@ export function App() {
   void leaveRaid;
   void rollRaidTier;
   void selectRaidSpawnLocation;
-  void allTravelLandmarks;
-  void handleSelectMapTravel;
-
   const spawnPrototypeRaid = useCallback((immediateGathering = false) => {
     const now = Date.now() / 1000;
     const activeCount = raidsRef.current.filter(
@@ -1264,7 +1262,6 @@ export function App() {
   void handleJoinRaid;
   void handleLeaveRaid;
   void handleBeginEncounter;
-  void mapTravelMode;
 
   // Cleanup any active Atomic audio on unmount
   useEffect(() => {
@@ -1622,6 +1619,31 @@ export function App() {
         deckState={deckState}
         castBanner={castBanner}
         waveStatus={waveStatus}
+      />
+      <IslandMapModal
+        isOpen={isMapOpen && !isDead}
+        raids={raidsRef.current}
+        playerPos={{
+          x: playerPosRef.current.x,
+          y: playerPosRef.current.y,
+          z: playerPosRef.current.z,
+        }}
+        playerYaw={playerYawRef.current}
+        remotePlayers={mpRoomPlayers}
+        nowSec={raidUiTick}
+        selectedRaidId={selectedMapRaidId}
+        trackedRaidId={trackedRaidId}
+        travelMode={mapTravelMode}
+        travelLandmarks={allTravelLandmarks}
+        onSelectTravelDestination={handleSelectMapTravel}
+        onCancelTravelMode={() => setMapTravelMode(null)}
+        onSelectRaid={setSelectedMapRaidId}
+        onTrackRaid={setTrackedRaidId}
+        onSpawnPrototypeRaid={() => spawnPrototypeRaid(false)}
+        onClose={() => {
+          setIsMapOpen(false);
+          setMapTravelMode(null);
+        }}
       />
       <RaidRewardModal
         grant={claimedRewardGrant}

@@ -1,17 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { BiomeId, ISLAND_RADIUS, WORLD_METERS_TO_LORE_MILES } from '../../domain/world/island';
+import { BiomeId, WORLD_METERS_TO_LORE_MILES } from '../../domain/world/island';
 import {
   computeCardinalDirection,
   computeDistanceMeters,
-  WORLD_MAP_SPAN,
-  worldToMapPoint,
   yawToMapRotationDeg,
 } from '../../domain/world/mapProjection';
 import { Vec3 } from '../../domain/math/vec3';
 import { RaidEvent } from '../../domain/raids/types';
 import { RemotePlayerSnapshot } from '../../network/SignalRClient';
 import { getAllTravelLandmarks, TravelLandmark } from '../../systems/travelSpellSystem';
-import { getIslandTopographicDataUrl } from '../../utils/terrainMapTexture';
+import { getPhotorealTopographicDataUrl } from '../../utils/terrainMapTexture';
+import { getPhotorealGroundHeight } from '../../world/photorealWorld';
 
 interface IslandMapModalProps {
   isOpen: boolean;
@@ -41,6 +40,22 @@ const BIOME_COLOR: Record<BiomeId, string> = {
 };
 
 const MAP_SIZE = 340;
+const PHOTOREAL_MAP_SPAN = 3200;
+
+function projectToMap(
+  worldX: number,
+  worldZ: number,
+  zoom: number,
+  centerX: number,
+  centerZ: number
+): { x: number; y: number } {
+  const half = MAP_SIZE / 2;
+  const scale = (MAP_SIZE / PHOTOREAL_MAP_SPAN) * zoom;
+  return {
+    x: half + (worldX - centerX) * scale,
+    y: half + (worldZ - centerZ) * scale,
+  };
+}
 
 function raidStatusAccent(status: RaidEvent['status']): { color: string; label: string } {
   switch (status) {
@@ -77,11 +92,17 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
 }) => {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
+  const [customPin, setCustomPin] = useState<TravelLandmark | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
   const [cursorCoords, setCursorCoords] = useState<{ x: number; z: number } | null>(null);
-  const dragRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null);
-  const topoMapUrl = useMemo(() => getIslandTopographicDataUrl(768), []);
+  const dragRef = useRef<{
+    pointerId: number;
+    lastX: number;
+    lastY: number;
+    totalMove: number;
+  } | null>(null);
+  const topoMapUrl = useMemo(() => getPhotorealTopographicDataUrl(768, PHOTOREAL_MAP_SPAN), []);
   const landmarks = useMemo(
     () => travelLandmarks ?? getAllTravelLandmarks(),
     [travelLandmarks]
@@ -90,10 +111,13 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
   if (!isOpen) return null;
 
   const activeLandmark =
-    landmarks.find((l) => l.id === selectedLandmarkId) ??
-    landmarks[1] ??
-    landmarks[0] ??
-    null;
+    (selectedLandmarkId === '__custom__' && customPin)
+      ? customPin
+      : landmarks.find((l) => l.id === selectedLandmarkId) ??
+        customPin ??
+        landmarks[1] ??
+        landmarks[0] ??
+        null;
 
   const visibleRaids = raids.filter(
     (r) =>
@@ -108,16 +132,15 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
     null;
 
   const visibleRemotes = remotePlayers.filter((rp) => rp.isAlive && !rp.isInvisible);
-  const mapTopLeft = worldToMapPoint(
-    -WORLD_MAP_SPAN / 2,
-    -WORLD_MAP_SPAN / 2,
-    MAP_SIZE,
+  const mapTopLeft = projectToMap(
+    -PHOTOREAL_MAP_SPAN / 2,
+    -PHOTOREAL_MAP_SPAN / 2,
     zoom,
     pan.x,
     pan.z
   );
   const mapSpanPx = MAP_SIZE * zoom;
-  const playerPt = worldToMapPoint(playerPos.x, playerPos.z, MAP_SIZE, zoom, pan.x, pan.z);
+  const playerPt = projectToMap(playerPos.x, playerPos.z, zoom, pan.x, pan.z);
   const playerRotDeg = yawToMapRotationDeg(playerYaw);
 
   const handlePanStart = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -126,14 +149,19 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
     } catch {
       // Ignore
     }
-    dragRef.current = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+    dragRef.current = {
+      pointerId: e.pointerId,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      totalMove: 0,
+    };
   };
 
   const handlePanMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * MAP_SIZE;
     const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * MAP_SIZE;
-    const scale = (MAP_SIZE / WORLD_MAP_SPAN) * zoom;
+    const scale = (MAP_SIZE / PHOTOREAL_MAP_SPAN) * zoom;
     const worldX = Math.round(pan.x + (px - MAP_SIZE / 2) / scale);
     const worldZ = Math.round(pan.z + (py - MAP_SIZE / 2) / scale);
     setCursorCoords({ x: worldX, z: worldZ });
@@ -141,18 +169,43 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
     if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
     const dx = e.clientX - dragRef.current.lastX;
     const dy = e.clientY - dragRef.current.lastY;
+    dragRef.current.totalMove += Math.abs(dx) + Math.abs(dy);
     dragRef.current.lastX = e.clientX;
     dragRef.current.lastY = e.clientY;
-    const worldPerPx = WORLD_MAP_SPAN / (MAP_SIZE * zoom);
+    const worldPerPx = PHOTOREAL_MAP_SPAN / (MAP_SIZE * zoom);
     setPan((prev) => ({
-      x: Math.max(-ISLAND_RADIUS, Math.min(ISLAND_RADIUS, prev.x - dx * worldPerPx)),
-      z: Math.max(-ISLAND_RADIUS, Math.min(ISLAND_RADIUS, prev.z - dy * worldPerPx)),
+      x: Math.max(-50000, Math.min(50000, prev.x - dx * worldPerPx)),
+      z: Math.max(-50000, Math.min(50000, prev.z - dy * worldPerPx)),
     }));
   };
 
   const handlePanEnd = (e: React.PointerEvent<SVGSVGElement>) => {
     if (dragRef.current?.pointerId === e.pointerId) {
+      const wasClick = dragRef.current.totalMove < 6;
       dragRef.current = null;
+      if (wasClick) {
+        // Drop a custom Accompany / Return travel waypoint anywhere on the 1,000 km continent map!
+        const rect = e.currentTarget.getBoundingClientRect();
+        const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * MAP_SIZE;
+        const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * MAP_SIZE;
+        const scale = (MAP_SIZE / PHOTOREAL_MAP_SPAN) * zoom;
+        const wx = Math.round(pan.x + (px - MAP_SIZE / 2) / scale);
+        const wz = Math.round(pan.z + (py - MAP_SIZE / 2) / scale);
+        const wy = getPhotorealGroundHeight(wx, wz) + 0.12;
+        const pin: TravelLandmark = {
+          id: '__custom__',
+          name: `Custom Pin (${wx}, ${wz})`,
+          kind: 'landmark',
+          biome: wy > 80 ? 'volcanic' : 'forest',
+          subtitle: `Elevation ${Math.round(wy)}m · Direct Accompany / Return Destination`,
+          x: wx,
+          y: wy,
+          z: wz,
+          radius: 30,
+        };
+        setCustomPin(pin);
+        setSelectedLandmarkId('__custom__');
+      }
     }
   };
 
@@ -329,7 +382,7 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                   (() => {
                     const tr = visibleRaids.find((r) => r.raidId === trackedRaidId);
                     if (!tr) return null;
-                    const rp = worldToMapPoint(tr.location.x, tr.location.z, MAP_SIZE, zoom, pan.x, pan.z);
+                    const rp = projectToMap(tr.location.x, tr.location.z, zoom, pan.x, pan.z);
                     return (
                       <line
                         x1={playerPt.x}
@@ -346,10 +399,9 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                 {/* Fast-Travel Trajectory Arc Preview */}
                 {activeLandmark &&
                   (() => {
-                    const dst = worldToMapPoint(
+                    const dst = projectToMap(
                       activeLandmark.x,
                       activeLandmark.z,
-                      MAP_SIZE,
                       zoom,
                       pan.x,
                       pan.z
@@ -370,7 +422,7 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
 
                 {/* Interactive Multi-Biome Fast-Travel Landmarks & Arenas */}
                 {landmarks.map((lm) => {
-                  const pt = worldToMapPoint(lm.x, lm.z, MAP_SIZE, zoom, pan.x, pan.z);
+                  const pt = projectToMap(lm.x, lm.z, zoom, pan.x, pan.z);
                   const isSel = activeLandmark?.id === lm.id;
                   const isArena = lm.kind === 'arena';
                   const pinCol = isArena ? '#f97316' : (BIOME_COLOR[lm.biome] ?? '#eab338');
@@ -415,9 +467,32 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                   );
                 })}
 
+                {/* Custom Click-to-Fly Accompany / Return Pin */}
+                {customPin && (() => {
+                  const cpt = projectToMap(customPin.x, customPin.z, zoom, pan.x, pan.z);
+                  return (
+                    <g
+                      style={{ cursor: 'pointer' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedLandmarkId('__custom__');
+                        if (travelMode && onSelectTravelDestination) {
+                          onSelectTravelDestination(customPin, travelMode);
+                        }
+                      }}
+                    >
+                      <circle cx={cpt.x} cy={cpt.y} r={10} fill="#38bdf8" fillOpacity={0.25} stroke="#38bdf8" strokeWidth={1.8} />
+                      <circle cx={cpt.x} cy={cpt.y} r={3.8} fill="#e0f2fe" stroke="#0f172a" strokeWidth={1.2} />
+                      <text x={cpt.x} y={cpt.y - 12} textAnchor="middle" fontSize={8.5} fontWeight="bold" fill="#7dd3fc">
+                        Custom Pin
+                      </text>
+                    </g>
+                  );
+                })()}
+
                 {/* Remote Players (actual live multiplayer snapshots) */}
                 {visibleRemotes.map((rp) => {
-                  const pt = worldToMapPoint(rp.x, rp.z, MAP_SIZE, zoom, pan.x, pan.z);
+                  const pt = projectToMap(rp.x, rp.z, zoom, pan.x, pan.z);
                   return (
                     <g key={rp.playerId}>
                       <circle
@@ -443,10 +518,9 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
 
                 {/* Raid Markers */}
                 {visibleRaids.map((raid) => {
-                  const pt = worldToMapPoint(
+                  const pt = projectToMap(
                     raid.location.x,
                     raid.location.z,
-                    MAP_SIZE,
                     zoom,
                     pan.x,
                     pan.z
@@ -554,7 +628,7 @@ export const IslandMapModal: React.FC<IslandMapModalProps> = ({
                   pointerEvents: 'none',
                 }}
               >
-                Scale · ~100 mi Continent
+                Scale · 1,000 km Continent (Click Anywhere to Pin)
               </div>
             </div>
 

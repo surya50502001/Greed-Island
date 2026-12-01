@@ -85,11 +85,11 @@ export const STATE_CLIP_CANDIDATES: Record<CharacterLocomotionState, string[]> =
   Dodge: ['Dodge', 'Roll', 'Evade'],
   HitReaction: ['HitReaction', 'Hit', 'Damage'],
   Death: ['Death', 'Die'],
-  FlightTakeoff: ['FlightTakeoff', 'Takeoff', 'JumpStart'],
-  FlightHover: ['FlightHover', 'Hover'],
+  FlightTakeoff: ['FlightTakeoff', 'FlightForward', 'Takeoff', 'JumpStart'],
+  FlightHover: ['FlightForward', 'FlightHover', 'Hover'],
   FlightForward: ['FlightForward', 'Fly'],
-  FlightAscend: ['FlightAscend', 'FlyUp', 'FlightForward'],
-  FlightDescend: ['FlightDescend', 'FlyDown', 'FlightHover'],
+  FlightAscend: ['FlightForward', 'FlightAscend', 'FlyUp'],
+  FlightDescend: ['FlightForward', 'FlightDescend', 'FlyDown', 'FlightHover'],
   FlightLand: ['FlightLand', 'Land'],
 };
 

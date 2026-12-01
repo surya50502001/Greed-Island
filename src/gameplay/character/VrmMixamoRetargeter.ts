@@ -31,6 +31,7 @@ const CLIP_NAME_MAP: Record<string, string> = {
   combo_6: 'Attack6',
   combat_idle: 'CombatIdle',
   combat_run: 'CombatRun',
+  flying: 'FlightForward',
   // Flash Assault mocap override hooks
   flash_dash: 'FlashDash',
   flashdash: 'FlashDash',
