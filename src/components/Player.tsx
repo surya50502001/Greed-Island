@@ -58,6 +58,10 @@ import {
   findCharacterBoneSockets,
   ModularCharacterAttachments,
 } from '../entities/ModularCharacter';
+import {
+  buildCidCostumeAttachments,
+  CidCostumeAttachmentSet,
+} from '../entities/CidCostumeBinder';
 import { AtomicSwordSignVFX } from '../vfx/AtomicSwordSignVFX';
 import {
   AtomicCinState,
@@ -215,8 +219,8 @@ export function Player({
   const mixamoGltf = useGLTF('/models/animations_mixamo.glb');
   const swordMocapGltf = useGLTF('/models/sword_mocap.glb');
   const swordCombatPackGltf = useGLTF('/models/sword_combat_pack.glb');
-  const scene = isShadowSovereign ? cidCostumeGltf.scene : baseGltf.scene;
-  const animations = isShadowSovereign ? cidCostumeGltf.animations : baseGltf.animations;
+  const scene = baseGltf.scene;
+  const animations = baseGltf.animations;
   void spellCastCounter;
 
   const groupRef = useRef<THREE.Group>(null);
@@ -298,6 +302,7 @@ export function Player({
   const [rightHandBone, setRightHandBone] = useState<THREE.Object3D | null>(null);
   const [leftHandBone, setLeftHandBone] = useState<THREE.Object3D | null>(null);
   const [boneSockets, setBoneSockets] = useState<CharacterBoneSockets | null>(null);
+  const [cidCostume, setCidCostume] = useState<CidCostumeAttachmentSet | null>(null);
   const [handInvScale, setHandInvScale] = useState<number>(1);
   const [modelNormScale, setModelNormScale] = useState<number>(1);
   const [modelOffsetY, setModelOffsetY] = useState<number>(0);
@@ -714,7 +719,13 @@ export function Player({
       const relScale = (worldScale.x || 1) / (modelWorldScale.x || 1);
       setHandInvScale(1 / ((relScale || 1) * normScale));
       setRightHandBone(hand);
-      setBoneSockets(findCharacterBoneSockets(scene));
+      const sockets = findCharacterBoneSockets(scene);
+      setBoneSockets(sockets);
+      const cidSet = buildCidCostumeAttachments(scene, cidCostumeGltf.scene, sockets);
+      setCidCostume((prev) => {
+        prev?.dispose();
+        return cidSet;
+      });
 
       const fingers: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }> = [];
       (hand as THREE.Object3D).traverse((child) => {
@@ -752,7 +763,13 @@ export function Player({
       });
       leftFingersRef.current = fingersL;
     }
-  }, [scene, generatedClips, modelUrl]);
+  }, [scene, generatedClips, modelUrl, cidCostumeGltf.scene]);
+
+  useEffect(() => {
+    return () => {
+      cidCostume?.dispose();
+    };
+  }, [cidCostume]);
 
   // Apply 0.25 opacity when Invisibility is active while preserving VRM alpha flags on restore
   useEffect(() => {
@@ -2064,10 +2081,10 @@ export function Player({
   });
 
   useEffect(() => {
-    if (appearanceConfig && !isShadowSovereign) {
+    if (appearanceConfig) {
       applyAppearanceTints(scene, appearanceConfig);
     }
-  }, [scene, appearanceConfig, isShadowSovereign]);
+  }, [scene, appearanceConfig]);
 
   const isVrmModel = Boolean(scene.getObjectByName('J_Bip_C_Hips'));
   const isSoldierModel = modelUrl.includes('Soldier.glb');
@@ -2106,6 +2123,10 @@ export function Player({
           showStaff={!hasWeapon}
         />
       )}
+      {isShadowSovereign &&
+        cidCostume?.boneGroups.map(({ bone, group }, idx) =>
+          createPortal(<primitive key={`cid-bone-${idx}`} object={group} />, bone)
+        )}
 
       {/* Blade-Following Anime Slash Ribbon Trail */}
       <mesh
