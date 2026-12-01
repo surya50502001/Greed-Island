@@ -251,6 +251,7 @@ export function applyAppearanceTints(
         typed.color.set(config.colors.clothing).multiplyScalar(outfitTintBoost * unlitBalance);
       }
       typed.needsUpdate = true;
+      delete typed.userData.__shadowSnap;
     }
   });
 }
@@ -318,7 +319,8 @@ export function applyShadowSovereignTransition(
       const matName = typed.name || '';
       const combined = `${meshName} ${matName}`;
 
-      if (!typed.userData.__shadowSnap) {
+      const existingSnap = typed.userData.__shadowSnap as ShadowMatSnapshot | undefined;
+      if (!existingSnap || !(existingSnap.color instanceof THREE.Color)) {
         typed.userData.__shadowSnap = {
           color: typed.color.clone(),
           emissive: isStd ? (typed as THREE.MeshStandardMaterial).emissive.clone() : undefined,
@@ -334,14 +336,18 @@ export function applyShadowSovereignTransition(
       const snap = typed.userData.__shadowSnap as ShadowMatSnapshot;
 
       if (!active) {
-        typed.color.copy(snap.color);
+        if (snap.color instanceof THREE.Color) {
+          typed.color.copy(snap.color);
+        }
         typed.visible = snap.visible ?? true;
         typed.transparent = snap.transparent;
         typed.opacity = snap.opacity;
         typed.depthWrite = snap.depthWrite;
-        if (isStd && snap.emissive) {
+        if (isStd) {
           const std = typed as THREE.MeshStandardMaterial;
-          std.emissive.copy(snap.emissive);
+          if (snap.emissive instanceof THREE.Color) {
+            std.emissive.copy(snap.emissive);
+          }
           std.emissiveIntensity = snap.emissiveIntensity ?? 0;
           std.roughness = snap.roughness ?? 0.72;
           std.metalness = snap.metalness ?? 0;
@@ -376,8 +382,10 @@ export function applyShadowSovereignTransition(
         // Hide covered base clothing cleanly once the newly rigged garment settles over it
         const hideUnderCloth = replaced > 0.65;
         typed.visible = !hideUnderCloth;
-        typed.color.copy(snap.color);
-        if (isStd && snap.emissive) {
+        if (snap.color instanceof THREE.Color) {
+          typed.color.copy(snap.color);
+        }
+        if (isStd && snap.emissive instanceof THREE.Color) {
           (typed as THREE.MeshStandardMaterial).emissive.copy(snap.emissive);
           (typed as THREE.MeshStandardMaterial).emissiveIntensity = snap.emissiveIntensity ?? 0;
         }
@@ -388,14 +396,17 @@ export function applyShadowSovereignTransition(
       // Without external outfit .glb loaded yet: keep full original lighting/albedo readability
       // and pulse only a subtle narrow contour wave while assembling.
       typed.visible = true;
-      typed.color.copy(snap.color);
+      if (snap.color instanceof THREE.Color) {
+        typed.color.copy(snap.color);
+      }
       const slotHeight = isBoots ? 0.14 : isLower ? 0.42 : 0.7;
       const wavePeak = Math.max(0, 1 - Math.abs(opts.sweep01 - slotHeight) / 0.18);
 
       if (isStd) {
         const std = typed as THREE.MeshStandardMaterial;
+        const baseEm = snap.emissive instanceof THREE.Color ? snap.emissive : SHADOW_RIM_ACCENT;
         std.emissive
-          .copy(snap.emissive ?? SHADOW_RIM_ACCENT)
+          .copy(baseEm)
           .lerp(isBoots ? SHADOW_BOOT_ACCENT : SHADOW_RIM_ACCENT, wavePeak * 0.75);
         std.emissiveIntensity = (snap.emissiveIntensity ?? 0) + wavePeak * 0.65;
       }

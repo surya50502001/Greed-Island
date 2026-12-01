@@ -31,28 +31,49 @@ export interface ShadowSovereignAttireProps {
   active: boolean;
   partRevealsRef: React.MutableRefObject<PartRevealMap>;
   horizSpeedRef: React.MutableRefObject<number>;
-  onExternalOutfitLoaded?: (loaded: boolean) => void;
+  hasExternalOutfitRef: React.MutableRefObject<boolean>;
 }
 
-let cachedAvailability: Promise<boolean> | null = null;
+let cachedOutfitPromise: Promise<THREE.Group | null> | null = null;
 let cachedOutfitScene: THREE.Group | null = null;
 
-function checkOutfitAssetAvailable(): Promise<boolean> {
+function loadSharedOutfitScene(): Promise<THREE.Group | null> {
   if (typeof window === 'undefined' || typeof fetch === 'undefined') {
-    return Promise.resolve(false);
+    return Promise.resolve(null);
   }
-  if (!cachedAvailability) {
-    cachedAvailability = fetch(SHADOW_OUTFIT_MODEL_URL, { method: 'HEAD' })
-      .then((res) => {
-        if (!res.ok) return false;
+  if (cachedOutfitScene) {
+    return Promise.resolve(cachedOutfitScene);
+  }
+  if (!cachedOutfitPromise) {
+    cachedOutfitPromise = fetch(SHADOW_OUTFIT_MODEL_URL)
+      .then(async (res) => {
+        if (!res.ok) return null;
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         // Reject Vite SPA index.html fallback when the binary .glb has not been placed yet
-        if (ct.includes('text/html') || ct.includes('text/plain')) return false;
-        return true;
+        if (ct.includes('text/html') || ct.includes('text/plain')) return null;
+        const buffer = await res.arrayBuffer();
+        if (buffer.byteLength < 12) return null;
+        const magic = new Uint32Array(buffer, 0, 1)[0];
+        if (magic !== 0x46546c67) return null; // 'glTF' binary magic
+        const loader = new GLTFLoader();
+        return await new Promise<THREE.Group | null>((resolve) => {
+          loader.parse(
+            buffer,
+            '',
+            (gltf) => {
+              cachedOutfitScene = gltf.scene;
+              resolve(gltf.scene);
+            },
+            () => resolve(null)
+          );
+        });
       })
-      .catch(() => false);
+      .catch(() => {
+        cachedOutfitPromise = null;
+        return null;
+      });
   }
-  return cachedAvailability;
+  return cachedOutfitPromise;
 }
 
 export function ShadowSovereignAttire({
@@ -62,7 +83,7 @@ export function ShadowSovereignAttire({
   active,
   partRevealsRef,
   horizSpeedRef,
-  onExternalOutfitLoaded,
+  hasExternalOutfitRef,
 }: ShadowSovereignAttireProps) {
   const boundOutfitRef = useRef<BoundShadowOutfit | null>(null);
   const lastYawRef = useRef(0);
@@ -80,7 +101,7 @@ export function ShadowSovereignAttire({
         isVrmModel
       );
       boundOutfitRef.current = bound;
-      onExternalOutfitLoaded?.(bound.parts.length > 0);
+      hasExternalOutfitRef.current = bound.parts.length > 0;
     };
 
     if (cachedOutfitScene) {
@@ -89,39 +110,26 @@ export function ShadowSovereignAttire({
         cancelled = true;
         boundOutfitRef.current?.dispose();
         boundOutfitRef.current = null;
-        onExternalOutfitLoaded?.(false);
+        hasExternalOutfitRef.current = false;
       };
     }
 
-    void checkOutfitAssetAvailable().then((available) => {
+    void loadSharedOutfitScene().then((outfitScene) => {
       if (cancelled) return;
-      if (!available) {
-        onExternalOutfitLoaded?.(false);
+      if (!outfitScene) {
+        hasExternalOutfitRef.current = false;
         return;
       }
-
-      const loader = new GLTFLoader();
-      loader.load(
-        SHADOW_OUTFIT_MODEL_URL,
-        (gltf) => {
-          if (cancelled) return;
-          cachedOutfitScene = gltf.scene;
-          attachOutfit(gltf.scene);
-        },
-        undefined,
-        () => {
-          if (!cancelled) onExternalOutfitLoaded?.(false);
-        }
-      );
+      attachOutfit(outfitScene);
     });
 
     return () => {
       cancelled = true;
       boundOutfitRef.current?.dispose();
       boundOutfitRef.current = null;
-      onExternalOutfitLoaded?.(false);
+      hasExternalOutfitRef.current = false;
     };
-  }, [characterRoot, sockets, isVrmModel, onExternalOutfitLoaded]);
+  }, [characterRoot, sockets, isVrmModel, hasExternalOutfitRef]);
 
   useFrame(({ clock }, delta) => {
     const bound = boundOutfitRef.current;

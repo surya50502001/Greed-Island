@@ -281,5 +281,19 @@ describe('Milestone A: Master Card Catalog, Combat Styles & Player Deck Store', 
     expect((bootsMesh.material as THREE.MeshStandardMaterial).color.getHexString()).toBe(origBootsHex);
     expect((bootsMesh.material as THREE.MeshStandardMaterial).visible).toBe(true);
     expect((bootsMesh.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(1);
+
+    // Guard against THREE.Material.clone() JSON-serializing __shadowSnap.color into a plain number
+    const clonedCoat = (coatMesh.material as THREE.MeshStandardMaterial).clone();
+    coatMesh.material = clonedCoat;
+    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, true, {
+      sweep01: 0.25,
+      hasExternalOutfit: true,
+      shoesReplaced01: 0,
+      bottomsReplaced01: 0,
+      topsReplaced01: 0,
+    });
+    expect(clonedCoat.color.getHexString()).toBe(origCoatHex);
+    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, false, 0);
+    expect(clonedCoat.color.getHexString()).toBe(origCoatHex);
   });
 });

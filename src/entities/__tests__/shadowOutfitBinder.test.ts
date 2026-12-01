@@ -78,6 +78,7 @@ describe('ShadowOutfitBinder cross-skeleton compatibility', () => {
   it('classifies garment pieces into 9-phase assembly slots and excludes face/hair/skin identity meshes', () => {
     expect(classifyOutfitPart('shadow_boot_L', 'BootMat')).toBe('leftBoot');
     expect(classifyOutfitPart('shadow_boot_R', 'BootMat')).toBe('rightBoot');
+    expect(classifyOutfitPart('shadow_boot_R_1', 'ShadowLeather')).toBe('rightBoot');
     expect(classifyOutfitPart('shadow_pants', 'Cloth')).toBe('pants');
     expect(classifyOutfitPart('shadow_belt', 'Leather')).toBe('belt');
     expect(classifyOutfitPart('shadow_inner_tunic', 'Cloth')).toBe('innerTunic');

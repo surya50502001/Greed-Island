@@ -33,6 +33,8 @@ export interface BoundOutfitPart {
   slot: OutfitGarmentSlot;
   revealUniform: { value: number };
   edgeColorUniform: { value: THREE.Color };
+  timeUniform: { value: number };
+  windUniform: { value: number };
   minY: number;
   maxY: number;
 }
@@ -40,7 +42,6 @@ export interface BoundOutfitPart {
 export interface BoundShadowOutfit {
   group: THREE.Group;
   parts: BoundOutfitPart[];
-  cloakChainBones: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; depth: number }>;
   dispose: () => void;
 }
 
@@ -149,7 +150,7 @@ export function isExcludedBodyIdentityMesh(meshName: string, matName: string): b
 export function classifyOutfitPart(meshName: string, matName: string): OutfitGarmentSlot {
   const combined = `${meshName} ${matName}`;
   if (/boot|shoe|greave/i.test(combined)) {
-    return /(_R\b|right|\bR_)/i.test(combined) ? 'rightBoot' : 'leftBoot';
+    return /(_R(?:$|[^a-z])|right|(?:^|[^a-z])R_)/i.test(combined) ? 'rightBoot' : 'leftBoot';
   }
   if (/belt|buckle|sash|waist/i.test(combined)) return 'belt';
   if (/pant|trouser|bottom|thigh|legging/i.test(combined)) return 'pants';
@@ -204,11 +205,18 @@ function patchGarmentMaterialWithReveal(
   rawMat: THREE.Material,
   slot: OutfitGarmentSlot,
   minY: number,
-  maxY: number
+  maxY: number,
+  sharedRevealUniform?: { value: number },
+  sharedEdgeColorUniform?: { value: THREE.Color },
+  sharedTimeUniform?: { value: number },
+  sharedWindUniform?: { value: number },
+  clothWaveDirZ = 1
 ): {
   material: THREE.MeshStandardMaterial;
   revealUniform: { value: number };
   edgeColorUniform: { value: THREE.Color };
+  timeUniform: { value: number };
+  windUniform: { value: number };
 } {
   const mat = (
     (rawMat as THREE.MeshStandardMaterial).isMeshStandardMaterial
@@ -224,17 +232,22 @@ function patchGarmentMaterialWithReveal(
   mat.side = THREE.DoubleSide;
   mat.transparent = false;
   mat.depthWrite = true;
-  mat.roughness = Math.min(Math.max(mat.roughness ?? 0.6, 0.35), 0.85);
+  mat.roughness = Math.min(Math.max(mat.roughness ?? 0.6, 0.24), 0.85);
 
-  const revealUniform = { value: 0 };
-  const edgeColorUniform = { value: new THREE.Color('#a855f7') };
+  const revealUniform = sharedRevealUniform ?? { value: 0 };
+  const edgeColorUniform = sharedEdgeColorUniform ?? { value: new THREE.Color('#a855f7') };
+  const timeUniform = sharedTimeUniform ?? { value: 0 };
+  const windUniform = sharedWindUniform ?? { value: 0.2 };
   const span = Math.max(0.05, maxY - minY);
   const topDown = slot === 'hood' || slot === 'cloak' || slot === 'sleeves' ? 1.0 : 0.0;
+  const isFlowCloth = slot === 'cloak' || slot === 'longcoat';
 
   mat.customProgramCacheKey = () => `shadow-garment-reveal-${slot}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uShadowReveal = revealUniform;
     shader.uniforms.uShadowEdgeColor = edgeColorUniform;
+    shader.uniforms.uClothTime = timeUniform;
+    shader.uniforms.uClothWind = windUniform;
     shader.uniforms.uMinY = { value: minY };
     shader.uniforms.uSpanY = { value: span };
     shader.uniforms.uTopDown = { value: topDown };
@@ -243,12 +256,25 @@ function patchGarmentMaterialWithReveal(
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uClothTime;
+        uniform float uClothWind;
         varying float vGarmentHeightNorm;`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vGarmentHeightNorm = clamp((position.y - ${minY.toFixed(4)}) / ${span.toFixed(4)}, 0.0, 1.0);`
+        vGarmentHeightNorm = clamp((position.y - ${minY.toFixed(4)}) / ${span.toFixed(4)}, 0.0, 1.0);
+        ${
+          isFlowCloth
+            ? `
+        float hemFlex = pow(clamp(1.0 - vGarmentHeightNorm, 0.0, 1.0), 1.45);
+        float clothWave = sin(uClothTime * (3.2 + uClothWind * 3.5) + transformed.x * 6.5 - vGarmentHeightNorm * 5.0) * (0.018 + uClothWind * 0.042) * hemFlex;
+        float clothDrag = (${clothWaveDirZ.toFixed(1)}) * (uClothWind * ${slot === 'cloak' ? '0.24' : '0.07'} * hemFlex);
+        transformed.z += clothDrag + clothWave;
+        transformed.x += cos(uClothTime * 2.6 + transformed.y * 4.2) * (0.012 + uClothWind * 0.018) * hemFlex;
+        `
+            : ''
+        }`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -278,7 +304,7 @@ function patchGarmentMaterialWithReveal(
   };
   mat.needsUpdate = true;
 
-  return { material: mat, revealUniform, edgeColorUniform };
+  return { material: mat, revealUniform, edgeColorUniform, timeUniform, windUniform };
 }
 
 /**
@@ -298,13 +324,24 @@ export function bindOutfitToCharacterSkeleton(
   const group = new THREE.Group();
   group.name = 'ShadowSovereignBoundOutfit';
 
-  // Compute uniform scale match using hips Y height between outfit skeleton & target skeleton
+  // Compute uniform scale & facing direction matching target skeleton
   let outfitHipsY = 0.9;
+  const footTmp = new THREE.Vector3();
+  const toeTmp = new THREE.Vector3();
+  let hasFoot = false;
+  let hasToe = false;
   cloned.traverse((obj) => {
-    if (resolveCanonicalBoneKey(obj.name) === 'hips') {
+    const key = resolveCanonicalBoneKey(obj.name);
+    if (key === 'hips') {
       const wp = new THREE.Vector3();
       obj.getWorldPosition(wp);
       if (wp.y > 0.1) outfitHipsY = wp.y;
+    } else if (key === 'leftFoot') {
+      obj.getWorldPosition(footTmp);
+      hasFoot = true;
+    } else if (key === 'leftToe') {
+      obj.getWorldPosition(toeTmp);
+      hasToe = true;
     }
   });
   let targetHipsY = outfitHipsY;
@@ -315,13 +352,18 @@ export function bindOutfitToCharacterSkeleton(
     targetCharacterRoot.worldToLocal(localWp.copy(wp));
     if (localWp.y > 0.05) targetHipsY = localWp.y;
   }
+  const outfitFacesNegZ = hasFoot && hasToe ? toeTmp.z < footTmp.z : false;
   const fitScale = THREE.MathUtils.clamp(targetHipsY / Math.max(0.1, outfitHipsY), 0.25, 4.0);
   group.scale.setScalar(fitScale);
-  group.rotation.y = isVrmModel ? Math.PI : 0;
+  group.rotation.y = outfitFacesNegZ !== isVrmModel ? Math.PI : 0;
+  targetCharacterRoot.add(group);
 
-  // Map target skeleton bones once for fast joint rebinding
+  // Map target skeleton bones AND their original rest-pose boneInverses from target's existing SkinnedMeshes
   const targetBoneByName = new Map<string, THREE.Bone>();
   const targetBoneByCanonical = new Map<CanonicalBoneKey, THREE.Bone>();
+  const targetBindInverseByBone = new Map<THREE.Bone, THREE.Matrix4>();
+  let targetSrcBindMatrix: THREE.Matrix4 | null = null;
+
   targetCharacterRoot.traverse((obj) => {
     if ((obj as THREE.Bone).isBone) {
       const bone = obj as THREE.Bone;
@@ -331,20 +373,28 @@ export function bindOutfitToCharacterSkeleton(
         targetBoneByCanonical.set(canon, bone);
       }
     }
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      const sm = obj as THREE.SkinnedMesh;
+      if (!targetSrcBindMatrix) {
+        targetSrcBindMatrix = sm.bindMatrix.clone();
+      }
+      const skel = sm.skeleton;
+      if (skel) {
+        for (let bi = 0; bi < skel.bones.length; bi++) {
+          const b = skel.bones[bi];
+          const inv = skel.boneInverses[bi];
+          if (b && inv && !targetBindInverseByBone.has(b)) {
+            targetBindInverseByBone.set(b, inv.clone());
+          }
+        }
+      }
+    }
   });
 
   const parts: BoundOutfitPart[] = [];
-  const cloakChainBones: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; depth: number }> = [];
   const toAttach: THREE.Object3D[] = [];
 
   cloned.traverse((obj) => {
-    if (/cloak|cape|J_Sec_C_Hood/i.test(obj.name) && (obj as THREE.Bone).isBone) {
-      cloakChainBones.push({
-        bone: obj,
-        restQuat: obj.quaternion.clone(),
-        depth: cloakChainBones.length,
-      });
-    }
     if (!(obj as THREE.Mesh).isMesh) return;
     const mesh = obj as THREE.Mesh;
     const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -356,9 +406,10 @@ export function bindOutfitToCharacterSkeleton(
     toAttach.push(mesh);
   });
 
-  // Re-bind SkinnedMeshes directly onto target skeleton joints
-  const rootInvWorld = new THREE.Matrix4().copy(targetCharacterRoot.matrixWorld).invert();
-  const boneWorldMat = new THREE.Matrix4();
+  targetCharacterRoot.updateMatrixWorld(true);
+  const rootBindMatrix = targetSrcBindMatrix ?? new THREE.Matrix4();
+  // In VRM (-Z forward), back is +Z (+1); in Mixamo (+Z forward), back is -Z (-1)
+  const clothWaveDirZ = outfitFacesNegZ ? 1 : -1;
 
   for (const node of toAttach) {
     const mesh = node as THREE.Mesh;
@@ -374,7 +425,21 @@ export function bindOutfitToCharacterSkeleton(
     const maxY = geo.boundingBox?.max.y ?? 1.6;
 
     const rawMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    const patchedFirst = patchGarmentMaterialWithReveal(rawMats[0], slot, minY, maxY);
+    const sharedReveal = { value: 0 };
+    const sharedEdge = { value: new THREE.Color('#a855f7') };
+    const sharedTime = { value: 0 };
+    const sharedWind = { value: 0.2 };
+    const patchedFirst = patchGarmentMaterialWithReveal(
+      rawMats[0],
+      slot,
+      minY,
+      maxY,
+      sharedReveal,
+      sharedEdge,
+      sharedTime,
+      sharedWind,
+      clothWaveDirZ
+    );
     mesh.geometry = geo;
     mesh.material =
       rawMats.length > 1
@@ -382,9 +447,23 @@ export function bindOutfitToCharacterSkeleton(
             patchedFirst.material,
             ...rawMats
               .slice(1)
-              .map((m) => patchGarmentMaterialWithReveal(m, slot, minY, maxY).material),
+              .map((m) =>
+                patchGarmentMaterialWithReveal(
+                  m,
+                  slot,
+                  minY,
+                  maxY,
+                  sharedReveal,
+                  sharedEdge,
+                  sharedTime,
+                  sharedWind,
+                  clothWaveDirZ
+                ).material
+              ),
           ]
         : patchedFirst.material;
+
+    group.add(mesh);
 
     if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
       const skinned = mesh as THREE.SkinnedMesh;
@@ -403,8 +482,15 @@ export function bindOutfitToCharacterSkeleton(
 
           if (matchedTarget) {
             reboundBones.push(matchedTarget);
-            boneWorldMat.multiplyMatrices(rootInvWorld, matchedTarget.matrixWorld);
-            reboundInverses.push(boneWorldMat.clone().invert());
+            const restInv = targetBindInverseByBone.get(matchedTarget);
+            if (restInv) {
+              reboundInverses.push(restInv.clone());
+            } else if (oldSkel.boneInverses[i]) {
+              reboundInverses.push(oldSkel.boneInverses[i].clone());
+            } else {
+              matchedTarget.updateMatrixWorld(true);
+              reboundInverses.push(matchedTarget.matrixWorld.clone().invert());
+            }
           } else {
             reboundBones.push(origBone);
             reboundInverses.push(oldSkel.boneInverses[i]?.clone() ?? new THREE.Matrix4());
@@ -412,28 +498,26 @@ export function bindOutfitToCharacterSkeleton(
         }
 
         const nextSkeleton = new THREE.Skeleton(reboundBones, reboundInverses);
-        skinned.bind(nextSkeleton, new THREE.Matrix4());
+        skinned.bind(nextSkeleton, rootBindMatrix.clone());
       }
     }
 
     mesh.visible = false;
-    group.add(mesh);
     parts.push({
       mesh,
       slot,
-      revealUniform: patchedFirst.revealUniform,
-      edgeColorUniform: patchedFirst.edgeColorUniform,
+      revealUniform: sharedReveal,
+      edgeColorUniform: sharedEdge,
+      timeUniform: sharedTime,
+      windUniform: sharedWind,
       minY,
       maxY,
     });
   }
 
-  targetCharacterRoot.add(group);
-
   return {
     group,
     parts,
-    cloakChainBones,
     dispose: () => {
       targetCharacterRoot.remove(group);
       for (const p of parts) {
@@ -457,21 +541,16 @@ export function applyPartRevealsToOutfit(
   }
 }
 
-/** Updates multi-bone cloak spring/flow secondary motion cleanly in `useFrame`. */
+/** Updates GPU cloak & coat-hem secondary wave uniforms cleanly in `useFrame` (zero JS bone allocations). */
 export function updateCloakSecondaryMotion(
   outfit: BoundShadowOutfit,
   elapsedSec: number,
   horizSpeed: number,
   yawRate: number
 ): void {
-  if (outfit.cloakChainBones.length === 0) return;
-  const windForce = THREE.MathUtils.clamp(horizSpeed / 12, 0.12, 1.0);
-  for (const entry of outfit.cloakChainBones) {
-    entry.bone.quaternion.copy(entry.restQuat);
-    const wave = Math.sin(elapsedSec * (3.2 + windForce * 3.0) - entry.depth * 0.65);
-    const lift = windForce * 0.28 + wave * (0.06 + windForce * 0.09);
-    const sway = THREE.MathUtils.clamp(yawRate * 0.08, -0.35, 0.35) + Math.cos(elapsedSec * 2.4 + entry.depth) * 0.04;
-    entry.bone.rotateX(-lift);
-    entry.bone.rotateZ(sway);
+  const wind = THREE.MathUtils.clamp(horizSpeed / 11 + Math.abs(yawRate) * 0.05, 0.18, 1.0);
+  for (const part of outfit.parts) {
+    part.timeUniform.value = elapsedSec;
+    part.windUniform.value = wind;
   }
 }

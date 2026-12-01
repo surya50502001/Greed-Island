@@ -616,6 +616,8 @@ export function Player({
         const tunedMats = rawMats.map((mat) => {
           if (!mat) return mat;
           const cloned = mat.clone();
+          // Material.clone() JSON-clones userData and turns THREE.Color snapshots into plain integers
+          delete cloned.userData.__shadowSnap;
           cloned.userData.__origAlpha = {
             transparent: cloned.transparent,
             opacity: cloned.opacity,
@@ -1364,7 +1366,7 @@ export function Player({
           hasExternalOutfit: hasExternalOutfitRef.current,
           shoesReplaced01: Math.min(subInfo.partReveals.leftBoot, subInfo.partReveals.rightBoot),
           bottomsReplaced01: subInfo.partReveals.pants,
-          topsReplaced01: Math.min(subInfo.partReveals.innerTunic, subInfo.partReveals.longcoat),
+          topsReplaced01: Math.max(subInfo.partReveals.innerTunic, subInfo.partReveals.longcoat),
         });
       }
 
@@ -1980,9 +1982,7 @@ export function Player({
           active={isShadowSovereign}
           partRevealsRef={partRevealsRef}
           horizSpeedRef={horizSpeedRef}
-          onExternalOutfitLoaded={(loaded) => {
-            hasExternalOutfitRef.current = loaded;
-          }}
+          hasExternalOutfitRef={hasExternalOutfitRef}
         />
       )}
 
