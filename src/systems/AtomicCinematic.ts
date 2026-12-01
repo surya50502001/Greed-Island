@@ -493,24 +493,24 @@ export function cinematicCamera(s: AtomicCinState): AtomicCameraSample {
         const sub = easeOutCubic(p / 0.65);
         return {
           active: true,
-          orbitYaw: baseYaw + sub * 0.15,
-          pitch: lerp(0.2, 0.3, sub),
-          dist: lerp(6.2, 12.5, sub),
+          orbitYaw: baseYaw + sub * 0.42,
+          pitch: lerp(0.18, 0.34, sub),
+          dist: lerp(6.2, 13.8, sub),
           lateralOffset: 0,
-          lookAtHeight: lerp(1.25, 1.55, sub),
-          fov: lerp(60, 68, sub),
+          lookAtHeight: lerp(1.25, 1.65, sub),
+          fov: lerp(60, 70, sub),
           lerpRate: 7.0,
         };
       }
       const sub = smoothstep01((p - 0.65) / 0.35);
       return {
         active: true,
-        orbitYaw: baseYaw + 0.15,
-        pitch: lerp(0.3, 0.16, sub),
-        dist: lerp(12.5, 4.2, sub),
+        orbitYaw: baseYaw + 0.42,
+        pitch: lerp(0.34, 0.16, sub),
+        dist: lerp(13.8, 4.2, sub),
         lateralOffset: 0,
-        lookAtHeight: lerp(1.55, 1.42, sub),
-        fov: lerp(68, 60, sub),
+        lookAtHeight: lerp(1.65, 1.42, sub),
+        fov: lerp(70, 60, sub),
         lerpRate: 7.5,
       };
     }

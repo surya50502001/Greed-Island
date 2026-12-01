@@ -13,17 +13,25 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {
+  sharedAtomicDistortCenterUniform,
+  sharedAtomicShockUniform,
+} from '../vfx/atomicEnvState';
 
 interface CinematicPostProcessingProps {
   bloomStrength?: number;
   bloomRadius?: number;
   bloomThreshold?: number;
   enabled?: boolean;
+  reducedEffects?: boolean;
 }
 
 const NaNSanitizeShader = {
   uniforms: {
     tDiffuse: { value: null },
+    uAtomicShock: { value: new THREE.Vector4(-1, 0, 0, 0) },
+    uDistortCenter: { value: new THREE.Vector2(0.5, 0.5) },
+    uDistortEnabled: { value: 1 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -34,15 +42,55 @@ const NaNSanitizeShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
+    uniform vec4 uAtomicShock;
+    uniform vec2 uDistortCenter;
+    uniform float uDistortEnabled;
     varying vec2 vUv;
-    void main() {
-      vec4 c = texture2D(tDiffuse, vUv);
+
+    vec3 sanitizePixel(vec3 c) {
       vec3 finite = vec3(
         (c.r >= 0.0 && c.r < 65000.0) ? c.r : 0.0,
         (c.g >= 0.0 && c.g < 65000.0) ? c.g : 0.0,
         (c.b >= 0.0 && c.b < 65000.0) ? c.b : 0.0
       );
-      gl_FragColor = vec4(clamp(finite, 0.0, 12.0), clamp(c.a, 0.0, 1.0));
+      return clamp(finite, 0.0, 12.0);
+    }
+
+    void main() {
+      vec2 sampleUv = vUv;
+      float chromaOffset = 0.0;
+      vec2 radialDir = vec2(0.0);
+
+      if (uDistortEnabled > 0.5) {
+        vec2 delta = vUv - uDistortCenter;
+        float dist = length(delta);
+        radialDir = dist > 0.001 ? delta / dist : vec2(0.0);
+
+        // Subtle late-charge atmospheric spatial pinch toward caster core
+        if (uAtomicShock.z > 0.72) {
+          float pinch = ((uAtomicShock.z - 0.72) / 0.28) * 0.0042 * smoothstep(0.65, 0.05, dist);
+          sampleUv = clamp(vUv + radialDir * pinch, vec2(0.002), vec2(0.998));
+        }
+
+        // Expanding radial detonation shock-ripple & crisp chromatic dispersion along blast crest
+        if (uAtomicShock.y > 0.01) {
+          float waveR = clamp(0.92 - uAtomicShock.y * 0.88, 0.04, 0.92);
+          float band = exp(-pow((dist - waveR) / 0.11, 2.0)) * uAtomicShock.y;
+          float waveDisp = sin((dist - waveR) * 38.0) * 0.0075 * band;
+          sampleUv = clamp(vUv - radialDir * waveDisp, vec2(0.002), vec2(0.998));
+          chromaOffset = band * 0.0032;
+        }
+      }
+
+      vec4 centerPx = texture2D(tDiffuse, sampleUv);
+      vec3 col = sanitizePixel(centerPx.rgb);
+      if (chromaOffset > 0.0001) {
+        float rCh = sanitizePixel(texture2D(tDiffuse, clamp(sampleUv + radialDir * chromaOffset, vec2(0.002), vec2(0.998))).rgb).r;
+        float bCh = sanitizePixel(texture2D(tDiffuse, clamp(sampleUv - radialDir * chromaOffset, vec2(0.002), vec2(0.998))).rgb).b;
+        col = vec3(rCh, col.g, bCh);
+      }
+
+      gl_FragColor = vec4(col, clamp(centerPx.a, 0.0, 1.0));
     }
   `,
 };
@@ -52,6 +100,7 @@ export function CinematicPostProcessing({
   bloomRadius = 0.34,
   bloomThreshold = 1.32,
   enabled = true,
+  reducedEffects = false,
 }: CinematicPostProcessingProps) {
   const { gl, scene, camera, size } = useThree();
 
@@ -60,14 +109,16 @@ export function CinematicPostProcessing({
     ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
       /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent));
 
-  const { composer, bloomPass, renderTarget } = useMemo(() => {
+  const { composer, bloomPass, sanitizePass, renderTarget } = useMemo(() => {
     const target = new THREE.WebGLRenderTarget(size.width, size.height, {
       type: THREE.HalfFloatType,
       samples: isMobileGpu ? 0 : 4,
     });
     const comp = new EffectComposer(gl, target);
     const renderPass = new RenderPass(scene, camera);
-    const sanitizePass = new ShaderPass(NaNSanitizeShader);
+    const sp = new ShaderPass(NaNSanitizeShader);
+    sp.uniforms.uAtomicShock = sharedAtomicShockUniform;
+    sp.uniforms.uDistortCenter = sharedAtomicDistortCenterUniform;
     const bloom = new UnrealBloomPass(
       new THREE.Vector2(size.width, size.height),
       bloomStrength,
@@ -77,12 +128,16 @@ export function CinematicPostProcessing({
     const outputPass = new OutputPass();
 
     comp.addPass(renderPass);
-    comp.addPass(sanitizePass);
+    comp.addPass(sp);
     comp.addPass(bloom);
     comp.addPass(outputPass);
-    return { composer: comp, bloomPass: bloom, renderTarget: target };
+    return { composer: comp, bloomPass: bloom, sanitizePass: sp, renderTarget: target };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl, scene, camera, isMobileGpu]);
+
+  useEffect(() => {
+    sanitizePass.uniforms.uDistortEnabled.value = reducedEffects ? 0 : 1;
+  }, [sanitizePass, reducedEffects]);
 
   useEffect(() => {
     bloomPass.strength = bloomStrength;

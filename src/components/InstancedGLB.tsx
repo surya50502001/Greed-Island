@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import {
+  sharedAtomicOriginUniform,
+  sharedAtomicShockUniform,
+} from '../vfx/atomicEnvState';
 
 export interface InstanceTransform {
   position: [number, number, number];
@@ -102,6 +106,8 @@ function enhanceInstancedMaterial(
   cloned.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
+    shader.uniforms.uAtomicOrigin = sharedAtomicOriginUniform;
+    shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -109,6 +115,8 @@ function enhanceInstancedMaterial(
         `#include <common>
         uniform float uWindTime;
         uniform vec3 uSunDir;
+        uniform vec3 uAtomicOrigin;
+        uniform vec4 uAtomicShock;
         varying float vStylizedH;
         varying vec3 vStylizedWorldPos;
         varying vec3 vViewSunDir;`
@@ -151,6 +159,24 @@ function enhanceInstancedMaterial(
             worldWindDelta.x = sin(uWindTime * ${spd} + swayPhase + gust * 0.8) * trunkBend;
             worldWindDelta.z = cos(uWindTime * ${((wind.speed ?? 1.8) * 0.82).toFixed(2)} + swayPhase * 1.12 + gust * 0.7) * trunkBend * 0.68;
             `
+          }
+          if (uAtomicShock.z > 0.01) {
+            vec2 toOrigin = uAtomicOrigin.xz - instWorldOrigin.xz;
+            float distToOrigin = length(toOrigin);
+            float tPull = smoothstep(42.0, 4.0, distToOrigin) * uAtomicShock.z;
+            vec2 pullDir = distToOrigin > 0.05 ? toOrigin / distToOrigin : vec2(0.0);
+            float tremble = sin(uWindTime * 22.0 + instWorldOrigin.x * 3.1 + instWorldOrigin.z * 2.7) * 0.08;
+            float pullAmp = hNorm * tPull * ${foliageFlag ? '0.45' : '0.18'} * (${worldH});
+            worldWindDelta.xz += pullDir * pullAmp + vec2(tremble * tPull * hNorm);
+          }
+          if (uAtomicShock.y > 0.01 && uAtomicShock.x > 0.1) {
+            vec2 fromOrigin = instWorldOrigin.xz - uAtomicOrigin.xz;
+            float distFromBlast = length(fromOrigin);
+            float waveMask = exp(-pow((distFromBlast - uAtomicShock.x) / 14.0, 2.0)) * uAtomicShock.y;
+            vec2 blastDir = distFromBlast > 0.05 ? fromOrigin / distFromBlast : vec2(1.0, 0.0);
+            float gustAmp = hNorm * waveMask * ${foliageFlag ? '1.15' : '0.42'} * min(4.0, ${worldH});
+            worldWindDelta.xz += blastDir * gustAmp;
+            worldWindDelta.y += hNorm * waveMask * ${foliageFlag ? '0.18' : '0.04'};
           }
         `
             : ''

@@ -1,0 +1,30 @@
+import * as THREE from 'three';
+
+/**
+ * Shared zero-allocation Atomic environment reaction uniforms consumed across
+ * CombatVFX, InstancedGLB foliage, WorldAtmosphere sky/lights, and
+ * CinematicPostProcessing distortion without triggering React re-renders.
+ */
+export const sharedAtomicOriginUniform = {
+  value: new THREE.Vector3(),
+};
+
+/**
+ * x = radial blast distance in meters (-1 when inactive)
+ * y = detonation shock intensity (0..1)
+ * z = charge convergence tension (0..1)
+ * w = sustained shadow domain intensity (0..1)
+ */
+export const sharedAtomicShockUniform = {
+  value: new THREE.Vector4(-1, 0, 0, 0),
+};
+
+/** Screen-space UV [0..1, 0..1] of the active Atomic core for radial atmospheric distortion. */
+export const sharedAtomicDistortCenterUniform = {
+  value: new THREE.Vector2(0.5, 0.5),
+};
+
+export function resetAtomicEnvState(): void {
+  sharedAtomicShockUniform.value.set(-1, 0, 0, 0);
+  sharedAtomicDistortCenterUniform.value.set(0.5, 0.5);
+}

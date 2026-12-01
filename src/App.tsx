@@ -1314,6 +1314,7 @@ export function App() {
           playerPosRef={playerPosRef}
           shieldActive={shieldHp > 0 || ironResolveTimer > 0}
           windstepActive={windstepTimer > 0}
+          reducedEffects={reducedEffects}
           onDamageNumber={handleDamageNumber}
           onHitBossAt={handleSpellBossCheck}
         />
@@ -1498,14 +1499,17 @@ export function App() {
           </Suspense>
         </SceneErrorBoundary>
         <CinematicPostProcessing
+          reducedEffects={reducedEffects}
           bloomStrength={
-            atomicPhase === 'charging'
-              ? 0.32
-              : atomicPhase === 'transformation'
-                ? 0.26
-                : isShadowSovereign
-                  ? 0.24
-                  : 0.2
+            atomicPhase === 'detonation'
+              ? 0.34
+              : atomicPhase === 'charging'
+                ? 0.28
+                : atomicPhase === 'transformation'
+                  ? 0.26
+                  : isShadowSovereign
+                    ? 0.24
+                    : 0.2
           }
         />
       </Canvas>

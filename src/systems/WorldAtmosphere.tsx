@@ -2,6 +2,7 @@ import { MutableRefObject, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { sharedSunDirUniform, sharedWindUniform } from '../components/InstancedGLB';
+import { sharedAtomicShockUniform } from '../vfx/atomicEnvState';
 
 interface WorldAtmosphereProps {
   playerPosRef: MutableRefObject<THREE.Vector3>;
@@ -55,6 +56,7 @@ export function WorldAtmosphere({
         uTime: { value: 0 },
         uSunDir: { value: SUN_DIR.clone() },
         uAtomicBlend: { value: 0 },
+        uAtomicShock: sharedAtomicShockUniform,
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -67,6 +69,7 @@ export function WorldAtmosphere({
         uniform float uTime;
         uniform vec3 uSunDir;
         uniform float uAtomicBlend;
+        uniform vec4 uAtomicShock;
         varying vec3 vDir;
 
         float hash(vec2 p) {
@@ -130,6 +133,19 @@ export function WorldAtmosphere({
             col = mix(horizon, oceanHaze, clamp(-dir.y * 4.0, 0.0, 1.0));
           }
 
+          // Reactive Atomic detonation atmospheric shock crest across dome & horizon (zero whiteout)
+          if (uAtomicShock.z > 0.01) {
+            float horizonPull = exp(-abs(h - 0.14) * 9.0) * uAtomicShock.z * 0.22;
+            col = mix(col, col * vec3(0.76, 0.68, 0.95), uAtomicShock.z * 0.35);
+            col += vec3(0.45, 0.24, 0.88) * horizonPull;
+          }
+          if (uAtomicShock.y > 0.01) {
+            float crestPos = clamp(uAtomicShock.x * 0.0065, 0.02, 0.95);
+            float skyWave = exp(-pow((h - crestPos) * 8.5, 2.0)) * uAtomicShock.y;
+            vec3 shockTint = mix(vec3(0.45, 0.22, 0.95), vec3(0.28, 0.82, 1.25), h);
+            col += shockTint * (skyWave * 0.58 + uAtomicShock.y * (1.0 - h) * 0.18);
+          }
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -156,16 +172,19 @@ export function WorldAtmosphere({
     const b = atomicBlendRef.current;
     skyMaterial.uniforms.uAtomicBlend.value = b;
 
+    const shockPulse = sharedAtomicShockUniform.value.y;
+    const chargeTension = sharedAtomicShockUniform.value.z;
+
     if (fogRef.current) {
-      fogRef.current.color.copy(dayFogCol).lerp(atomicFogCol, b);
-      fogRef.current.density = THREE.MathUtils.lerp(0.00046, 0.00058, b);
+      fogRef.current.color.copy(dayFogCol).lerp(atomicFogCol, Math.min(1, b + shockPulse * 0.25));
+      fogRef.current.density = THREE.MathUtils.lerp(0.00046, 0.00058, b) + shockPulse * 0.00018;
     }
     if (ambientRef.current) {
       ambientRef.current.color.copy(dayAmbCol).lerp(atomicAmbCol, b);
-      ambientRef.current.intensity = THREE.MathUtils.lerp(0.14, 0.28, b);
+      ambientRef.current.intensity = THREE.MathUtils.lerp(0.14, 0.28, b) + shockPulse * 0.14 - chargeTension * 0.04;
     }
     if (hemiRef.current) {
-      hemiRef.current.intensity = THREE.MathUtils.lerp(0.62, 0.42, b);
+      hemiRef.current.intensity = THREE.MathUtils.lerp(0.62, 0.42, b) + shockPulse * 0.28;
     }
 
     if (skyMeshRef.current) {
@@ -174,14 +193,20 @@ export function WorldAtmosphere({
 
     const sun = sunLightRef.current;
     if (sun) {
-      sun.color.copy(daySunCol).lerp(atomicSunCol, b);
-      sun.intensity = THREE.MathUtils.lerp(2.35, 1.25, b);
-      // Snap shadow camera target to texel grid around player to eliminate shadow shimmer
+      sun.color.copy(daySunCol).lerp(atomicSunCol, Math.min(1, b + shockPulse * 0.65));
+      sun.intensity = THREE.MathUtils.lerp(2.35, 1.25, b) * (1 - chargeTension * 0.22) + shockPulse * 2.85;
+      // Snap shadow camera target to texel grid around player to eliminate shadow shimmer;
+      // swing key-light angle during detonation shockwave so real shadows sweep across terrain.
       const px = Math.round(playerPosRef.current.x / shadowTexel) * shadowTexel;
       const py = playerPosRef.current.y;
       const pz = Math.round(playerPosRef.current.z / shadowTexel) * shadowTexel;
+      const shockSwing = shockPulse > 0.005 ? Math.sin(t * 2.8) * shockPulse * 24 : 0;
       sun.target.position.set(px, py, pz);
-      sun.position.set(px + SUN_OFFSET.x, py + SUN_OFFSET.y, pz + SUN_OFFSET.z);
+      sun.position.set(
+        px + SUN_OFFSET.x + shockSwing,
+        py + SUN_OFFSET.y - shockPulse * 14,
+        pz + SUN_OFFSET.z - shockSwing * 0.65
+      );
       sun.target.updateMatrixWorld();
     }
   });

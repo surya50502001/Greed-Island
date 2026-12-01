@@ -20,6 +20,11 @@ import {
   makeAtomicCinState,
   tickAtomicCin,
 } from '../AtomicCinematic';
+import {
+  resetAtomicEnvState,
+  sharedAtomicDistortCenterUniform,
+  sharedAtomicShockUniform,
+} from '../../vfx/atomicEnvState';
 
 describe('AtomicCinematic 9-phase state machine', () => {
   it('progresses sequentially through all 9 transformation sub-phases from left leg up to cloak & final pulse', () => {
@@ -119,14 +124,28 @@ describe('AtomicCinematic 9-phase state machine', () => {
     expect(detonationFlashForState(state)).toBe(0);
     expect(exposureBoostForState(state)).toBe(0);
 
+    // Multi-angle detonation camera pulls out smoothly while sweeping orbit angle
+    const detEarlyCam = cinematicCamera(state);
+    tickAtomicCin(state, 0.9);
+    const detMidCam = cinematicCamera(state);
+    expect(detMidCam.dist).toBeGreaterThan(detEarlyCam.dist);
+    expect(detMidCam.orbitYaw).not.toBeCloseTo(detEarlyCam.orbitYaw, 2);
+
     // Enter 30s playable domain
-    const toDomain = tickAtomicCin(state, DUR_DETONATION);
+    const toDomain = tickAtomicCin(state, DUR_DETONATION - 0.9);
     expect(toDomain.enteredPhase).toBe('domain');
     expect(state.phase).toBe('domain');
     expect(isCinematicLocked(state)).toBe(false);
     expect(domainRemaining(state)).toBeCloseTo(DUR_DOMAIN, 0);
     expect(cinematicCamera(state).active).toBe(false);
     expect(atmosphereIntensityForState(state)).toBe(1.0);
+
+    // Verify atomic environment uniform reset helper restores idle state cleanly
+    sharedAtomicShockUniform.value.set(64, 0.8, 0.5, 1.0);
+    sharedAtomicDistortCenterUniform.value.set(0.3, 0.7);
+    resetAtomicEnvState();
+    expect(sharedAtomicShockUniform.value.toArray()).toEqual([-1, 0, 0, 0]);
+    expect(sharedAtomicDistortCenterUniform.value.toArray()).toEqual([0.5, 0.5]);
 
     // Complete 30s domain -> 3s reverting -> idle
     const toRevert = tickAtomicCin(state, DUR_DOMAIN);

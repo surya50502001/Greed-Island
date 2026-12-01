@@ -15,6 +15,12 @@ import {
   playSpellExplosionSound,
 } from '../gameplay/combat/CombatAudio';
 import type { FloatingDamageEvent } from './Player';
+import {
+  resetAtomicEnvState,
+  sharedAtomicDistortCenterUniform,
+  sharedAtomicOriginUniform,
+  sharedAtomicShockUniform,
+} from '../vfx/atomicEnvState';
 
 export const ATOMIC_DOMAIN_RADIUS = 480;
 
@@ -23,6 +29,7 @@ export interface CombatVFXProps {
   playerPosRef?: React.MutableRefObject<THREE.Vector3>;
   shieldActive?: boolean;
   windstepActive?: boolean;
+  reducedEffects?: boolean;
   onDamageNumber?: (ev: FloatingDamageEvent) => void;
   onHitBossAt?: (
     pos: Vec3,
@@ -690,7 +697,7 @@ function createAtomicMagicCircleMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Towering half-map hemispherical Atomic Dome plasma barrier shader. */
+/** Clear-center volumetric hemispherical Atomic Barrier shader keeping caster readable during charging. */
 function createAtomicDomeMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -726,22 +733,96 @@ function createAtomicDomeMaterial(): THREE.ShaderMaterial {
       void main() {
         vec3 n = normalize(vNormalView);
         vec3 v = normalize(vViewPos);
-        float rim = pow(1.0 - abs(dot(n, v)), 1.9);
-        float horizonBand = smoothstep(0.32, 0.0, vUv.y);
-        float plasmaRibs = 0.55 + 0.45 * sin(vUv.x * 48.0 + vUv.y * 16.0 - uTime * 2.8);
-        vec3 violet = vec3(0.55, 0.25, 1.0);
-        vec3 cyan = vec3(0.25, 0.85, 1.0);
-        vec3 baseCol = mix(violet, cyan, plasmaRibs * 0.55 + rim * 0.35);
-        vec3 col = mix(baseCol, vec3(1.8, 1.9, 2.4), clamp(uFlash, 0.0, 1.0));
-        float alpha = clamp((rim * 0.8 + horizonBand * 0.65 + uFlash * 0.9) * plasmaRibs * uOpacity, 0.0, 0.92);
+        float ndv = abs(dot(n, v));
+        // Sharp Fresnel edge + clear center window so character remains unobscured inside barrier
+        float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.75);
+        float horizonBand = smoothstep(0.24, 0.0, vUv.y);
+        float ribs = 0.5 + 0.5 * sin(vUv.x * 36.0 + vUv.y * 14.0 - uTime * 3.0);
+        float meridian = pow(clamp(sin(vUv.x * 18.84955 + uTime * 1.4), 0.0, 1.0), 10.0) * 0.45;
+        vec3 violet = vec3(0.54, 0.24, 1.05);
+        vec3 cyan = vec3(0.24, 0.84, 1.15);
+        vec3 baseCol = mix(violet, cyan, ribs * 0.55 + rim * 0.38);
+        // Chromatic detonation edge boost without solid white washout
+        vec3 blastCol = mix(baseCol, vec3(0.88, 0.84, 1.65), clamp(uFlash * 0.72, 0.0, 0.78));
+        float energy = rim * 0.92 + horizonBand * 0.52 + meridian * (0.35 + uFlash * 0.65);
+        float alpha = clamp(energy * (0.65 + 0.35 * ribs) * uOpacity, 0.0, 0.82);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(blastCol, alpha);
+      }
+    `,
+  });
+}
+
+/** Outer 3D atmospheric pressure & chromatic shockwave ripple hemisphere for multi-layer detonation depth. */
+function createAtomicRippleDomeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+
+      void main() {
+        vec3 n = normalize(vNormalView);
+        vec3 v = normalize(vViewPos);
+        float rim = pow(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), 3.4);
+        float ripple = 0.5 + 0.5 * sin(vUv.y * 42.0 - uTime * 16.0);
+        vec3 col = mix(vec3(0.42, 0.25, 1.1), vec3(0.32, 0.92, 1.45), ripple * 0.6 + rim * 0.4);
+        float alpha = clamp((rim * 0.95 + ripple * 0.16) * uOpacity, 0.0, 0.68);
+        if (alpha < 0.01) discard;
         gl_FragColor = vec4(col, alpha);
       }
     `,
   });
 }
 
-/** Towering blinding cobalt-violet Atomic Sky Beam shader. */
-function createAtomicPillarMaterial(): THREE.ShaderMaterial {
+/** Genuine 3D sculpted LatheGeometry energy beam / pillar profile (zero flat crossed planes). */
+function createAtomicColumnGeometry(
+  baseRadius: number,
+  waistRadius: number,
+  topRadius: number,
+  height: number,
+  radialSegments = 24
+): THREE.LatheGeometry {
+  const pts: THREE.Vector2[] = [];
+  const steps = 10;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const y = t * height;
+    // Narrow taut waist near caster flaring smoothly skyward
+    const r =
+      t < 0.2
+        ? THREE.MathUtils.lerp(baseRadius, waistRadius, t / 0.2)
+        : THREE.MathUtils.lerp(waistRadius, topRadius, Math.pow((t - 0.2) / 0.8, 1.45));
+    pts.push(new THREE.Vector2(Math.max(0.05, r), y));
+  }
+  return new THREE.LatheGeometry(pts, radialSegments);
+}
+
+/** 3D volumetric cylindrical Fresnel + helical plasma column shader (readable from all 360 camera angles). */
+function createAtomicVolumetricColumnMaterial(isOuterMantle = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -754,23 +835,92 @@ function createAtomicPillarMaterial(): THREE.ShaderMaterial {
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uOpacity;
       varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
 
       void main() {
-        float x = abs(vUv.x - 0.5) * 2.0;
-        float beam = exp(-x * x * 6.0);
-        float streak = 0.78 + 0.22 * sin(vUv.y * 26.0 - uTime * 18.0);
-        float vertFade = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.8, vUv.y);
-        vec3 col = mix(vec3(0.58, 0.28, 1.4), vec3(1.9, 2.2, 2.6), pow(beam, 1.8));
-        gl_FragColor = vec4(col, clamp(beam * streak * vertFade * uOpacity, 0.0, 1.0));
+        vec3 n = normalize(vNormalView);
+        vec3 v = normalize(vViewPos);
+        // Volumetric cylindrical core soft-edge attenuation
+        float viewFacing = abs(dot(n, v));
+        float volumeCore = pow(clamp(viewFacing, 0.0, 1.0), ${isOuterMantle ? '1.85' : '1.25'});
+        float vertFade = smoothstep(0.0, 0.05, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
+        ${
+          isOuterMantle
+            ? `
+        float spiralA = 0.5 + 0.5 * sin(vUv.x * 18.84955 + vUv.y * 16.0 - uTime * 9.5);
+        float spiralB = 0.5 + 0.5 * sin(vUv.x * 31.4159 - vUv.y * 12.0 + uTime * 7.2);
+        float streak = pow(spiralA * 0.7 + spiralB * 0.3, 1.4);
+        vec3 col = mix(vec3(0.55, 0.24, 1.35), vec3(0.32, 0.85, 1.45), streak);
+        float alpha = clamp(volumeCore * (0.28 + 0.72 * streak) * vertFade * uOpacity, 0.0, 0.78);
+        `
+            : `
+        float streak = 0.75 + 0.25 * sin(vUv.y * 28.0 - uTime * 19.0 + sin(vUv.x * 12.566) * 1.4);
+        vec3 col = mix(vec3(0.54, 0.28, 1.42), vec3(1.15, 1.35, 1.85), pow(viewFacing, 2.0));
+        float alpha = clamp(volumeCore * streak * vertFade * uOpacity, 0.0, 0.92);
+        `
+        }
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** 3D volumetric torus plasma shockwave shader for layered radial detonation depth. */
+function createAtomicShockTorusMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormalView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+
+      void main() {
+        vec3 n = normalize(vNormalView);
+        vec3 v = normalize(vViewPos);
+        float fresnel = pow(clamp(1.0 - abs(dot(n, v)), 0.0, 1.0), 1.6);
+        float veins = 0.55 + 0.45 * sin(vUv.x * 37.699 - uTime * 14.0 + vUv.y * 12.566);
+        vec3 col = mix(vec3(0.62, 0.25, 1.45), vec3(0.35, 0.92, 1.65), veins * 0.65 + fresnel * 0.35);
+        float alpha = clamp((0.35 + fresnel * 0.75) * veins * uOpacity, 0.0, 0.88);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
@@ -943,40 +1093,18 @@ function createGroundCrackMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Jagged zigzag plasma lightning bolt ribbon BufferGeometry (zero primitives). */
-function createLightningArcGeometry(segments = 11): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  const halfW = 0.09;
-
+/** Volumetric 3D forked plasma lightning TubeGeometry (solid volume from all camera angles). */
+function createLightningArcGeometry(segments = 12): THREE.BufferGeometry {
+  const pts: THREE.Vector3[] = [];
   for (let i = 0; i <= segments; i++) {
     const v = i / segments;
     const taper = Math.sin(v * Math.PI);
-    const jitterX = i === 0 || i === segments ? 0 : Math.sin(i * 4.7) * 0.42 * taper;
-    const jitterZ = i === 0 || i === segments ? 0 : Math.cos(i * 6.3) * 0.34 * taper;
-    const y = v * 4.6;
-    const w = halfW * (0.4 + 0.6 * taper);
-
-    positions.push(jitterX - w, y, jitterZ);
-    uvs.push(0, v);
-    positions.push(jitterX + w, y, jitterZ);
-    uvs.push(1, v);
+    const jitterX = i === 0 || i === segments ? 0 : Math.sin(i * 4.7) * 0.44 * taper;
+    const jitterZ = i === 0 || i === segments ? 0 : Math.cos(i * 6.3) * 0.36 * taper;
+    pts.push(new THREE.Vector3(jitterX, v * 4.8, jitterZ));
   }
-
-  for (let i = 0; i < segments; i++) {
-    const a = i * 2;
-    const b = a + 1;
-    const c = a + 2;
-    const d = a + 3;
-    indices.push(a, c, b, b, c, d);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  return geo;
+  const curve = new THREE.CatmullRomCurve3(pts);
+  return new THREE.TubeGeometry(curve, segments * 2, 0.065, 5, false);
 }
 
 /** Crackling electric violet-white plasma lightning shader. */
@@ -1049,6 +1177,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       playerPosRef,
       shieldActive = false,
       windstepActive = false,
+      reducedEffects,
       onDamageNumber,
       onHitBossAt,
     },
@@ -1083,15 +1212,21 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)),
       []
     );
-    const activeLightningLimit = isMobileGpu ? 3 : ATOMIC_LIGHTNING_POOL;
-    const activeDebrisLimit = isMobileGpu ? 7 : ATOMIC_DEBRIS_POOL;
-    const activeDomainPillarLimit = isMobileGpu ? 3 : ATOMIC_DOMAIN_PILLAR_COUNT;
+    const useReducedFx = Boolean(reducedEffects ?? isMobileGpu);
+    const activeLightningLimit = useReducedFx ? 3 : ATOMIC_LIGHTNING_POOL;
+    const activeDebrisLimit = useReducedFx ? 7 : ATOMIC_DEBRIS_POOL;
+    const activeDomainPillarLimit = useReducedFx ? 3 : ATOMIC_DOMAIN_PILLAR_COUNT;
 
     const atomicGroupRef = useRef<THREE.Group | null>(null);
+    const atomicLightRef = useRef<THREE.PointLight | null>(null);
+    const atomicProjRef = useRef(new THREE.Vector3());
     const atomicCircleMeshRef = useRef<THREE.Mesh | null>(null);
     const atomicSkyCircleMeshRef = useRef<THREE.Mesh | null>(null);
     const atomicCrackMeshRef = useRef<THREE.Mesh | null>(null);
     const atomicDomeMeshRef = useRef<THREE.Mesh | null>(null);
+    const atomicRippleDomeMeshRef = useRef<THREE.Mesh | null>(null);
+    const atomicShockTorusMeshRef = useRef<THREE.Mesh | null>(null);
+    const atomicShockRing2MeshRef = useRef<THREE.Mesh | null>(null);
     const atomicPillarGroupRef = useRef<THREE.Group | null>(null);
     const atomicRuneRingRefs = useRef<Array<THREE.Mesh | null>>([]);
     const atomicLightningRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -1296,9 +1431,15 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       atomicSkyCircleMat,
       atomicDomeGeo,
       atomicDomeMat,
-      atomicPillarGeo,
-      atomicPillarMat,
+      atomicRippleDomeMat,
+      atomicBeamCoreGeo,
+      atomicBeamMantleGeo,
+      atomicDomainPillarGeo,
+      atomicBeamCoreMat,
+      atomicBeamMantleMat,
       atomicDomainPillarMat,
+      atomicShockTorusGeo,
+      atomicShockTorusMat,
       atomicRuneBandGeo,
       atomicRuneBandMat,
       atomicCrackGeo,
@@ -1345,20 +1486,25 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
       const arg = new THREE.RingGeometry(0.92, 1.06, 40);
 
-      const acg = new THREE.PlaneGeometry(ATOMIC_DOMAIN_RADIUS * 2, ATOMIC_DOMAIN_RADIUS * 2);
+      const acg = new THREE.CircleGeometry(ATOMIC_DOMAIN_RADIUS, 96);
       const acm = createAtomicMagicCircleMaterial();
       const ascm = createAtomicMagicCircleMaterial();
       const adg = createAtomicDomeGeometry(48, 20);
       const adm = createAtomicDomeMaterial();
-      const apg = new THREE.PlaneGeometry(36, 520);
-      apg.translate(0, 260, 0);
-      const apm = createAtomicPillarMaterial();
-      const adpm = createAtomicPillarMaterial();
+      const ardm = createAtomicRippleDomeMaterial();
+      const abcg = createAtomicColumnGeometry(1.1, 1.55, 4.4, 480, isMobileGpu ? 18 : 28);
+      const abmg = createAtomicColumnGeometry(2.05, 2.95, 8.6, 480, isMobileGpu ? 18 : 28);
+      const adpg = createAtomicColumnGeometry(0.75, 0.45, 1.35, 118, isMobileGpu ? 12 : 20);
+      const abcm = createAtomicVolumetricColumnMaterial(false);
+      const abmm = createAtomicVolumetricColumnMaterial(true);
+      const adpm = createAtomicVolumetricColumnMaterial(true);
+      const astg = new THREE.TorusGeometry(1.0, 0.115, 12, isMobileGpu ? 36 : 56);
+      const astm = createAtomicShockTorusMaterial();
       const arbg = createAtomicRuneBandGeometry(48, 0.24);
       const arbm = createAtomicRuneBandMaterial();
-      const ackg = new THREE.PlaneGeometry(24, 24);
+      const ackg = new THREE.CircleGeometry(14, 48);
       const ackm = createGroundCrackMaterial();
-      const alg = createLightningArcGeometry(11);
+      const alg = createLightningArcGeometry(12);
       const alm = createLightningArcMaterial();
       const adbg = createDebrisShardGeometry();
       const adbm = new THREE.MeshStandardMaterial({
@@ -1402,9 +1548,15 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         atomicSkyCircleMat: ascm,
         atomicDomeGeo: adg,
         atomicDomeMat: adm,
-        atomicPillarGeo: apg,
-        atomicPillarMat: apm,
+        atomicRippleDomeMat: ardm,
+        atomicBeamCoreGeo: abcg,
+        atomicBeamMantleGeo: abmg,
+        atomicDomainPillarGeo: adpg,
+        atomicBeamCoreMat: abcm,
+        atomicBeamMantleMat: abmm,
         atomicDomainPillarMat: adpm,
+        atomicShockTorusGeo: astg,
+        atomicShockTorusMat: astm,
         atomicRuneBandGeo: arbg,
         atomicRuneBandMat: arbm,
         atomicCrackGeo: ackg,
@@ -1446,9 +1598,15 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         atomicSkyCircleMat.dispose();
         atomicDomeGeo.dispose();
         atomicDomeMat.dispose();
-        atomicPillarGeo.dispose();
-        atomicPillarMat.dispose();
+        atomicRippleDomeMat.dispose();
+        atomicBeamCoreGeo.dispose();
+        atomicBeamMantleGeo.dispose();
+        atomicDomainPillarGeo.dispose();
+        atomicBeamCoreMat.dispose();
+        atomicBeamMantleMat.dispose();
         atomicDomainPillarMat.dispose();
+        atomicShockTorusGeo.dispose();
+        atomicShockTorusMat.dispose();
         atomicRuneBandGeo.dispose();
         atomicRuneBandMat.dispose();
         atomicCrackGeo.dispose();
@@ -1464,6 +1622,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         sonicRingGeo.dispose();
         dustGeo.dispose();
         for (const m of dustMaterials) m.dispose();
+        resetAtomicEnvState();
       };
     }, [
       sparkGeo,
@@ -1487,9 +1646,15 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       atomicSkyCircleMat,
       atomicDomeGeo,
       atomicDomeMat,
-      atomicPillarGeo,
-      atomicPillarMat,
+      atomicRippleDomeMat,
+      atomicBeamCoreGeo,
+      atomicBeamMantleGeo,
+      atomicDomainPillarGeo,
+      atomicBeamCoreMat,
+      atomicBeamMantleMat,
       atomicDomainPillarMat,
+      atomicShockTorusGeo,
+      atomicShockTorusMat,
       atomicRuneBandGeo,
       atomicRuneBandMat,
       atomicCrackGeo,
@@ -2094,6 +2259,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           at.phase = 'idle';
           at.domainRemaining = 0;
           at.revertElapsed = 0;
+          resetAtomicEnvState();
         },
 
         spawnFlashSlash(pos, yaw, rollRad, colorHex = '#38bdf8', scale = 1.55) {
@@ -2666,14 +2832,32 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         const at = atomicStateRef.current;
         if (at.phase === 'idle') {
           atomicGroupRef.current.visible = false;
+          if (atomicLightRef.current) atomicLightRef.current.intensity = 0;
+          resetAtomicEnvState();
         } else {
           atomicGroupRef.current.visible = true;
           atomicGroupRef.current.position.copy(at.origin);
+          sharedAtomicOriginUniform.value.copy(at.origin);
+          const originProj = atomicProjRef.current.copy(at.origin);
+          originProj.y += 1.25;
+          originProj.project(cameraRef.current);
+          if (originProj.z <= 1.05 && Number.isFinite(originProj.x) && Number.isFinite(originProj.y)) {
+            sharedAtomicDistortCenterUniform.value.set(
+              THREE.MathUtils.clamp(originProj.x * 0.5 + 0.5, 0.08, 0.92),
+              THREE.MathUtils.clamp(originProj.y * 0.5 + 0.5, 0.08, 0.92)
+            );
+          } else {
+            sharedAtomicDistortCenterUniform.value.set(0.5, 0.5);
+          }
+
           atomicCircleMat.uniforms.uTime.value = tNow;
           atomicSkyCircleMat.uniforms.uTime.value = -tNow * 0.65;
           atomicDomeMat.uniforms.uTime.value = tNow;
-          atomicPillarMat.uniforms.uTime.value = tNow;
+          atomicRippleDomeMat.uniforms.uTime.value = tNow;
+          atomicBeamCoreMat.uniforms.uTime.value = tNow;
+          atomicBeamMantleMat.uniforms.uTime.value = tNow;
           atomicDomainPillarMat.uniforms.uTime.value = tNow * 0.45;
+          atomicShockTorusMat.uniforms.uTime.value = tNow;
           atomicRuneBandMat.uniforms.uTime.value = tNow;
           atomicCrackMat.uniforms.uTime.value = tNow;
           atomicLightningMat.uniforms.uTime.value = tNow;
@@ -2685,7 +2869,26 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             // Final 0.5s silence window compression right before detonation
             const silenceT = cp > 0.875 ? (cp - 0.875) / 0.125 : 0;
 
-            // Ground magic circle expands crisply around the caster (scaled down from 480m plane)
+            sharedAtomicShockUniform.value.set(-1, 0, Math.min(1, cp * 1.05), 0);
+
+            if (atomicLightRef.current) {
+              // Orbital fill light keeping Shadow's face, cloak, and gold trim clearly readable against barrier
+              atomicLightRef.current.color.set(silenceT > 0.25 ? '#67e8f9' : '#c084fc');
+              atomicLightRef.current.distance = 24;
+              atomicLightRef.current.decay = 1.6;
+              atomicLightRef.current.position.set(
+                Math.cos(tNow * 1.4) * 1.6,
+                2.25,
+                Math.sin(tNow * 1.4) * 1.6
+              );
+              atomicLightRef.current.intensity = 2.8 + cp * 3.2 - silenceT * 1.1;
+            }
+
+            if (atomicRippleDomeMeshRef.current) atomicRippleDomeMeshRef.current.visible = false;
+            if (atomicShockTorusMeshRef.current) atomicShockTorusMeshRef.current.visible = false;
+            if (atomicShockRing2MeshRef.current) atomicShockRing2MeshRef.current.visible = false;
+
+            // Ground magic circle expands crisply around the caster
             if (atomicCircleMeshRef.current) {
               atomicCircleMeshRef.current.visible = true;
               const chargeCircleRatio = THREE.MathUtils.lerp(0.016, 0.048, easeOut) * (1 - silenceT * 0.14);
@@ -2726,19 +2929,19 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               }
             }
 
-            // Spherical/hemispherical magical barrier materializing around the character
+            // Clear-center Fresnel barrier around the character so character remains visible & framed
             if (atomicDomeMeshRef.current) {
               atomicDomeMeshRef.current.visible = true;
               const barrierBuild = THREE.MathUtils.clamp((cp - 0.15) / 0.72, 0, 1);
-              const chargeDomeScale = (2.8 + barrierBuild * 5.8) * (1 - silenceT * 0.22);
+              const chargeDomeScale = (3.1 + barrierBuild * 6.0) * (1 - silenceT * 0.24);
               atomicDomeMeshRef.current.scale.setScalar(chargeDomeScale);
-              atomicDomeMat.uniforms.uFlash.value = cp * 0.55 + silenceT * 0.45;
-              atomicDomeMat.uniforms.uOpacity.value = (0.18 + barrierBuild * 0.62) * (1 + silenceT * 0.2);
+              atomicDomeMat.uniforms.uFlash.value = cp * 0.18 + silenceT * 0.28;
+              atomicDomeMat.uniforms.uOpacity.value = (0.14 + barrierBuild * 0.42) * (1 - silenceT * 0.15);
             }
 
-            // Crackling lightning arcs snapping across the barrier
+            // Crackling 3D lightning arcs snapping around outer barrier perimeter (never blocking character)
             atomicLightningMat.uniforms.uOpacity.value =
-              cp > 0.25 ? Math.min(1, (cp - 0.25) * 1.8) * (silenceT > 0.3 ? 0.35 : 0.92) : 0;
+              cp > 0.25 ? Math.min(1, (cp - 0.25) * 1.8) * (silenceT > 0.3 ? 0.35 : 0.88) : 0;
             for (let lIdx = 0; lIdx < ATOMIC_LIGHTNING_POOL; lIdx++) {
               const bolt = atomicLightningRefs.current[lIdx];
               if (!bolt) continue;
@@ -2747,10 +2950,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               bolt.visible = enabled && pulseGate;
               if (bolt.visible) {
                 const ang = tNow * (1.2 + lIdx * 0.45) + lIdx * 1.15;
-                const rad = 2.6 + (lIdx % 3) * 1.45;
+                const rad = 2.8 + (lIdx % 3) * 1.45;
                 bolt.position.set(Math.cos(ang) * rad, 0.15, Math.sin(ang) * rad);
                 bolt.rotation.set(
-                  (Math.sin(tNow * 9 + lIdx) * 0.35),
+                  Math.sin(tNow * 9 + lIdx) * 0.35,
                   ang + Math.PI * 0.5,
                   Math.cos(tNow * 8 + lIdx) * 0.35
                 );
@@ -2777,14 +2980,16 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             }
 
             if (atomicPillarGroupRef.current) {
-              // Slender central core conduit lighting up during late charge
-              const conduit = THREE.MathUtils.clamp((cp - 0.55) / 0.45, 0, 1);
+              // Slender overhead volumetric convergence conduit starting above character head (never covers face/body)
+              const conduit = THREE.MathUtils.clamp((cp - 0.58) / 0.42, 0, 1);
               atomicPillarGroupRef.current.visible = conduit > 0.02;
               if (conduit > 0.02) {
-                const w = (0.04 + conduit * 0.14) * (1 - silenceT * 0.4);
+                const w = (0.09 + conduit * 0.22) * (1 - silenceT * 0.38);
+                atomicPillarGroupRef.current.position.y = 2.65;
                 atomicPillarGroupRef.current.scale.set(w, 1, w);
                 atomicPillarGroupRef.current.rotation.y = tNow * 2.4;
-                atomicPillarMat.uniforms.uOpacity.value = conduit * 0.65;
+                atomicBeamCoreMat.uniforms.uOpacity.value = conduit * 0.52;
+                atomicBeamMantleMat.uniforms.uOpacity.value = conduit * 0.34;
               }
             }
 
@@ -2799,9 +3004,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             if (isReverting) {
               at.revertElapsed += dt;
               fadeTail = Math.max(0, 1 - at.revertElapsed / Math.max(0.25, at.revertDuration));
+              sharedAtomicShockUniform.value.set(-1, 0, 0, fadeTail);
               if (fadeTail <= 0.005) {
                 at.phase = 'idle';
                 atomicGroupRef.current.visible = false;
+                if (atomicLightRef.current) atomicLightRef.current.intensity = 0;
+                resetAtomicEnvState();
               }
             } else {
               at.detonateAge += dt;
@@ -2809,6 +3017,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               if (at.domainRemaining <= 0) {
                 at.phase = 'idle';
                 atomicGroupRef.current.visible = false;
+                if (atomicLightRef.current) atomicLightRef.current.intensity = 0;
+                resetAtomicEnvState();
               }
             }
 
@@ -2829,14 +3039,34 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               const flashDecay = Math.max(0, 1 - at.detonateAge / 1.25);
               const domainPulse = 0.88 + 0.12 * Math.sin(tNow * 2.2);
 
+              if (!isReverting) {
+                const shockBlastI = Math.max(0, 1 - at.detonateAge / 2.25);
+                const shockBlastR = at.detonateAge * 76;
+                sharedAtomicShockUniform.value.set(
+                  shockBlastR,
+                  shockBlastI * shockBlastI,
+                  0,
+                  fadeTail
+                );
+              }
+
+              if (atomicLightRef.current) {
+                const detPulse = !isReverting ? Math.max(0, 1 - at.detonateAge / 1.65) : 0;
+                atomicLightRef.current.color.set(detPulse > 0.25 ? '#c4b5fd' : '#8b5cf6');
+                atomicLightRef.current.position.set(0, 5.5 + detPulse * 4.0, 0);
+                atomicLightRef.current.distance = 32 + detPulse * 115;
+                atomicLightRef.current.decay = detPulse > 0.2 ? 1.3 : 1.7;
+                atomicLightRef.current.intensity = (3.4 + detPulse * 24.0) * fadeTail;
+              }
+
               if (atomicCircleMeshRef.current) {
                 atomicCircleMeshRef.current.visible = true;
                 atomicCircleMat.uniforms.uExpand.value = THREE.MathUtils.lerp(0.06, 1.0, easedBoom);
                 atomicCircleMat.uniforms.uOpacity.value =
-                  (0.46 * domainPulse + flashDecay * 0.54) * fadeTail;
+                  (0.46 * domainPulse + flashDecay * 0.48) * fadeTail;
               }
 
-              // Overhead rotating sky magic circle (storyboard row 5!)
+              // Overhead rotating sky magic circle
               if (atomicSkyCircleMeshRef.current) {
                 const skyFadeIn = Math.min(1, Math.max(0, (at.detonateAge - 0.55) / 1.1));
                 atomicSkyCircleMeshRef.current.visible = skyFadeIn * fadeTail > 0.01;
@@ -2851,28 +3081,57 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
                 atomicCrackMeshRef.current.visible = fadeTail > 0.02;
                 atomicCrackMat.uniforms.uProgress.value = 1.0;
                 atomicCrackMat.uniforms.uOpacity.value =
-                  (0.32 + flashDecay * 0.68) * fadeTail;
+                  (0.32 + flashDecay * 0.65) * fadeTail;
               }
 
               // Charging rune rings expand rapidly & dissolve over first 1.2s of detonation
               const ringBurstLife = Math.max(0, 1 - at.detonateAge / 1.15);
               atomicRuneBandMat.uniforms.uOpacity.value = ringBurstLife * 0.9 * fadeTail;
-              atomicRuneBandMat.uniforms.uIntensity.value = 1.8;
+              atomicRuneBandMat.uniforms.uIntensity.value = 1.65;
               for (let rIdx = 0; rIdx < ATOMIC_RING_COUNT; rIdx++) {
                 const ringMesh = atomicRuneRingRefs.current[rIdx];
                 if (!ringMesh) continue;
                 ringMesh.visible = !isReverting && ringBurstLife > 0.02;
                 if (ringMesh.visible) {
                   const cfg = ATOMIC_RING_CONFIGS[rIdx];
-                  const rad = cfg.radius + (1 - ringBurstLife) * (26 + rIdx * 8);
-                  ringMesh.scale.set(rad, 1.5 * ringBurstLife, rad);
+                  const rad = cfg.radius + (1 - ringBurstLife) * (28 + rIdx * 9);
+                  ringMesh.scale.set(rad, 1.45 * ringBurstLife, rad);
                   ringMesh.rotation.y += dt * cfg.spinSpeed * 3.5;
                 }
               }
 
-              // Lightning flashes wildly during detonation burst, then turns off
+              // Layered 3D plasma shock tori expanding across arena terrain & oblique blast plane
+              const torusLife = Math.max(0, 1 - at.detonateAge / 1.65);
+              atomicShockTorusMat.uniforms.uOpacity.value = torusLife * 0.92 * fadeTail;
+              if (atomicShockTorusMeshRef.current) {
+                atomicShockTorusMeshRef.current.visible = !isReverting && torusLife > 0.02;
+                if (atomicShockTorusMeshRef.current.visible) {
+                  const tBoom = 1 - Math.pow(1 - Math.min(1, at.detonateAge / 1.6), 2.5);
+                  const tr = 2.0 + tBoom * 112;
+                  atomicShockTorusMeshRef.current.position.y = 0.8 + tBoom * 2.8;
+                  atomicShockTorusMeshRef.current.scale.set(tr, tr, 1.2 + torusLife * 1.8);
+                  atomicShockTorusMeshRef.current.rotation.set(Math.PI / 2, 0, tNow * 1.4);
+                }
+              }
+              if (atomicShockRing2MeshRef.current) {
+                const ring2Life = Math.max(0, 1 - at.detonateAge / 1.28);
+                atomicShockRing2MeshRef.current.visible = !isReverting && ring2Life > 0.02;
+                if (atomicShockRing2MeshRef.current.visible) {
+                  const t2 = 1 - Math.pow(1 - Math.min(1, at.detonateAge / 1.25), 2.2);
+                  const tr2 = 2.4 + t2 * 76;
+                  atomicShockRing2MeshRef.current.position.y = 2.2 + t2 * 12.0;
+                  atomicShockRing2MeshRef.current.scale.set(tr2, tr2, 1.0 + ring2Life * 1.4);
+                  atomicShockRing2MeshRef.current.rotation.set(
+                    Math.PI / 2 + 0.36,
+                    0.24,
+                    -tNow * 2.1
+                  );
+                }
+              }
+
+              // 3D volumetric forked lightning bolts bursting radially
               const boltLife = Math.max(0, 1 - at.detonateAge / 0.85);
-              atomicLightningMat.uniforms.uOpacity.value = boltLife * 0.95;
+              atomicLightningMat.uniforms.uOpacity.value = boltLife * 0.92;
               for (let lIdx = 0; lIdx < ATOMIC_LIGHTNING_POOL; lIdx++) {
                 const bolt = atomicLightningRefs.current[lIdx];
                 if (!bolt) continue;
@@ -2885,8 +3144,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
                 }
               }
 
-              // Floating debris blasts radially outward during detonation
-              const debrisLife = Math.max(0, 1 - at.detonateAge / 1.85);
+              // Floating debris blasts radially outward through 3D space
+              const debrisLife = Math.max(0, 1 - at.detonateAge / 1.9);
               atomicDebrisMat.opacity = debrisLife * 0.95;
               for (let dIdx = 0; dIdx < ATOMIC_DEBRIS_POOL; dIdx++) {
                 const shard = atomicDebrisRefs.current[dIdx];
@@ -2895,41 +3154,51 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
                 if (shard.visible) {
                   const seed = atomicDebrisSeeds[dIdx];
                   const blast = 1 - debrisLife;
-                  const r = seed.radius + blast * 34;
-                  const y = Math.max(0.15, 2.2 + blast * 11 - blast * blast * 9.5);
+                  const r = seed.radius + blast * 48;
+                  const y = Math.max(0.15, 2.2 + blast * 13 - blast * blast * 11.2);
                   shard.position.set(Math.cos(seed.angle) * r, y, Math.sin(seed.angle) * r);
                   shard.rotation.x += dt * seed.spinX * 4;
                   shard.rotation.y += dt * seed.spinY * 4;
-                  shard.scale.setScalar(seed.scale * (0.4 + 0.6 * debrisLife));
+                  shard.scale.setScalar(seed.scale * (0.45 + 0.55 * debrisLife));
                 }
               }
 
-              // Expanding 480m hemispherical plasma dome
+              // Expanding 480m hemispherical plasma dome + outer atmospheric pressure shell
+              const domeR = THREE.MathUtils.lerp(16, ATOMIC_DOMAIN_RADIUS, easedBoom);
               if (atomicDomeMeshRef.current) {
                 atomicDomeMeshRef.current.visible = true;
-                const domeR = THREE.MathUtils.lerp(16, ATOMIC_DOMAIN_RADIUS, easedBoom);
                 atomicDomeMeshRef.current.scale.setScalar(domeR);
-                atomicDomeMat.uniforms.uFlash.value = flashDecay * flashDecay;
+                atomicDomeMat.uniforms.uFlash.value = flashDecay * flashDecay * 0.72;
                 atomicDomeMat.uniforms.uOpacity.value =
-                  (0.28 * domainPulse + flashDecay * 0.68) * fadeTail;
+                  (0.28 * domainPulse + flashDecay * 0.52) * fadeTail;
+              }
+              if (atomicRippleDomeMeshRef.current) {
+                const rippleLife = Math.max(0, 1 - at.detonateAge / 1.75);
+                atomicRippleDomeMeshRef.current.visible = !isReverting && rippleLife > 0.02;
+                if (atomicRippleDomeMeshRef.current.visible) {
+                  atomicRippleDomeMeshRef.current.scale.setScalar(domeR * (1.14 + (1 - rippleLife) * 0.14));
+                  atomicRippleDomeMat.uniforms.uOpacity.value = rippleLife * 0.78 * fadeTail;
+                }
               }
 
-              // Central towering cobalt-violet sky pillar on detonation
+              // Central sculpted 3D volumetric plasma column + helical mantle on detonation
               if (atomicPillarGroupRef.current) {
                 const pillarLife = Math.max(0, 1 - at.detonateAge / 3.4);
                 atomicPillarGroupRef.current.visible = !isReverting && pillarLife > 0.01;
                 if (atomicPillarGroupRef.current.visible) {
-                  const pScaleXZ = 0.45 + Math.sin((1 - pillarLife) * Math.PI) * 1.55;
+                  const pScaleXZ = 0.65 + Math.sin((1 - pillarLife) * Math.PI) * 1.85;
+                  atomicPillarGroupRef.current.position.y = 0;
                   atomicPillarGroupRef.current.scale.set(pScaleXZ, 1, pScaleXZ);
                   atomicPillarGroupRef.current.rotation.y = tNow * 1.6;
-                  atomicPillarMat.uniforms.uOpacity.value = pillarLife * 0.96;
+                  atomicBeamCoreMat.uniforms.uOpacity.value = pillarLife * 0.88;
+                  atomicBeamMantleMat.uniforms.uOpacity.value = pillarLife * 0.72;
                 }
               }
 
-              // Ambient vertical energy pillars rising across the Shadow Sovereign domain (storyboard row 5)
+              // Ambient 3D sculpted energy pillars rising across the Shadow Sovereign domain
               const pillarFadeIn = Math.min(1, Math.max(0, (at.detonateAge - 0.6) / 1.2));
               atomicDomainPillarMat.uniforms.uOpacity.value =
-                0.34 * domainPulse * pillarFadeIn * fadeTail;
+                0.38 * domainPulse * pillarFadeIn * fadeTail;
               for (let pIdx = 0; pIdx < ATOMIC_DOMAIN_PILLAR_COUNT; pIdx++) {
                 const pillar = atomicDomainPillarRefs.current[pIdx];
                 if (!pillar) continue;
@@ -2943,8 +3212,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
                     0,
                     Math.sin(layout.angle) * layout.dist
                   );
-                  pillar.scale.set(breath * 0.35, 0.85, breath * 0.35);
-                  pillar.rotation.y = tNow * 0.5 + pIdx;
+                  pillar.scale.set(breath * 1.25, 1.0, breath * 1.25);
+                  pillar.rotation.y = tNow * 0.55 + pIdx;
                 }
               }
 
@@ -3308,8 +3577,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           </mesh>
         </group>
 
-        {/* Half-Map (480m) Atomic Magic Circle, Tilted Rune Rings, Cracks, Lightning, Debris, Dome & Domain Pillars */}
+        {/* Half-Map (480m) 3D Atomic Barrier, Shock Tori, Sculpted Columns, Cracks, Lightning & Domain Pillars */}
         <group ref={atomicGroupRef} visible={false}>
+          <pointLight ref={atomicLightRef} color="#c4b5fd" intensity={0} distance={48} decay={1.5} />
           <mesh
             ref={atomicCircleMeshRef}
             geometry={atomicCircleGeo}
@@ -3339,6 +3609,27 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             ref={atomicDomeMeshRef}
             geometry={atomicDomeGeo}
             material={atomicDomeMat}
+            frustumCulled={false}
+          />
+          <mesh
+            ref={atomicRippleDomeMeshRef}
+            geometry={atomicDomeGeo}
+            material={atomicRippleDomeMat}
+            visible={false}
+            frustumCulled={false}
+          />
+          <mesh
+            ref={atomicShockTorusMeshRef}
+            geometry={atomicShockTorusGeo}
+            material={atomicShockTorusMat}
+            visible={false}
+            frustumCulled={false}
+          />
+          <mesh
+            ref={atomicShockRing2MeshRef}
+            geometry={atomicShockTorusGeo}
+            material={atomicShockTorusMat}
+            visible={false}
             frustumCulled={false}
           />
           {Array.from({ length: ATOMIC_RING_COUNT }).map((_, i) => (
@@ -3379,14 +3670,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           ))}
           <group ref={atomicPillarGroupRef} visible={false}>
             <mesh
-              geometry={atomicPillarGeo}
-              material={atomicPillarMat}
+              geometry={atomicBeamCoreGeo}
+              material={atomicBeamCoreMat}
               frustumCulled={false}
             />
             <mesh
-              geometry={atomicPillarGeo}
-              material={atomicPillarMat}
-              rotation={[0, Math.PI / 2, 0]}
+              geometry={atomicBeamMantleGeo}
+              material={atomicBeamMantleMat}
               frustumCulled={false}
             />
           </group>
@@ -3399,14 +3689,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               visible={false}
             >
               <mesh
-                geometry={atomicPillarGeo}
+                geometry={atomicDomainPillarGeo}
                 material={atomicDomainPillarMat}
-                frustumCulled={false}
-              />
-              <mesh
-                geometry={atomicPillarGeo}
-                material={atomicDomainPillarMat}
-                rotation={[0, Math.PI / 2, 0]}
                 frustumCulled={false}
               />
             </group>
