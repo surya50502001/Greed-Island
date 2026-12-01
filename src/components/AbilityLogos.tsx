@@ -129,6 +129,30 @@ export const ABILITY_LOGO_REGISTRY: Readonly<Record<string, AbilityLogoDefinitio
     ),
   },
 
+  flame_spiral: {
+    id: 'flame_spiral',
+    symbolName: 'Rising Flame Vortex Helix',
+    renderGeometry: () => (
+      <g>
+        {/* Outer blazing flame vortex spiral */}
+        <path
+          d="M32 52 C48 50, 52 30, 42 20 C34 12, 20 14, 16 25 C13 35, 22 44, 32 42 C39 40, 42 32, 37 26 C33 21, 26 24, 27 31"
+          fill="none"
+        />
+        {/* Ascending inner flame tongue */}
+        <path
+          d="M32 10 C39 18, 43 24, 39 33 C36 39, 28 39, 25 33 C22 25, 26 18, 32 10 Z"
+          fill="currentColor"
+          fillOpacity="0.22"
+        />
+        {/* Rising spiral ember trails */}
+        <circle cx="15" cy="18" r="2.2" fill="currentColor" fillOpacity="0.65" />
+        <circle cx="49" cy="15" r="2.2" fill="currentColor" fillOpacity="0.65" />
+        <circle cx="32" cy="31" r="2.6" fill="currentColor" fillOpacity="0.85" />
+      </g>
+    ),
+  },
+
   // ─── STRIDER (5) ───────────────────────────────────────────────────────────
 
   astral_passage: {

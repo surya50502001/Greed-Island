@@ -42,7 +42,8 @@ export interface CombatVFXProps {
     radius: number,
     damage: number,
     label: string,
-    isCrit?: boolean
+    isCrit?: boolean,
+    maxHpReductionRatio?: number
   ) => boolean;
 }
 
@@ -67,6 +68,7 @@ export interface CombatVFXHandle {
   castIgnisBolt: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
   castCrimsonCleave: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
   castBlazeNova: (origin: Vec3, power: number, searingMult?: number) => void;
+  castFlameSpiral: (origin: Vec3, yaw: number, hpFraction?: number) => void;
   castTitanSurge: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
   castSearingBrand: (origin: Vec3, yaw: number, power: number) => void;
   castGravitySnare: (origin: Vec3, yaw: number, power: number) => void;
@@ -203,11 +205,24 @@ interface DustSlot {
   scale: number;
 }
 
+interface FlameSpiralSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  radius: number;
+  hpFraction: number;
+  sparkAccum: number;
+  hitBoss: boolean;
+  hitEnemyIds: Set<string>;
+}
+
 const SPARK_POOL_SIZE = 128;
 const BURST_POOL_SIZE = 12;
 const SHOCKWAVE_POOL_SIZE = 8;
 const FIRE_LANCE_POOL_SIZE = 6;
 const CLEAVE_WAVE_POOL_SIZE = 4;
+const FLAME_SPIRAL_POOL_SIZE = 4;
 const ZONE_POOL_SIZE = 4;
 const TETHER_POOL_SIZE = 4;
 const SLAM_POOL_SIZE = 4;
@@ -365,6 +380,129 @@ function createSonicConeMaterial(): THREE.ShaderMaterial {
         float alpha = clamp(widthMask * lanceStreak * lengthFade * uOpacity, 0.0, 1.0);
         vec3 col = mix(uColor, vec3(1.0, 1.0, 1.0), pow(widthMask, 2.2)) * 2.1;
         gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/**
+ * Builds a multi-strand 3D rising helical ribbon geometry for Flame Spiral (Zero-Primitive VFX mesh).
+ */
+export function createFlameSpiralGeometry(
+  arms = 3,
+  segments = 64,
+  baseRadius = 0.55,
+  topRadius = 2.65,
+  height = 4.1,
+  turns = 2.5
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  let vertOffset = 0;
+  for (let arm = 0; arm < arms; arm++) {
+    const phase = (arm / arms) * Math.PI * 2;
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const angle = phase + t * Math.PI * 2 * turns;
+      const r = THREE.MathUtils.lerp(baseRadius, topRadius, Math.pow(t, 0.85));
+      const yCenter = t * height;
+      const halfWidth = Math.sin(Math.pow(t, 0.65) * Math.PI) * 0.44 + 0.06;
+
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const x = cos * r;
+      const z = sin * r;
+
+      // Tilt ribbon edge inward-and-upward to read crisply from top-down AND side cameras
+      positions.push(x * 0.86, yCenter - halfWidth, z * 0.86);
+      positions.push(x * 1.14, yCenter + halfWidth, z * 1.14);
+      uvs.push(t, 0);
+      uvs.push(t, 1);
+
+      if (i < segments) {
+        const b = vertOffset + i * 2;
+        indices.push(b, b + 1, b + 2);
+        indices.push(b + 1, b + 3, b + 2);
+      }
+    }
+    vertOffset += (segments + 1) * 2;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Procedural Three.js GLSL swirling fire-vortex shader with turbulent licking flame tongues. */
+function createFlameSpiralMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float whip = sin(vUv.x * 18.0 - uTime * 20.0) * 0.14 * (0.3 + vUv.x);
+        p.x += normalize(vec2(p.x + 0.0001, p.z + 0.0001)).x * whip;
+        p.z += normalize(vec2(p.x + 0.0001, p.z + 0.0001)).y * whip;
+        p.y += uProgress * 0.55;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float flameNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      void main() {
+        float ribbonEdge = sin(vUv.y * 3.14159265);
+        float lengthMask = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.62, vUv.x);
+        float n1 = flameNoise(vec2(vUv.x * 16.0 - uTime * 11.0, vUv.y * 5.0));
+        float n2 = flameNoise(vec2(vUv.x * 32.0 - uTime * 18.0, vUv.y * 10.0 + 3.1));
+        float licks = smoothstep(0.24, 0.85, n1 * 0.65 + n2 * 0.45 + ribbonEdge * 0.35);
+
+        vec3 crimson = vec3(0.92, 0.15, 0.06);
+        vec3 amber = vec3(1.0, 0.46, 0.08);
+        vec3 whiteHot = vec3(1.0, 0.94, 0.64);
+        vec3 col = mix(crimson, amber, ribbonEdge);
+        col = mix(col, whiteHot, pow(ribbonEdge * n1, 1.4));
+
+        float alpha = clamp(ribbonEdge * lengthMask * licks * uOpacity * 1.45, 0.0, 1.0);
+        gl_FragColor = vec4(col * 1.85, alpha);
       }
     `,
   });
@@ -1210,6 +1348,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const shockwaveGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const lanceGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const cleaveMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const flameSpiralMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const zoneGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const tetherMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const auraGroupRef = useRef<THREE.Group | null>(null);
@@ -1408,6 +1547,20 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       }))
     );
 
+    const flameSpiralsRef = useRef<FlameSpiralSlot[]>(
+      Array.from({ length: FLAME_SPIRAL_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 1.15,
+        pos: new THREE.Vector3(),
+        radius: 4.5,
+        hpFraction: 0.25,
+        sparkAccum: 0,
+        hitBoss: false,
+        hitEnemyIds: new Set<string>(),
+      }))
+    );
+
     const zonesRef = useRef<ZoneSlot[]>(
       Array.from({ length: ZONE_POOL_SIZE }, () => ({
         active: false,
@@ -1451,6 +1604,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       lanceMaterial,
       cleaveGeo,
       cleaveMaterials,
+      flameSpiralGeo,
+      flameSpiralMaterials,
       zoneGeo,
       zoneMaterials,
       decoyHologramGeo,
@@ -1517,6 +1672,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         m.uniforms.uColorEdge.value.set('#dc2626');
         return m;
       });
+      const fsg = createFlameSpiralGeometry(3, 64, 0.55, 2.65, 4.1, 2.5);
+      const fsmats = Array.from({ length: FLAME_SPIRAL_POOL_SIZE }, () =>
+        createFlameSpiralMaterial()
+      );
 
       const zg = new THREE.PlaneGeometry(12, 12);
       const zmats = Array.from({ length: ZONE_POOL_SIZE }, () => createRuneZoneMaterial());
@@ -1628,6 +1787,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         lanceMaterial: lm,
         cleaveGeo: cg,
         cleaveMaterials: cmats,
+        flameSpiralGeo: fsg,
+        flameSpiralMaterials: fsmats,
         zoneGeo: zg,
         zoneMaterials: zmats,
         decoyHologramGeo: dhg,
@@ -1689,6 +1850,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         lanceMaterial.dispose();
         cleaveGeo.dispose();
         for (const m of cleaveMaterials) m.dispose();
+        flameSpiralGeo.dispose();
+        for (const m of flameSpiralMaterials) m.dispose();
         zoneGeo.dispose();
         for (const m of zoneMaterials) m.dispose();
         decoyHologramGeo.dispose();
@@ -1748,6 +1911,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       lanceMaterial,
       cleaveGeo,
       cleaveMaterials,
+      flameSpiralGeo,
+      flameSpiralMaterials,
       zoneGeo,
       zoneMaterials,
       decoyHologramGeo,
@@ -2124,6 +2289,47 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           damageRadiusAt(origin, 7.8, finalDmg, 11.5, '#f43f5e', 'Blaze Nova', true);
         },
 
+        castFlameSpiral(origin, yaw, hpFraction = 0.25) {
+          playSpellCastSound('fire');
+          playSpellExplosionSound(1.1);
+          const fwdX = Math.sin(yaw);
+          const fwdZ = Math.cos(yaw);
+          const lockedTarget = findBestTargetInCone(origin, fwdX, fwdZ, 28, 0.35);
+          const tx = lockedTarget ? lockedTarget.position.x : origin.x + fwdX * 6.0;
+          const tz = lockedTarget ? lockedTarget.position.z : origin.z + fwdZ * 6.0;
+          const ty = resolveGroundY(tx, tz) + 0.08;
+
+          emitShockwave({ x: tx, y: ty, z: tz }, '#f97316', 5.4);
+          emitShockwave({ x: tx, y: ty, z: tz }, '#fde047', 3.4);
+          emitHitImpact({ x: tx, y: ty + 0.8, z: tz }, fwdX, fwdZ, '#fb923c', true);
+
+          for (let k = 0; k < 22; k++) {
+            const ang = (k / 22) * Math.PI * 2;
+            emitSlashSpark(
+              { x: tx + Math.cos(ang) * 1.1, y: ty + 0.4, z: tz + Math.sin(ang) * 1.1 },
+              Math.cos(ang + 1.1) * 3.8,
+              3.2 + Math.random() * 2.6,
+              Math.sin(ang + 1.1) * 3.8,
+              k % 2 === 0 ? '#f97316' : '#fef08a',
+              1
+            );
+          }
+
+          for (const spiral of flameSpiralsRef.current) {
+            if (spiral.active) continue;
+            spiral.active = true;
+            spiral.maxLife = 1.15;
+            spiral.life = spiral.maxLife;
+            spiral.pos.set(tx, ty, tz);
+            spiral.radius = 4.6;
+            spiral.hpFraction = hpFraction;
+            spiral.sparkAccum = 0;
+            spiral.hitBoss = false;
+            spiral.hitEnemyIds.clear();
+            break;
+          }
+        },
+
         castTitanSurge(origin, yaw, power, searingMult = 1) {
           playSpellCastSound('dash');
           const fwdX = Math.sin(yaw);
@@ -2358,14 +2564,29 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             );
           }
 
-          // Half-map 480m radius devastation across enemies and Raid Boss
-          damageRadiusAt(
+          // Half-map 480m radius total obliteration: every enemy & boss in range is eradicated instantaneously
+          const enemies = enemiesLatestRef.current?.current;
+          if (enemies) {
+            for (const enemy of enemies) {
+              if (!enemy.alive || enemy.hp <= 0) continue;
+              const hitbox = getEnemyHitboxRadius(enemy.species);
+              const dx = enemy.position.x - origin.x;
+              const dz = enemy.position.z - origin.z;
+              const dist = Math.hypot(dx, dz);
+              if (dist <= ATOMIC_DOMAIN_RADIUS + hitbox) {
+                const inv = dist > 0.001 ? 1 / dist : 0;
+                const nx = dist > 0.001 ? dx * inv : 0;
+                const nz = dist > 0.001 ? dz * inv : 1;
+                const obliterateDmg = Math.max(finalPower, Math.ceil(enemy.hp + 9999));
+                damageEnemy(enemy, obliterateDmg, nx, nz, 18.0, '#c084fc', true);
+              }
+            }
+          }
+          onHitBossLatestRef.current?.(
             origin,
-            ATOMIC_DOMAIN_RADIUS,
-            finalPower,
-            14.5,
-            '#a855f7',
-            'I Am Atomic',
+            ATOMIC_DOMAIN_RADIUS + 1.2,
+            Math.max(finalPower, 999999),
+            'I Am Atomic · OBLITERATED',
             true
           );
         },
@@ -2707,6 +2928,95 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           onHitBossLatestRef.current?.(wave.pos, 3.0, wave.power, 'Crimson Cleave', true)
         ) {
           wave.hitBoss = true;
+        }
+      }
+
+      // Update pooled Three.js Flame Spiral vortices (-25% Max HP per target)
+      for (let i = 0; i < FLAME_SPIRAL_POOL_SIZE; i++) {
+        const spiral = flameSpiralsRef.current[i];
+        const mesh = flameSpiralMeshRefs.current[i];
+        if (!mesh) continue;
+        if (!spiral.active) {
+          mesh.visible = false;
+          continue;
+        }
+        spiral.life -= dt;
+        if (spiral.life <= 0) {
+          spiral.active = false;
+          mesh.visible = false;
+          continue;
+        }
+
+        const progress = 1 - spiral.life / spiral.maxLife;
+        const fadeIn = Math.min(1, progress * 7.5);
+        const fadeOut = Math.pow(Math.max(0, 1 - Math.max(0, progress - 0.55) / 0.45), 1.4);
+        const sScale = 0.72 + Math.sin(Math.min(1, progress * 1.4) * Math.PI * 0.5) * 0.52;
+
+        mesh.visible = true;
+        mesh.position.copy(spiral.pos);
+        mesh.rotation.y += dt * 7.8;
+        mesh.scale.set(sScale, 0.85 + progress * 0.35, sScale);
+
+        const mat = flameSpiralMaterials[i];
+        mat.uniforms.uTime.value = tNow;
+        mat.uniforms.uProgress.value = progress;
+        mat.uniforms.uOpacity.value = Math.min(fadeIn, fadeOut) * 1.05;
+
+        spiral.sparkAccum += dt;
+        if (spiral.sparkAccum >= 0.055) {
+          spiral.sparkAccum -= 0.055;
+          const ang = Math.random() * Math.PI * 2;
+          const r = 0.8 + Math.random() * 1.9;
+          emitSlashSpark(
+            {
+              x: spiral.pos.x + Math.cos(ang) * r,
+              y: spiral.pos.y + 0.5 + Math.random() * 2.0,
+              z: spiral.pos.z + Math.sin(ang) * r,
+            },
+            -Math.sin(ang) * 2.8,
+            3.6 + Math.random() * 2.4,
+            Math.cos(ang) * 2.8,
+            Math.random() > 0.4 ? '#fb923c' : '#fef08a',
+            1
+          );
+        }
+
+        const enemies = enemiesLatestRef.current?.current;
+        if (enemies) {
+          for (const enemy of enemies) {
+            if (!enemy.alive || enemy.hp <= 0 || spiral.hitEnemyIds.has(enemy.id)) continue;
+            const hitbox = getEnemyHitboxRadius(enemy.species);
+            const dx = enemy.position.x - spiral.pos.x;
+            const dz = enemy.position.z - spiral.pos.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist <= spiral.radius + hitbox) {
+              spiral.hitEnemyIds.add(enemy.id);
+              const inv = dist > 0.001 ? 1 / dist : 0;
+              const pctDamage = Math.max(1, Math.round(enemy.maxHp * spiral.hpFraction));
+              damageEnemy(
+                enemy,
+                pctDamage,
+                dx * inv,
+                dz * inv,
+                8.8,
+                '#fb923c',
+                true
+              );
+            }
+          }
+        }
+        if (
+          !spiral.hitBoss &&
+          onHitBossLatestRef.current?.(
+            spiral.pos,
+            spiral.radius + 1.0,
+            1,
+            'Flame Spiral',
+            true,
+            spiral.hpFraction
+          )
+        ) {
+          spiral.hitBoss = true;
         }
       }
 
@@ -3668,6 +3978,20 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             geometry={cleaveGeo}
             material={cleaveMaterials[i]}
             visible={false}
+          />
+        ))}
+
+        {/* Pooled Three.js Flame Spiral helices */}
+        {Array.from({ length: FLAME_SPIRAL_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`flame-spiral-${i}`}
+            ref={(el) => {
+              flameSpiralMeshRefs.current[i] = el;
+            }}
+            geometry={flameSpiralGeo}
+            material={flameSpiralMaterials[i]}
+            visible={false}
+            frustumCulled={false}
           />
         ))}
 

@@ -1090,7 +1090,7 @@ export function buildSwordComboClips(
   ];
   const flashThrustClip = buildIKSwordClip('FlashThrust', 0.44, flashThrustKeyframes, scene, bindMap);
 
-  // ── ATOMIC SWORD SIGN (5.2s Cid Kagenou-inspired blade seal + compression stillness) ──
+  // ── ATOMIC SWORD SIGN (1.9s rapid 1s Cid Kagenou blade seal + compression stillness) ──
   const signStanceBase: SwordPoseKeyframe['pose'] = {
     Hips: [0.04, -0.06, 0],
     Torso: [0.04, 0.04, 0],
@@ -1110,7 +1110,7 @@ export function buildSwordComboClips(
   const atomicSignKeyframes: SwordPoseKeyframe[] = [
     { ...readyStance(0), time: 0 },
     {
-      time: 0.55,
+      time: 0.14,
       hipsOffsetY: -0.04,
       wristTarget: [0.24, 1.12, 0.34],
       elbowPole: [0.48, 0.92, -0.08],
@@ -1120,7 +1120,7 @@ export function buildSwordComboClips(
       pose: signStanceBase,
     },
     {
-      time: 1.05,
+      time: 0.28,
       hipsOffsetY: -0.04,
       wristTarget: [0.04, 1.38, 0.42],
       elbowPole: [0.40, 1.14, 0.02],
@@ -1130,7 +1130,7 @@ export function buildSwordComboClips(
       pose: { ...signStanceBase, Torso: [0.02, 0.08, 0], Head: [-0.04, -0.02, 0] },
     },
     {
-      time: 1.55,
+      time: 0.43,
       hipsOffsetY: -0.05,
       wristTarget: [0.34, 0.96, 0.46],
       elbowPole: [0.52, 0.94, -0.04],
@@ -1140,7 +1140,7 @@ export function buildSwordComboClips(
       pose: { ...signStanceBase, Torso: [0.06, -0.08, 0], Chest: [0.04, -0.08, 0] },
     },
     {
-      time: 2.05,
+      time: 0.58,
       hipsOffsetY: -0.04,
       wristTarget: [-0.22, 1.24, 0.46],
       elbowPole: [0.16, 0.96, 0.24],
@@ -1150,7 +1150,7 @@ export function buildSwordComboClips(
       pose: { ...signStanceBase, Torso: [0.04, 0.14, 0], Chest: [0.04, 0.14, 0] },
     },
     {
-      time: 2.55,
+      time: 0.72,
       hipsOffsetY: -0.04,
       wristTarget: [0.36, 1.22, 0.44],
       elbowPole: [0.52, 1.00, 0.02],
@@ -1160,7 +1160,7 @@ export function buildSwordComboClips(
       pose: { ...signStanceBase, Torso: [0.03, -0.10, 0] },
     },
     {
-      time: 3.00,
+      time: 0.86,
       hipsOffsetY: -0.03,
       wristTarget: [0.10, 1.42, 0.42],
       elbowPole: [0.42, 1.16, 0.04],
@@ -1170,7 +1170,7 @@ export function buildSwordComboClips(
       pose: { ...signStanceBase, Head: [-0.05, 0, 0] },
     },
     {
-      time: 3.40,
+      time: 1.00,
       hipsOffsetY: -0.04,
       wristTarget: [0.18, 1.16, 0.48],
       elbowPole: [0.44, 0.96, 0.06],
@@ -1180,7 +1180,7 @@ export function buildSwordComboClips(
       pose: { ...signStanceBase, Head: [-0.04, 0, 0] },
     },
     {
-      time: 5.20,
+      time: 1.90,
       hipsOffsetY: -0.04,
       wristTarget: [0.18, 1.15, 0.48],
       elbowPole: [0.44, 0.96, 0.06],
@@ -1190,7 +1190,7 @@ export function buildSwordComboClips(
       pose: { ...signStanceBase, Head: [-0.05, 0, 0] },
     },
   ];
-  const atomicSignClip = buildIKSwordClip('AtomicSign', 5.2, atomicSignKeyframes, scene, bindMap);
+  const atomicSignClip = buildIKSwordClip('AtomicSign', 1.9, atomicSignKeyframes, scene, bindMap);
 
   // ── ATOMIC RELEASE (2.0s decisive release slash -> composed aftermath) ──────
   const atomicReleaseKeyframes: SwordPoseKeyframe[] = [

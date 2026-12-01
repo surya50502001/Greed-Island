@@ -32,35 +32,35 @@ describe('AtomicCinematic procedural Sword-Sign & Release state machine', () => 
     const charYaw = 0.0;
     const state = makeAtomicCinState(startYaw, 320, 1.3, charYaw);
 
-    expect(DUR_TRANSFORMATION).toBeCloseTo(3.4, 2);
-    expect(DUR_CHARGING).toBeCloseTo(1.8, 2);
-    expect(CHARGE_SILENCE_START).toBeCloseTo(1.3, 2);
+    expect(DUR_TRANSFORMATION).toBeCloseTo(1.0, 2);
+    expect(DUR_CHARGING).toBeCloseTo(0.9, 2);
+    expect(CHARGE_SILENCE_START).toBeCloseTo(0.4, 2);
     expect(DUR_REVERTING).toBeCloseTo(2.0, 2);
 
-    // 1. drawStance (0.0 -> 0.7s)
-    tickAtomicCin(state, 0.35);
+    // 1. drawStance (0.0 -> 0.2s)
+    tickAtomicCin(state, 0.1);
     const p1 = getTransformSubPhase(state);
     expect(p1.subPhase).toBe('drawStance');
     expect(p1.phaseIndex).toBe(1);
     expect(p1.signProgress).toBe(0);
 
-    // 2. swordSign (0.7 -> 2.65s)
-    tickAtomicCin(state, 1.35); // t = 1.7s
+    // 2. swordSign (0.2 -> 0.78s)
+    tickAtomicCin(state, 0.42); // t = 0.52s
     const p2 = getTransformSubPhase(state);
     expect(p2.subPhase).toBe('swordSign');
     expect(p2.phaseIndex).toBe(2);
     expect(p2.signProgress).toBeGreaterThan(0.35);
     expect(p2.signProgress).toBeLessThan(0.95);
 
-    // 3. sealLock (2.65 -> 3.4s)
-    tickAtomicCin(state, 1.3); // t = 3.0s
+    // 3. sealLock (0.78 -> 1.0s)
+    tickAtomicCin(state, 0.36); // t = 0.88s
     const p3 = getTransformSubPhase(state);
     expect(p3.subPhase).toBe('sealLock');
     expect(p3.phaseIndex).toBe(3);
     expect(p3.signProgress).toBe(1);
 
     // Camera smoothly reaches front 3/4 framing (charYaw - 0.38) instead of behind caster
-    tickAtomicCin(state, 0.39); // t = 3.39s
+    tickAtomicCin(state, 0.11); // t = 0.99s
     const signEndCam = cinematicCamera(state);
     expect(signEndCam.active).toBe(true);
     expect(signEndCam.orbitYaw).toBeCloseTo(charYaw - 0.38, 2);
@@ -75,20 +75,20 @@ describe('AtomicCinematic procedural Sword-Sign & Release state machine', () => 
     expect(isAtomicLifecycleActive(state)).toBe(true);
     expect(isShadowAttireVisible(state)).toBe(true);
 
-    // Complete 3.4s transformation
+    // Complete 1.0s transformation
     const toCharge = tickAtomicCin(state, DUR_TRANSFORMATION + 0.05);
     expect(toCharge.enteredPhase).toBe('charging');
     expect(state.phase).toBe('charging');
     expect(isCinematicLocked(state)).toBe(true);
 
-    // Verify 0.5s silence window inside 1.8s charging (starts at 1.3s)
-    tickAtomicCin(state, 1.45);
+    // Verify 0.5s silence window inside 0.9s charging (starts at 0.4s)
+    tickAtomicCin(state, 0.5);
     expect(isInChargeSilenceWindow(state)).toBe(true);
     expect(state.phaseElapsed).toBeGreaterThanOrEqual(CHARGE_SILENCE_START);
     expect(atmosphereIntensityForState(state)).toBeGreaterThanOrEqual(0.9);
 
     // Enter 2s detonation phase
-    const toDetonate = tickAtomicCin(state, DUR_CHARGING - 1.45 + 0.05);
+    const toDetonate = tickAtomicCin(state, DUR_CHARGING - 0.5 + 0.05);
     expect(toDetonate.enteredPhase).toBe('detonation');
     expect(state.phase).toBe('detonation');
     expect(isCinematicLocked(state)).toBe(true);

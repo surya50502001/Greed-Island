@@ -73,6 +73,13 @@ export class CharacterAnimationController {
     if (activeCount === 0) return;
 
     if (this.cachedActionsRef !== actions || this.cachedActiveCount !== activeCount) {
+      if (this.cachedActionsRef !== actions) {
+        // Mixer/scene swapped (e.g. Cid Shadow Sovereign costume swap) — force fresh clip playback
+        this.currentClipName = null;
+        this.currentState = null;
+        this.activeOneShotAction = null;
+        this.activeOneShotState = null;
+      }
       this.cachedActionsRef = actions;
       this.cachedActiveCount = activeCount;
       this.cachedAvailableClips.length = 0;

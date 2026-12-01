@@ -10,12 +10,13 @@ interface EnergySwordProps {
   emissiveIntensity?: number;
 }
 
-const STEEL_SWORD_URL = '/models/weapons/steel_sword.glb';
+const SHADOW_SLIME_SWORD_URL = '/models/weapons/shadow_slime_sword.glb';
 
 /**
- * Authored forged steel longsword (`/models/weapons/steel_sword.glb`) with
- * an electric ice-cyan metallic edge sheen on the blade, brushed bronze-iron crossguard,
- * and leather-wrapped palm grip centered at local (0, 0, 0).
+ * Authored Shadow Slime Sword (`/models/weapons/shadow_slime_sword.glb`),
+ * forged from pitch-obsidian hardened slime with a razor-edged metallic sheen
+ * and crossguard grip centered at local (0, 0, 0), blade tip at +Y (1.355m).
+ * Used as the primary combat blade for both regular swordplay and Atomic form.
  */
 export const EnergySword = forwardRef<THREE.Group, EnergySwordProps>(
   (
@@ -28,12 +29,13 @@ export const EnergySword = forwardRef<THREE.Group, EnergySwordProps>(
     },
     ref
   ) => {
-    const { scene } = useGLTF(STEEL_SWORD_URL);
+    const { scene } = useGLTF(SHADOW_SLIME_SWORD_URL);
 
-    const { clonedSword, bladeMats, clonedMats } = useMemo(() => {
+    const { clonedSword, edgeMats, bladeBodyMats, clonedMats } = useMemo(() => {
       const cloned = scene.clone(true);
       const matsToDispose: THREE.Material[] = [];
-      const edgeMats: THREE.MeshStandardMaterial[] = [];
+      const rimMats: THREE.MeshStandardMaterial[] = [];
+      const flatMats: THREE.MeshStandardMaterial[] = [];
       cloned.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -46,13 +48,19 @@ export const EnergySword = forwardRef<THREE.Group, EnergySwordProps>(
             matsToDispose.push(c);
             if ((c as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const std = c as THREE.MeshStandardMaterial;
-              // Add luminous arcane sheen exclusively to the steel blade material(s)
-              if (/blade|steel|edge|metal/i.test(std.name) || std.metalness > 0.6) {
+              if (/edge|steel|metal/i.test(std.name)) {
                 std.emissive.set('#38bdf8');
-                std.emissiveIntensity = 0.65;
-                std.roughness = 0.24;
-                std.metalness = 0.85;
-                edgeMats.push(std);
+                std.emissiveIntensity = 0.55;
+                std.roughness = 0.14;
+                std.metalness = 0.78;
+                rimMats.push(std);
+              } else if (/blade/i.test(std.name)) {
+                // Keep the core flat of the obsidian slime blade deep ink-black with subtle rim tint
+                std.emissive.set('#38bdf8');
+                std.emissiveIntensity = 0.08;
+                std.roughness = 0.18;
+                std.metalness = 0.45;
+                flatMats.push(std);
               }
             }
             return c;
@@ -60,15 +68,24 @@ export const EnergySword = forwardRef<THREE.Group, EnergySwordProps>(
           mesh.material = Array.isArray(mesh.material) ? updated : updated[0];
         }
       });
-      return { clonedSword: cloned, bladeMats: edgeMats, clonedMats: matsToDispose };
+      return {
+        clonedSword: cloned,
+        edgeMats: rimMats,
+        bladeBodyMats: flatMats,
+        clonedMats: matsToDispose,
+      };
     }, [scene]);
 
     useEffect(() => {
-      for (const m of bladeMats) {
+      for (const m of edgeMats) {
         m.emissive.set(emissiveColor);
         m.emissiveIntensity = emissiveIntensity;
       }
-    }, [bladeMats, emissiveColor, emissiveIntensity]);
+      for (const m of bladeBodyMats) {
+        m.emissive.set(emissiveColor);
+        m.emissiveIntensity = emissiveIntensity * 0.14;
+      }
+    }, [edgeMats, bladeBodyMats, emissiveColor, emissiveIntensity]);
 
     useEffect(() => {
       return () => {
@@ -86,4 +103,4 @@ export const EnergySword = forwardRef<THREE.Group, EnergySwordProps>(
 
 EnergySword.displayName = 'EnergySword';
 
-useGLTF.preload(STEEL_SWORD_URL);
+useGLTF.preload(SHADOW_SLIME_SWORD_URL);

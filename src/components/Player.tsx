@@ -210,10 +210,13 @@ export function Player({
   onPointerLockChange,
 }: PlayerProps) {
   const { camera, gl } = useThree();
-  const { scene, animations } = useGLTF(modelUrl);
+  const baseGltf = useGLTF(modelUrl);
+  const cidCostumeGltf = useGLTF('/models/cid_shadow_costume.glb');
   const mixamoGltf = useGLTF('/models/animations_mixamo.glb');
   const swordMocapGltf = useGLTF('/models/sword_mocap.glb');
   const swordCombatPackGltf = useGLTF('/models/sword_combat_pack.glb');
+  const scene = isShadowSovereign ? cidCostumeGltf.scene : baseGltf.scene;
+  const animations = isShadowSovereign ? cidCostumeGltf.animations : baseGltf.animations;
   void spellCastCounter;
 
   const groupRef = useRef<THREE.Group>(null);
@@ -622,18 +625,30 @@ export function Player({
           : [mesh.material as THREE.Material];
         const tunedMats = rawMats.map((mat) => {
           if (!mat) return mat;
-          const cloned = mat.clone();
-          // Material.clone() JSON-clones userData and turns THREE.Color snapshots into plain integers
-          delete cloned.userData.__shadowSnap;
-          cloned.userData.__origAlpha = {
-            transparent: cloned.transparent,
-            opacity: cloned.opacity,
-            depthWrite: cloned.depthWrite,
-          };
+          const cloned = mat.userData.__shadowPbrTuned ? mat : mat.clone();
+          if (!mat.userData.__shadowPbrTuned) {
+            // Material.clone() JSON-clones userData and turns THREE.Color snapshots into plain integers
+            delete cloned.userData.__shadowSnap;
+            cloned.userData.__shadowPbrTuned = true;
+            cloned.userData.__origAlpha = {
+              transparent: cloned.transparent,
+              opacity: cloned.opacity,
+              depthWrite: cloned.depthWrite,
+            };
+          }
           if ((cloned as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
             const std = cloned as THREE.MeshStandardMaterial;
-            std.envMapIntensity = 0.45;
-            std.roughness = Math.max(std.roughness ?? 0.72, 0.72);
+            if (isShadowSovereign) {
+              // Preserve Cid's authored coat gabardine, champagne gold, and glowing crimson eyes
+              std.envMapIntensity = 0.85;
+              if (/Crimson_Eyes/i.test(std.name)) {
+                std.emissiveIntensity = 2.4;
+                std.toneMapped = false;
+              }
+            } else {
+              std.envMapIntensity = 0.45;
+              std.roughness = Math.max(std.roughness ?? 0.72, 0.72);
+            }
           }
           cloned.needsUpdate = true;
           return cloned;
@@ -1736,8 +1751,8 @@ export function Player({
       // Compute actual world-space blade segment [base -> tip]
       if (weaponGroupRef.current) {
         weaponGroupRef.current.updateMatrixWorld(true);
-        bladeBaseRef.current.set(0, 0.18, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
-        bladeTipRef.current.set(0, 1.24, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
+        bladeBaseRef.current.set(0, 0.16, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
+        bladeTipRef.current.set(0, 1.35, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
       } else {
         bladeBaseRef.current.set(ctrl.position.x, ctrl.position.y + 1.1, ctrl.position.z);
         bladeTipRef.current.set(
@@ -2048,10 +2063,10 @@ export function Player({
   });
 
   useEffect(() => {
-    if (appearanceConfig) {
+    if (appearanceConfig && !isShadowSovereign) {
       applyAppearanceTints(scene, appearanceConfig);
     }
-  }, [scene, appearanceConfig]);
+  }, [scene, appearanceConfig, isShadowSovereign]);
 
   const isVrmModel = Boolean(scene.getObjectByName('J_Bip_C_Hips'));
   const isSoldierModel = modelUrl.includes('Soldier.glb');
@@ -2082,7 +2097,7 @@ export function Player({
           />,
           leftHandBone
         )}
-      {boneSockets && appearanceConfig && (
+      {boneSockets && appearanceConfig && !isShadowSovereign && (
         <ModularCharacterAttachments
           sockets={boneSockets}
           config={appearanceConfig}
@@ -2139,6 +2154,7 @@ export function Player({
   );
 }
 
+useGLTF.preload('/models/cid_shadow_costume.glb');
 useGLTF.preload('/models/animations_mixamo.glb');
 useGLTF.preload('/models/sword_mocap.glb');
 useGLTF.preload('/models/sword_combat_pack.glb');

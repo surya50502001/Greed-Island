@@ -65,7 +65,7 @@ const RARITY_RANK: Record<string, number> = {
 
 const CARDS_PER_PAGE = 6;
 
-function resolveCardDefinition(cardId: AnyCardId): CardDefinition<AnyCardId> {
+export function resolveCardDefinition(cardId: AnyCardId): CardDefinition<AnyCardId> {
   const master = getMasterCard(cardId);
   if (master) {
     return {
@@ -157,6 +157,8 @@ export function GrimoireOverlay({
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('rarity');
   const [page, setPage] = useState(0);
+  const [pageAnimDir, setPageAnimDir] = useState<'next' | 'prev'>('next');
+  const [pageAnimNonce, setPageAnimNonce] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<AnyCardId | null>(null);
 
   // Build unified card list from owned cards + full master catalog (excluding duplicate legacy aliases)
@@ -563,13 +565,24 @@ export function GrimoireOverlay({
               No cards match the current filter.
             </div>
           ) : (
-            <div className="full-grimoire-grid">
-              {pageItems.map(({ entry, def, deckCard }) => {
+            <div
+              key={`${categoryFilter}-${safePage}-${pageAnimNonce}`}
+              className={`full-grimoire-grid ${pageAnimDir === 'prev' ? 'page-turn-prev' : 'page-turn-next'}`}
+            >
+              {pageItems.map(({ entry, def, deckCard }, idx) => {
                 const locked = !deckCard;
                 const level = deckCard ? deckCard.level : entry.level;
                 const equippedIdx = loadout.slots.indexOf(def.id);
+                const cdRem = cooldowns[def.id] ?? 0;
+                const noCharges = Boolean(deckCard && deckCard.charges !== null && deckCard.charges <= 0);
+                const canQuickCast = !locked && !noCharges && cdRem <= 0;
+                const isSelected = selDef?.id === def.id;
                 return (
-                  <div key={def.id} style={{ minHeight: '106px' }}>
+                  <div
+                    key={def.id}
+                    className={`full-grimoire-card-cell ${isSelected ? 'is-selected' : ''}`}
+                    style={{ animationDelay: `${idx * 28}ms` }}
+                  >
                     <ArcaneCardView
                       cardId={def.id}
                       name={def.name}
@@ -579,12 +592,29 @@ export function GrimoireOverlay({
                       owned={!locked}
                       charges={deckCard?.charges ?? null}
                       equippedSlot={equippedIdx >= 0 ? equippedIdx : null}
-                      cooldownSeconds={cooldowns[def.id] ?? 0}
+                      cooldownSeconds={cdRem}
                       isActive={activeMap[def.id] ?? false}
-                      isSelected={selDef?.id === def.id}
+                      isSelected={isSelected}
                       compact
                       onClick={() => setSelectedCardId(def.id)}
+                      onDoubleClick={() => {
+                        if (canQuickCast) handleActivate(def.id);
+                      }}
                     />
+                    {canQuickCast && (
+                      <button
+                        type="button"
+                        className="full-grimoire-quickcast"
+                        title={`Quick Cast ${def.name} (Double-Click)`}
+                        aria-label={`Quick Cast ${def.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleActivate(def.id);
+                        }}
+                      >
+                        ▶
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -598,7 +628,11 @@ export function GrimoireOverlay({
               className="full-grimoire-pagebtn"
               disabled={safePage === 0}
               aria-label="Previous page"
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              onClick={() => {
+                setPageAnimDir('prev');
+                setPageAnimNonce((n) => n + 1);
+                setPage((p) => Math.max(0, p - 1));
+              }}
             >
               ‹
             </button>
@@ -617,7 +651,11 @@ export function GrimoireOverlay({
               className="full-grimoire-pagebtn"
               disabled={safePage >= totalPages - 1}
               aria-label="Next page"
-              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+              onClick={() => {
+                setPageAnimDir('next');
+                setPageAnimNonce((n) => n + 1);
+                setPage((p) => Math.min(totalPages - 1, p + 1));
+              }}
             >
               ›
             </button>
@@ -808,6 +846,23 @@ export function GrimoireOverlay({
                     : 'Press 1–4 or click a top slot to equip'}
               </div>
 
+              <div className="full-grimoire-quickslots" aria-label="Quick Assign Slots">
+                {([0, 1, 2, 3] as ActiveCardSlotIndex[]).map((slotIdx) => {
+                  const isInSlot = loadout.slots[slotIdx] === selDef.id;
+                  return (
+                    <button
+                      key={slotIdx}
+                      type="button"
+                      disabled={selLocked}
+                      className={`full-grimoire-quickslot-pill ${isInSlot ? 'is-equipped' : ''}`}
+                      onClick={() => handleSlotToggle(slotIdx, selDef.id, selLocked)}
+                    >
+                      {isInSlot ? `✓ #${slotIdx + 1}` : `Slot ${slotIdx + 1}`}
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Primary Action: Cast Spell */}
               <button
                 type="button"
@@ -875,13 +930,13 @@ export function GrimoireOverlay({
           <span className="full-grimoire-keycap">↑↓←→</span> Browse
         </span>
         <span>
-          <span className="full-grimoire-keycap">1–4</span> Equip Slot
+          <span className="full-grimoire-keycap">1–4</span> Equip
         </span>
         <span>
-          <span className="full-grimoire-keycap">Enter</span> Cast
+          <span className="full-grimoire-keycap">DblClick / Enter</span> Cast
         </span>
         <span>
-          <span className="full-grimoire-keycap">G</span> Close
+          <span className="full-grimoire-keycap">Hold Tab</span> Wheel
         </span>
       </div>
     </aside>

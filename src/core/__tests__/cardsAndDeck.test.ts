@@ -38,11 +38,11 @@ import {
 } from '../characterConfig';
 
 describe('Milestone A: Master Card Catalog, Combat Styles & Player Deck Store', () => {
-  it('defines all 20 starter cards across 4 categories with proper charge/cooldown models', () => {
-    expect(MASTER_CARD_CATALOG).toHaveLength(20);
+  it('defines all 21 starter cards across 4 categories with proper charge/cooldown models', () => {
+    expect(MASTER_CARD_CATALOG).toHaveLength(21);
 
     const uniqueIds = new Set(MASTER_CARD_CATALOG.map((c) => c.id));
-    expect(uniqueIds.size).toBe(20);
+    expect(uniqueIds.size).toBe(21);
 
     const byCategory = {
       Vanguard: MASTER_CARD_CATALOG.filter((c) => c.category === 'Vanguard'),
@@ -50,10 +50,14 @@ describe('Milestone A: Master Card Catalog, Combat Styles & Player Deck Store', 
       Bastion: MASTER_CARD_CATALOG.filter((c) => c.category === 'Bastion'),
       Trickster: MASTER_CARD_CATALOG.filter((c) => c.category === 'Trickster'),
     };
-    expect(byCategory.Vanguard).toHaveLength(5);
+    expect(byCategory.Vanguard).toHaveLength(6);
     expect(byCategory.Strider).toHaveLength(5);
     expect(byCategory.Bastion).toHaveLength(5);
     expect(byCategory.Trickster).toHaveLength(5);
+
+    const flameSpiral = getMasterCard('flame_spiral');
+    expect(flameSpiral?.category).toBe('Vanguard');
+    expect(flameSpiral?.basePower).toBe(25);
 
     const chargeIds = ['ignis_bolt', 'blaze_nova', 'astral_passage', 'hook_tether', 'gravity_snare'];
     for (const id of chargeIds) {

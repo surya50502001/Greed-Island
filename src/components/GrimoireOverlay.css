@@ -16,24 +16,60 @@
   flex-direction: column;
   padding: 20px 14px 12px;
   border-radius: 10px;
-  background: rgba(14, 15, 21, 0.94);
+  background:
+    radial-gradient(circle at 12% 10%, rgba(234, 179, 56, 0.08), transparent 44%),
+    linear-gradient(155deg, rgba(19, 21, 30, 0.96) 0%, rgba(12, 13, 19, 0.96) 100%);
   border: 1.5px solid #967c4b;
   box-shadow:
-    0 18px 48px rgba(0, 0, 0, 0.72),
-    inset 0 0 0 1px rgba(212, 175, 55, 0.14);
-  backdrop-filter: blur(10px);
-  animation: full-grimoire-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    -14px 18px 54px rgba(0, 0, 0, 0.78),
+    inset 6px 0 18px rgba(212, 175, 55, 0.08),
+    inset 0 0 0 1px rgba(212, 175, 55, 0.16);
+  backdrop-filter: blur(12px);
+  transform-origin: left center;
+  animation: full-grimoire-book-unfold 0.34s cubic-bezier(0.22, 1, 0.36, 1);
   color: #f5efe2;
 }
 
-@keyframes full-grimoire-in {
-  from {
+.full-grimoire-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  pointer-events: none;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(253, 224, 71, 0.14) 48%,
+    transparent 74%
+  );
+  animation: grimoire-spine-sheen 0.52s ease-out forwards;
+}
+
+@keyframes full-grimoire-book-unfold {
+  0% {
     opacity: 0;
-    transform: translateX(18px);
+    transform: perspective(1100px) rotateY(-26deg) rotateX(4deg) translateX(26px) scale(0.92);
+    filter: blur(2px);
   }
-  to {
+  60% {
     opacity: 1;
-    transform: translateX(0);
+    transform: perspective(1100px) rotateY(3deg) rotateX(-1deg) translateX(-2px) scale(1.005);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1100px) rotateY(0deg) rotateX(0deg) translateX(0) scale(1);
+  }
+}
+
+@keyframes grimoire-spine-sheen {
+  0% {
+    opacity: 0.95;
+    transform: translateX(-35%);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(45%);
   }
 }
 
@@ -282,9 +318,222 @@
   grid-auto-rows: minmax(106px, 1fr);
   gap: 8px;
   overflow-y: auto;
-  padding: 2px;
+  padding: 4px 3px;
   scrollbar-width: thin;
   scrollbar-color: rgba(150, 124, 75, 0.4) transparent;
+}
+
+.full-grimoire-grid.page-turn-next {
+  animation: grimoire-page-turn-next 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.full-grimoire-grid.page-turn-prev {
+  animation: grimoire-page-turn-prev 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes grimoire-page-turn-next {
+  0% {
+    opacity: 0.25;
+    transform: perspective(900px) rotateY(-12deg) translateX(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(0deg) translateX(0);
+  }
+}
+
+@keyframes grimoire-page-turn-prev {
+  0% {
+    opacity: 0.25;
+    transform: perspective(900px) rotateY(12deg) translateX(-14px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(0deg) translateX(0);
+  }
+}
+
+.full-grimoire-card-cell {
+  position: relative;
+  min-height: 106px;
+  border-radius: 6px;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), filter 0.16s ease;
+  animation: grimoire-card-enter 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.full-grimoire-card-cell:hover {
+  transform: translateY(-3px) scale(1.022);
+  filter: drop-shadow(0 6px 12px rgba(234, 179, 56, 0.24));
+  z-index: 2;
+}
+
+@keyframes grimoire-card-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.full-grimoire-quickcast {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 204, 21, 0.72);
+  background: rgba(20, 22, 31, 0.92);
+  color: #fde047;
+  font-size: 9px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.82);
+  transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  z-index: 4;
+}
+
+.full-grimoire-card-cell:hover .full-grimoire-quickcast,
+.full-grimoire-card-cell.is-selected .full-grimoire-quickcast {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.full-grimoire-quickcast:hover {
+  background: #eab338;
+  color: #141210;
+  transform: scale(1.1);
+}
+
+.full-grimoire-quickslots {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.full-grimoire-quickslot-pill {
+  padding: 4px 2px;
+  border-radius: 4px;
+  border: 1px solid rgba(150, 124, 75, 0.38);
+  background: #171923;
+  color: #d6d3d1;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.full-grimoire-quickslot-pill:hover:not(:disabled) {
+  border-color: #eab338;
+  color: #fde68a;
+}
+
+.full-grimoire-quickslot-pill.is-equipped {
+  border-color: #eab338;
+  background: rgba(234, 179, 56, 0.22);
+  color: #fde047;
+}
+
+.full-grimoire-quickslot-pill:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ── HOLD-TAB RADIAL SPELL WHEEL ── */
+.radial-wheel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 105;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, rgba(10, 12, 20, 0.52) 0%, rgba(5, 6, 12, 0.72) 100%);
+  backdrop-filter: blur(4px);
+  animation: radial-wheel-pop 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes radial-wheel-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.radial-wheel-container {
+  position: relative;
+  width: min(440px, 90vw);
+  height: min(440px, 90vw);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
+.radial-wheel-hub {
+  position: absolute;
+  width: 146px;
+  height: 146px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 50% 35%, rgba(28, 30, 44, 0.96), rgba(11, 12, 18, 0.98));
+  border: 2px solid rgba(234, 179, 56, 0.65);
+  box-shadow:
+    0 0 32px rgba(234, 179, 56, 0.25),
+    inset 0 0 18px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 12px;
+  pointer-events: none;
+}
+
+.radial-wheel-node {
+  position: absolute;
+  width: 78px;
+  height: 78px;
+  margin-left: -39px;
+  margin-top: -39px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(150, 124, 75, 0.45);
+  background: rgba(15, 17, 25, 0.94);
+  color: #f5efe2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px;
+  cursor: pointer;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+}
+
+.radial-wheel-node.is-highlighted {
+  transform: scale(1.16);
+  border-color: #fde047;
+  background: rgba(30, 26, 46, 0.98);
+  box-shadow:
+    0 0 22px rgba(250, 204, 21, 0.45),
+    0 8px 20px rgba(0, 0, 0, 0.7);
+  z-index: 3;
+}
+
+.radial-wheel-node.is-disabled {
+  opacity: 0.45;
+  filter: grayscale(0.5);
 }
 
 .full-grimoire-pager {

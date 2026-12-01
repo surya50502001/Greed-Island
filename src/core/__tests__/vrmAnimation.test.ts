@@ -327,7 +327,7 @@ describe('VRM animation & dual-arm IK verification', () => {
     const releaseClip = clips.find((c) => c.name === 'AtomicRelease');
     expect(signClip).toBeDefined();
     expect(releaseClip).toBeDefined();
-    expect(signClip!.duration).toBeCloseTo(5.2, 2);
+    expect(signClip!.duration).toBeCloseTo(1.9, 2);
     expect(releaseClip!.duration).toBeCloseTo(2.0, 2);
 
     for (const clip of [signClip!, releaseClip!]) {

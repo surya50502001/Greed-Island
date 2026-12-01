@@ -56,6 +56,7 @@ import {
 } from './components/Player';
 import { CombatVFX, CombatVFXHandle } from './components/CombatVFX';
 import { GrimoireOverlay } from './components/GrimoireOverlay';
+import { RadialSpellWheel } from './components/RadialSpellWheel';
 import { ActiveDamageNumber, HUD } from './components/HUD';
 import { MobileControls } from './components/MobileControls';
 import {
@@ -195,6 +196,8 @@ export function App() {
   const isAtomicActive = atomicPhase !== 'idle';
   const isAtomicDomainBuffed = atomicPhase === 'domain';
   const [isGrimoireOpen, setIsGrimoireOpen] = useState(false);
+  const [isRadialOpen, setIsRadialOpen] = useState(false);
+  const radialHighlightedRef = useRef<AnyCardId | null>(null);
   const [spellCastCounter, setSpellCastCounter] = useState(0);
   const [isMapOpen, setIsMapOpen] = useState(false);
   const [mapTravelMode, setMapTravelMode] = useState<'accompany' | 'return' | null>(null);
@@ -577,6 +580,9 @@ export function App() {
           case 'blaze_nova':
             vfxRef.current?.castBlazeNova(origin, power, searingMult);
             break;
+          case 'flame_spiral':
+            vfxRef.current?.castFlameSpiral(origin, yaw, 0.25);
+            break;
           case 'titan_surge':
             combatBridgeRef.current?.triggerSpellDash?.(21);
             vfxRef.current?.castTitanSurge(origin, yaw, power, searingMult);
@@ -654,7 +660,9 @@ export function App() {
             break;
         }
 
-        if (id !== 'i_am_atomic') {
+        if (id === 'flame_spiral') {
+          showCastBanner('✦ Flame Spiral (Lv.' + level + ' · -25% Target HP)');
+        } else if (id !== 'i_am_atomic') {
           showCastBanner(
             power > 0
               ? `✦ ${masterDef.name} (Lv.${level} · Power ${power})`
@@ -1139,7 +1147,8 @@ export function App() {
       radius: number,
       damage: number,
       _label: string,
-      isCrit = true
+      isCrit = true,
+      maxHpReductionRatio?: number
     ): boolean => {
       const boss = activeBossRef.current;
       const raid = raidsRef.current.find((r) => r.raidId === boss?.raidId);
@@ -1152,7 +1161,11 @@ export function App() {
       if (dist > radius + 1.5) return false;
 
       const isWeakPoint = boss.weakPointExposed;
-      const res = applyBossDamage(boss, FENRIR_BOSS_CONFIG, damage, isWeakPoint);
+      const resolvedDamage =
+        maxHpReductionRatio && maxHpReductionRatio > 0
+          ? Math.max(damage, Math.round(FENRIR_BOSS_CONFIG.maxHp * maxHpReductionRatio))
+          : damage;
+      const res = applyBossDamage(boss, FENRIR_BOSS_CONFIG, resolvedDamage, isWeakPoint);
       if (res.appliedDamage <= 0) return false;
 
       const participant = raid.participants.find((p) => p.playerId === LOCAL_PLAYER_ID);
@@ -1227,9 +1240,17 @@ export function App() {
     [isDead, isAtomicCinematicLocked, handleRevive, activeLoadout, handleActivateCard]
   );
 
-  // Grimoire & Island Map keybindings + Revival
+  // Grimoire, Radial Spell Wheel (Hold Tab) & Island Map keybindings + Revival
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Tab' && !isDead && !isGrimoireOpen && !isMapOpen && !isAtomicCinematicLocked) {
+        e.preventDefault();
+        if (!e.repeat) {
+          radialHighlightedRef.current = null;
+          setIsRadialOpen(true);
+        }
+        return;
+      }
       if (e.repeat) return;
       const action = resolveKeyboardGameAction(
         e.code,
@@ -1239,9 +1260,30 @@ export function App() {
       );
       if (action) dispatchGameAction(action);
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        const hoveredCard = radialHighlightedRef.current;
+        radialHighlightedRef.current = null;
+        setIsRadialOpen(false);
+        if (hoveredCard && !isDead && !isAtomicCinematicLocked) {
+          handleActivateCard(hoveredCard, true);
+        }
+      }
+    };
+    const onWindowBlur = () => {
+      radialHighlightedRef.current = null;
+      setIsRadialOpen(false);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDead, isGrimoireOpen, isMapOpen, dispatchGameAction]);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [isDead, isGrimoireOpen, isMapOpen, isAtomicCinematicLocked, dispatchGameAction, handleActivateCard]);
 
   const activeSceneRaid =
     raidsRef.current.find((r) => r.status === 'InProgress') ??
@@ -1400,7 +1442,7 @@ export function App() {
                   hasWeapon={hasWeapon}
                   isInvisible={isInvisible}
                   isGrimoireOpen={isGrimoireOpen || isMapOpen}
-                  isRadialOpen={false}
+                  isRadialOpen={isRadialOpen}
                   isDead={isDead}
                   spellCastCounter={spellCastCounter}
                   weaponType={equippedWeaponType}
@@ -1458,7 +1500,7 @@ export function App() {
                 hasWeapon={hasWeapon}
                 isInvisible={isInvisible}
                 isGrimoireOpen={isGrimoireOpen || isMapOpen}
-                isRadialOpen={false}
+                isRadialOpen={isRadialOpen}
                 isDead={isDead}
                 spellCastCounter={spellCastCounter}
                 weaponType={equippedWeaponType}
@@ -1584,6 +1626,25 @@ export function App() {
           onClose={() => setIsGrimoireOpen(false)}
         />
       )}
+      <RadialSpellWheel
+        isOpen={isRadialOpen && !isGrimoireOpen && !isMapOpen && !isDead}
+        deckState={deckState}
+        loadout={activeLoadout}
+        cooldowns={cardCooldowns}
+        onCastCard={(cardId) => handleActivateCard(cardId, true)}
+        onHighlightChange={(cardId) => {
+          radialHighlightedRef.current = cardId;
+        }}
+        onOpenFullGrimoire={() => {
+          radialHighlightedRef.current = null;
+          setIsRadialOpen(false);
+          setIsGrimoireOpen(true);
+        }}
+        onClose={() => {
+          radialHighlightedRef.current = null;
+          setIsRadialOpen(false);
+        }}
+      />
       <HUD
         playerName={characterConfig.playerName}
         hp={playerHp}

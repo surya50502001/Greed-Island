@@ -205,6 +205,24 @@ export const MASTER_CARD_CATALOG: MasterCardDefinition[] = [
     chargesPerCopy: 5,
     initialCharges: 5,
   },
+  {
+    id: 'flame_spiral',
+    name: 'Flame Spiral',
+    category: 'Vanguard',
+    rarity: 'Epic',
+    typeLabel: 'Vortex Shred',
+    description: 'Conjures a blazing Three.js flame spiral vortex that cuts struck target health by 25% of Max HP.',
+    accentColor: '#f97316',
+    glowColor: '#fde047',
+    basePower: 25,
+    powerPerLevel: 0,
+    baseCooldown: 8,
+    cooldownReductionPerLevel: 0.4,
+    minCooldown: 4,
+    copiesRequired: EPIC_COSTS,
+    chargesPerCopy: null,
+    initialCharges: null,
+  },
 
   // ── STRIDER ───────────────────────────────────────────────────────────────
 

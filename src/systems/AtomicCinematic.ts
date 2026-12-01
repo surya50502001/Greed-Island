@@ -99,12 +99,12 @@ export interface AtomicUiSnapshot {
   exposureBoost: number;
 }
 
-export const DUR_TRANSFORMATION = 3.4;
-export const DUR_CHARGING = 1.8;
+export const DUR_TRANSFORMATION = 1.0;
+export const DUR_CHARGING = 0.9;
 export const DUR_DETONATION = 2.0;
 export const DUR_DOMAIN = 30.0;
 export const DUR_REVERTING = 2.0;
-export const CHARGE_SILENCE_START = 1.3;
+export const CHARGE_SILENCE_START = 0.4;
 
 export const TRANSFORM_SUBPHASE_WINDOWS: ReadonlyArray<{
   id: TransformSubPhase;
@@ -113,9 +113,9 @@ export const TRANSFORM_SUBPHASE_WINDOWS: ReadonlyArray<{
   start: number;
   end: number;
 }> = [
-  { id: 'drawStance', index: 1, label: 'DRAWING BLADE STANCE...', start: 0.0, end: 0.7 },
-  { id: 'swordSign', index: 2, label: 'INSCRIBING ARCANE SIGN...', start: 0.7, end: 2.65 },
-  { id: 'sealLock', index: 3, label: 'SEAL LOCKED · "...AM..."', start: 2.65, end: 3.4 },
+  { id: 'drawStance', index: 1, label: 'DRAWING BLADE STANCE...', start: 0.0, end: 0.2 },
+  { id: 'swordSign', index: 2, label: 'INSCRIBING ARCANE SIGN...', start: 0.2, end: 0.78 },
+  { id: 'sealLock', index: 3, label: 'SEAL LOCKED · "...AM..."', start: 0.78, end: 1.0 },
 ];
 
 function clamp01(v: number): number {
@@ -312,7 +312,7 @@ export function getTransformSubPhase(s: AtomicCinState | null): TransformSubPhas
     }
   }
   const subProgress = clamp01((t - active.start) / Math.max(0.001, active.end - active.start));
-  const signProgress = window01(t, 0.7, 2.8);
+  const signProgress = window01(t, 0.2, 0.85);
 
   return {
     subPhase: active.id,
@@ -365,14 +365,14 @@ export function cinematicCamera(s: AtomicCinState): AtomicCameraSample {
       let pitch = 0.02;
       let fov = 49;
 
-      if (t < 0.7) {
-        const sub = smoothstep01(t / 0.7);
+      if (t < 0.2) {
+        const sub = smoothstep01(t / 0.2);
         dist = lerp(3.4, 2.45, sub);
         lookAtHeight = lerp(1.32, 1.22, sub);
         pitch = lerp(0.08, -0.02, sub);
         fov = lerp(58, 48, sub);
       } else {
-        const sub = smoothstep01((t - 0.7) / (DUR_TRANSFORMATION - 0.7));
+        const sub = smoothstep01((t - 0.2) / (DUR_TRANSFORMATION - 0.2));
         dist = lerp(2.45, 2.85, sub);
         lookAtHeight = lerp(1.22, 1.26, sub);
         pitch = lerp(-0.02, 0.03, sub);
@@ -453,9 +453,9 @@ export function atmosphereIntensityForState(s: AtomicCinState | null): number {
   const p = phaseProgress(s);
   switch (s.phase) {
     case 'transformation':
-      return lerp(0.18, 0.62, smoothstep01(p));
+      return lerp(0.24, 0.76, smoothstep01(p));
     case 'charging':
-      return lerp(0.62, 0.98, smoothstep01(p));
+      return lerp(0.76, 0.99, smoothstep01(p));
     case 'detonation':
     case 'domain':
       return 1.0;

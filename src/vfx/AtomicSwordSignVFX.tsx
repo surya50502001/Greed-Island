@@ -232,8 +232,8 @@ export function AtomicSwordSignVFX({
     const base = bladeBaseVecRef.current;
     if (weaponGroupRef.current) {
       weaponGroupRef.current.updateMatrixWorld(true);
-      base.set(0, 0.18, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
-      tip.set(0, 1.24, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
+      base.set(0, 0.16, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
+      tip.set(0, 1.35, 0).applyMatrix4(weaponGroupRef.current.matrixWorld);
     } else if (bladeTipWorldRef && bladeBaseWorldRef) {
       base.copy(bladeBaseWorldRef.current);
       tip.copy(bladeTipWorldRef.current);
