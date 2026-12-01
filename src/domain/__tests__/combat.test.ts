@@ -101,4 +101,44 @@ describe('combat rules & progression', () => {
     expect(seenStates.has('FlashThrust')).toBe(true);
     expect(ctrl.getFlashCooldown()).toBeGreaterThan(FLASH_ASSAULT_COOLDOWN - 1);
   });
+
+  it('executes single horizontal slash without velocity lunge skating, syncs active window, and buffers repeat swings cleanly', () => {
+    const ctrl = new CharacterController(0, 0);
+    expect(COMBO_SPECS[1].lunge).toBe(0);
+
+    expect(ctrl.triggerAttack(true, false)).toBe(true);
+
+    let activeFrames = 0;
+    let earlyWindupHit = false;
+    let lateRecoveryHit = false;
+    let peakHorizSpeed = 0;
+    let bufferedRepeat = false;
+    let sawSecondAttackId = false;
+
+    for (let i = 0; i < 80; i++) {
+      const step = ctrl.update(0.03, 0, 0.2, false, true, false, 1);
+      peakHorizSpeed = Math.max(peakHorizSpeed, step.horizSpeed);
+
+      if (step.attackId === 1 && step.comboStep === 1) {
+        if (step.attackProgress < 0.29 && step.isAttackActiveHitWindow) earlyWindupHit = true;
+        if (step.attackProgress > 0.49 && step.isAttackActiveHitWindow) lateRecoveryHit = true;
+        if (step.isAttackActiveHitWindow) activeFrames++;
+        if (step.attackProgress >= 0.55 && !bufferedRepeat) {
+          // Pressing attack mid-recovery queues the next slash instead of chaining into Attack2
+          ctrl.triggerAttack(true, false);
+          bufferedRepeat = true;
+        }
+      } else if (step.attackId === 2 && step.comboStep > 0) {
+        sawSecondAttackId = true;
+        expect(step.comboStep).toBe(1);
+        expect(step.state).toBe('Attack1');
+      }
+    }
+
+    expect(earlyWindupHit).toBe(false);
+    expect(lateRecoveryHit).toBe(false);
+    expect(activeFrames).toBeGreaterThan(3);
+    expect(peakHorizSpeed).toBeLessThan(0.1);
+    expect(sawSecondAttackId).toBe(true);
+  });
 });

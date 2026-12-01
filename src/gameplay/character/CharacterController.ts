@@ -234,14 +234,12 @@ export class CharacterController {
 
     this.pendingAssistTarget = meleeAssistTarget ?? null;
 
-    // If currently mid-swing, buffer the next combo hit during valid combo window
+    // Buffer a follow-up slash during late active/recovery window
     if (this.attackTimer > 0) {
-      const progress = 1 - this.attackTimer / this.attackDuration;
-      if (this.comboStep >= 1 && this.comboStep < 4) {
-        const spec = COMBO_SPECS[this.comboStep as ActiveComboStep];
-        if (progress >= spec.bufferStart) {
-          this.attackQueued = true;
-        }
+      const progress = 1 - this.attackTimer / Math.max(0.001, this.attackDuration);
+      const spec = COMBO_SPECS[1];
+      if (progress >= spec.bufferStart) {
+        this.attackQueued = true;
       }
       return false;
     }
@@ -253,40 +251,31 @@ export class CharacterController {
   }
 
   private startNextComboHit(): void {
-    const nextStep: ActiveComboStep =
-      this.comboStep === 1 && this.comboWindowTimer > 0
-        ? 2
-        : this.comboStep === 2 && this.comboWindowTimer > 0
-          ? 3
-          : this.comboStep === 3 && this.comboWindowTimer > 0
-            ? 4
-            : 1;
-
+    // Temporarily lock basic melee to single polished horizontal slash (Hit 1)
+    const nextStep: ActiveComboStep = 1;
     const spec = COMBO_SPECS[nextStep];
     this.comboStep = nextStep;
     this.attackDuration = spec.duration;
     this.attackTimer = spec.duration;
     this.attackCooldown = spec.cooldown;
-    this.comboWindowTimer = spec.chainWindow;
+    this.comboWindowTimer = 0;
     this.attackQueued = false;
     this.attackId += 1;
 
-    // Soft melee target magnetism: orient into nearby enemy & scale closing lunge so we never overshoot
-    let lungeImpulse = spec.lunge;
-    if (this.pendingAssistTarget) {
+    // Preserve intended facing: orient into movement dir if moving, or gently align to nearby frontal enemy
+    if (this.moveDir.lengthSq() > 0.04) {
+      this.yaw = Math.atan2(this.moveDir.x, this.moveDir.z);
+    } else if (this.pendingAssistTarget) {
       const dx = this.pendingAssistTarget.x - this.position.x;
       const dz = this.pendingAssistTarget.z - this.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.2 && dist <= 8.0) {
-        this.yaw = Math.atan2(dx, dz);
-        const gapToStrikeRange = Math.max(0, dist - 1.75);
-        lungeImpulse = Math.min(spec.lunge, Math.max(1.2, gapToStrikeRange * 2.8));
+      if (dist > 0.25 && dist <= 3.6) {
+        const fwdDot = (dx * Math.sin(this.yaw) + dz * Math.cos(this.yaw)) / dist;
+        if (fwdDot > 0.35) {
+          this.yaw = Math.atan2(dx, dz);
+        }
       }
     }
-
-    // Forward attack step momentum
-    this.velocity.x += Math.sin(this.yaw) * lungeImpulse;
-    this.velocity.z += Math.cos(this.yaw) * lungeImpulse;
   }
 
   public getFlashCooldown(): number {
@@ -397,7 +386,14 @@ export class CharacterController {
     if (this.isDead) return;
     const input = this.readInputs(isGrimoireOpen);
     if (hasWeapon && input.block) return;
-    if (this.hitReactionTimer > 0 || this.dodgeTimer > 0) return;
+    if (
+      this.hitReactionTimer > 0 ||
+      this.dodgeTimer > 0 ||
+      this.attackTimer > 0 ||
+      this.flashStage > 0
+    ) {
+      return;
+    }
     this.hitReactionTimer = 0.35;
     this.attackTimer = 0;
     this.attackQueued = false;
@@ -472,6 +468,11 @@ export class CharacterController {
       case 'Attack3':
       case 'Attack4':
         this.attackTimer = 0;
+        if (this.attackQueued) {
+          this.startNextComboHit();
+        } else {
+          this.comboStep = 0;
+        }
         break;
       case 'Dodge':
         this.dodgeTimer = 0;
@@ -557,13 +558,26 @@ export class CharacterController {
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - safeDt);
     if (this.attackTimer > 0) {
       this.attackTimer = Math.max(0, this.attackTimer - safeDt);
-      if (this.attackTimer === 0) {
-        if (this.attackQueued && hasWeapon && !isGrimoireOpen && !this.isDead && !isFlying && !input.block) {
-          this.comboWindowTimer = COMBO_SPECS[this.comboStep as ActiveComboStep]?.chainWindow ?? 0.72;
+      const attackElapsedRatio = 1 - this.attackTimer / Math.max(0.001, this.attackDuration);
+      const wantsMoveNow = input.forward || input.backward || input.left || input.right;
+      const canFinishEarly =
+        (this.attackQueued && attackElapsedRatio >= 0.8) ||
+        (!this.attackQueued && attackElapsedRatio >= 0.72 && wantsMoveNow);
+      if (this.attackTimer === 0 || canFinishEarly) {
+        if (
+          this.attackQueued &&
+          hasWeapon &&
+          !isGrimoireOpen &&
+          !this.isDead &&
+          !isFlying &&
+          !input.block
+        ) {
           this.startNextComboHit();
-        } else if (this.comboStep === 4) {
+        } else if (this.attackTimer === 0 || (!this.attackQueued && attackElapsedRatio >= 0.72 && wantsMoveNow)) {
+          this.attackTimer = 0;
           this.comboStep = 0;
           this.comboWindowTimer = 0;
+          this.attackQueued = false;
         }
       }
     } else if (this.comboWindowTimer > 0) {
@@ -710,7 +724,8 @@ export class CharacterController {
         const dodgeProgress = 1 - this.dodgeTimer / this.dodgeDuration;
         targetSpeed = 14.5 - dodgeProgress * 4.0;
       } else if (this.attackTimer > 0) {
-        targetSpeed = hasMoveInput ? 1.8 : 0;
+        // Plant stance during active strike; early movement cancels recovery after progress >= 0.72
+        targetSpeed = 0;
       } else if (isBlocking) {
         targetSpeed = hasMoveInput ? 2.2 : 0;
       } else if (hasMoveInput) {
@@ -885,8 +900,13 @@ export class CharacterController {
       }
 
       const camForwardYaw = Math.atan2(-Math.sin(camYaw), -Math.cos(camYaw));
-      if (this.attackTimer > 0 || isBlocking) {
+      if (isBlocking) {
         this.rotateTowards(camForwardYaw, 14.0, safeDt);
+      } else if (this.attackTimer > 0) {
+        const attackProgress = 1 - this.attackTimer / Math.max(0.001, this.attackDuration);
+        if (attackProgress < 0.14 && hasMoveInput) {
+          this.rotateTowards(Math.atan2(this.moveDir.x, this.moveDir.z), 4.0, safeDt);
+        }
       } else if (hasMoveInput) {
         if (isPureBackward || isPureStrafe) {
           this.rotateTowards(camForwardYaw, 8.5, safeDt);

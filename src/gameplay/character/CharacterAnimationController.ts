@@ -10,6 +10,7 @@ export class CharacterAnimationController {
   private currentClipName: string | null = null;
   private currentReverse = false;
   private currentIsOneShot = false;
+  private currentOneShotId = -1;
   private activeOneShotAction: THREE.AnimationAction | null = null;
   private activeOneShotState: CharacterLocomotionState | null = null;
 
@@ -61,7 +62,9 @@ export class CharacterAnimationController {
   public update(
     state: CharacterLocomotionState,
     horizSpeed: number,
-    actions: Record<string, THREE.AnimationAction | null>
+    actions: Record<string, THREE.AnimationAction | null>,
+    stateDuration?: number,
+    oneShotId?: number
   ): void {
     let activeCount = 0;
     for (const k in actions) {
@@ -92,10 +95,12 @@ export class CharacterAnimationController {
     const stateChanged = this.currentState !== state;
     const isOneShot = Boolean(resolved.loopOnce && resolved.isNativeClip);
     const reverse = Boolean(resolved.reverse);
+    const retriggeredOneShot =
+      isOneShot && oneShotId !== undefined && oneShotId !== this.currentOneShotId;
 
     // Update loop & clamp settings whenever logical state OR clip changes,
     // so looping states never stay clamped after a one-shot on a shared clip.
-    if (clipChanged || stateChanged || this.currentIsOneShot !== isOneShot) {
+    if (clipChanged || stateChanged || retriggeredOneShot || this.currentIsOneShot !== isOneShot) {
       if (isOneShot) {
         nextAction.setLoop(THREE.LoopOnce, 1);
         nextAction.clampWhenFinished = true;
@@ -111,9 +116,8 @@ export class CharacterAnimationController {
       this.currentIsOneShot = isOneShot;
     }
 
-    // Only crossfade & reset when the underlying clip actually changes
-    // (or when re-entering the same native one-shot state).
-    if (clipChanged || (stateChanged && isOneShot)) {
+    // Crossfade & reset when the underlying clip changes, or when entering/re-triggering a one-shot.
+    if (clipChanged || (isOneShot && (stateChanged || retriggeredOneShot))) {
       const prevAction = this.currentClipName ? actions[this.currentClipName] : null;
       const isFlight =
         state === 'FlightHover' ||
@@ -123,14 +127,13 @@ export class CharacterAnimationController {
         state === 'FlightTakeoff' ||
         state === 'FlightLand';
       const isFastOneShot =
-        state === 'Attack' ||
-        state === 'Attack1' ||
+        state === 'JumpStart' ||
+        state === 'HitReaction' ||
         state === 'Attack2' ||
         state === 'Attack3' ||
-        state === 'Attack4' ||
-        state === 'JumpStart' ||
-        state === 'HitReaction';
-      const blendDuration = isFastOneShot ? 0.065 : isFlight ? 0.28 : 0.16;
+        state === 'Attack4';
+      const isSwordSlash = state === 'Attack' || state === 'Attack1';
+      const blendDuration = isSwordSlash ? 0.09 : isFastOneShot ? 0.065 : isFlight ? 0.28 : 0.18;
 
       if (prevAction && prevAction !== nextAction) {
         prevAction.fadeOut(blendDuration);
@@ -147,6 +150,9 @@ export class CharacterAnimationController {
 
       nextAction.fadeIn(blendDuration).play();
       this.currentClipName = resolved.clipName;
+      if (isOneShot && oneShotId !== undefined) {
+        this.currentOneShotId = oneShotId;
+      }
     }
 
     this.currentState = state;
@@ -160,7 +166,7 @@ export class CharacterAnimationController {
       }
     }
 
-    // Match animation playback speed to ground movement speed to reduce foot sliding
+    // Match animation playback speed to ground movement speed or authored attack duration
     if (resolved.clipName === 'Walk') {
       const rate = THREE.MathUtils.clamp(horizSpeed / 4.6, 0.55, 1.4);
       nextAction.timeScale = this.currentReverse ? -rate : rate;
@@ -169,6 +175,9 @@ export class CharacterAnimationController {
       nextAction.timeScale = rate;
     } else if (resolved.clipName === 'StrafeLeft' || resolved.clipName === 'StrafeRight') {
       nextAction.timeScale = THREE.MathUtils.clamp(horizSpeed / 4.4, 0.65, 1.35);
+    } else if ((state === 'Attack' || state === 'Attack1') && stateDuration && stateDuration > 0) {
+      const clipDur = nextAction.getClip().duration;
+      nextAction.timeScale = clipDur > 0 ? clipDur / stateDuration : 1.0;
     } else {
       nextAction.timeScale = this.currentReverse ? -1.0 : 1.0;
     }
@@ -190,6 +199,7 @@ export class CharacterAnimationController {
     this.currentClipName = null;
     this.currentReverse = false;
     this.currentIsOneShot = false;
+    this.currentOneShotId = -1;
     this.cachedActionsRef = null;
     this.cachedActiveCount = -1;
     this.cachedAvailableClips.length = 0;

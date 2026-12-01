@@ -25,6 +25,43 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+export function playSwordSwingSound(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const sampleCount = Math.floor(ctx.sampleRate * 0.16);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      const env = Math.sin((i / sampleCount) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env * 0.35;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(1.6, now);
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(1450, now + 0.06);
+    filter.frequency.exponentialRampToValueAtTime(340, now + 0.16);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.085, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.17);
+  } catch {
+    // Ignore audio errors
+  }
+}
+
 export function playSwordHitSound(isFinisher: boolean): void {
   const ctx = getAudioContext();
   if (!ctx) return;

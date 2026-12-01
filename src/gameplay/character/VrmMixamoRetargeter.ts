@@ -1,10 +1,10 @@
 /**
  * VrmMixamoRetargeter.ts
- * Retargets Mixamo T-pose motion-capture clips (`animations_mixamo.glb`: idle,
- * walk, run, sneak_pose) cleanly onto BOTH:
+ * Retargets Mixamo and CC0 UE/Godot humanoid T-pose motion-capture clips
+ * (`animations_mixamo.glb` and `sword_mocap.glb`) cleanly onto BOTH:
  * - VRM 0.0 (`J_Bip_*`) skeletons such as `public/models/hunter.glb` (-Z facing)
  * - Standard Mixamo / ReadyPlayerMe (`Hips`, `LeftArm`, etc.) skeletons such as `public/models/human.glb` (+Z facing)
- * Locks horizontal root translation in-place.
+ * Locks horizontal root drift on looping locomotion while preserving bounded pelvis weight shifts on sword stances.
  */
 
 import * as THREE from 'three';
@@ -15,7 +15,14 @@ const CLIP_NAME_MAP: Record<string, string> = {
   walk: 'Walk',
   run: 'Run',
   sneak_pose: 'Sneak',
-  // Flash Assault mocap override hooks (used automatically once added to animations_mixamo.glb)
+  // CC0 sword mocap clips (`public/models/sword_mocap.glb`)
+  sword_idle: 'CombatIdle',
+  sword_horizontal_slash: 'Attack1',
+  two_handed_horizontal_swing: 'Attack1',
+  sword_block: 'Block',
+  attack: 'Attack',
+  attack1: 'Attack1',
+  // Flash Assault mocap override hooks
   flash_dash: 'FlashDash',
   flashdash: 'FlashDash',
   FlashDash: 'FlashDash',
@@ -28,6 +35,39 @@ const CLIP_NAME_MAP: Record<string, string> = {
   flash_thrust: 'FlashThrust',
   flashthrust: 'FlashThrust',
   FlashThrust: 'FlashThrust',
+};
+
+const COMBAT_WEIGHT_SHIFT_CLIPS = new Set<string>([
+  'CombatIdle',
+  'Attack',
+  'Attack1',
+  'Block',
+]);
+
+/** Maps canonical Mixamo role keys -> ordered alias candidates (Mixamo + UE/Godot UAL/Mesh2Motion). */
+const SOURCE_BONE_ALIASES: Record<string, string[]> = {
+  'mixamorig:Hips': ['mixamorig:Hips', 'mixamorigHips', 'Hips', 'pelvis'],
+  'mixamorig:Spine': ['mixamorig:Spine', 'mixamorigSpine', 'Spine', 'spine_01'],
+  'mixamorig:Spine1': ['mixamorig:Spine1', 'mixamorigSpine1', 'Spine1', 'spine_02'],
+  'mixamorig:Spine2': ['mixamorig:Spine2', 'mixamorigSpine2', 'Spine2', 'spine_03'],
+  'mixamorig:Neck': ['mixamorig:Neck', 'mixamorigNeck', 'Neck', 'neck_01'],
+  'mixamorig:Head': ['mixamorig:Head', 'mixamorigHead', 'Head', 'head'],
+  'mixamorig:LeftShoulder': ['mixamorig:LeftShoulder', 'mixamorigLeftShoulder', 'LeftShoulder', 'clavicle_l'],
+  'mixamorig:LeftArm': ['mixamorig:LeftArm', 'mixamorigLeftArm', 'LeftArm', 'upperarm_l'],
+  'mixamorig:LeftForeArm': ['mixamorig:LeftForeArm', 'mixamorigLeftForeArm', 'LeftForeArm', 'lowerarm_l'],
+  'mixamorig:LeftHand': ['mixamorig:LeftHand', 'mixamorigLeftHand', 'LeftHand', 'hand_l'],
+  'mixamorig:RightShoulder': ['mixamorig:RightShoulder', 'mixamorigRightShoulder', 'RightShoulder', 'clavicle_r'],
+  'mixamorig:RightArm': ['mixamorig:RightArm', 'mixamorigRightArm', 'RightArm', 'upperarm_r'],
+  'mixamorig:RightForeArm': ['mixamorig:RightForeArm', 'mixamorigRightForeArm', 'RightForeArm', 'lowerarm_r'],
+  'mixamorig:RightHand': ['mixamorig:RightHand', 'mixamorigRightHand', 'RightHand', 'hand_r'],
+  'mixamorig:LeftUpLeg': ['mixamorig:LeftUpLeg', 'mixamorigLeftUpLeg', 'LeftUpLeg', 'thigh_l'],
+  'mixamorig:LeftLeg': ['mixamorig:LeftLeg', 'mixamorigLeftLeg', 'LeftLeg', 'calf_l'],
+  'mixamorig:LeftFoot': ['mixamorig:LeftFoot', 'mixamorigLeftFoot', 'LeftFoot', 'foot_l'],
+  'mixamorig:LeftToeBase': ['mixamorig:LeftToeBase', 'mixamorigLeftToeBase', 'LeftToeBase', 'ball_l'],
+  'mixamorig:RightUpLeg': ['mixamorig:RightUpLeg', 'mixamorigRightUpLeg', 'RightUpLeg', 'thigh_r'],
+  'mixamorig:RightLeg': ['mixamorig:RightLeg', 'mixamorigRightLeg', 'RightLeg', 'calf_r'],
+  'mixamorig:RightFoot': ['mixamorig:RightFoot', 'mixamorigRightFoot', 'RightFoot', 'foot_r'],
+  'mixamorig:RightToeBase': ['mixamorig:RightToeBase', 'mixamorigRightToeBase', 'RightToeBase', 'ball_r'],
 };
 
 const VRM_TO_MIXAMO_BONE: Record<string, string> = {
@@ -157,16 +197,32 @@ export function retargetMixamoToVrm(
   const sourceRoot = cloneSkinned(mixamoScene);
   sourceRoot.updateMatrixWorld(true);
   const sourceNodes = new Map<string, THREE.Object3D>();
+  const sourceNodesLower = new Map<string, THREE.Object3D>();
   sourceRoot.traverse((obj) => {
     if (obj.name) {
       const normalized = obj.name.replace(/:/g, '');
       if (!sourceNodes.has(obj.name)) sourceNodes.set(obj.name, obj);
       if (!sourceNodes.has(normalized)) sourceNodes.set(normalized, obj);
+      const lower = obj.name.toLowerCase();
+      const lowerNorm = normalized.toLowerCase();
+      if (!sourceNodesLower.has(lower)) sourceNodesLower.set(lower, obj);
+      if (!sourceNodesLower.has(lowerNorm)) sourceNodesLower.set(lowerNorm, obj);
     }
   });
 
-  const getSourceNode = (name: string) =>
-    sourceNodes.get(name) ?? sourceNodes.get(name.replace(/:/g, ''));
+  const getSourceNode = (canonicalMixamoName: string): THREE.Object3D | undefined => {
+    const candidates = SOURCE_BONE_ALIASES[canonicalMixamoName] ?? [canonicalMixamoName];
+    for (const candidate of candidates) {
+      const norm = candidate.replace(/:/g, '');
+      const hit =
+        sourceNodes.get(candidate) ??
+        sourceNodes.get(norm) ??
+        sourceNodesLower.get(candidate.toLowerCase()) ??
+        sourceNodesLower.get(norm.toLowerCase());
+      if (hit) return hit;
+    }
+    return undefined;
+  };
 
   const sourceRestWorldQInv = new Map<string, THREE.Quaternion>();
   for (const entry of mappedBones) {
@@ -195,11 +251,14 @@ export function retargetMixamoToVrm(
   const localQ = new THREE.Quaternion();
   const srcHipsPos = new THREE.Vector3();
 
+  const hipsDeltaVec = new THREE.Vector3();
+
   for (const rawClip of mixamoAnimations) {
     const outName =
       CLIP_NAME_MAP[rawClip.name] ?? CLIP_NAME_MAP[rawClip.name.toLowerCase()];
     if (!outName || rawClip.duration <= 0) continue;
 
+    const preserveHorizWeightShift = COMBAT_WEIGHT_SHIFT_CLIPS.has(outName);
     const action = mixer.clipAction(rawClip);
     action.reset();
     action.enabled = true;
@@ -228,12 +287,20 @@ export function retargetMixamoToVrm(
       if (srcHips) {
         srcHips.getWorldPosition(srcHipsPos);
         const worldDeltaY = (srcHipsPos.y - srcHipsRestPos.y) * heightScale;
-        const deltaVec = new THREE.Vector3(0, worldDeltaY, 0).applyQuaternion(
-          targetHipsParentWorldQInv
-        );
-        hipsPosValues[f * 3] = targetHipsLocalRest.x + deltaVec.x;
-        hipsPosValues[f * 3 + 1] = targetHipsLocalRest.y + deltaVec.y;
-        hipsPosValues[f * 3 + 2] = targetHipsLocalRest.z + deltaVec.z;
+        let worldDeltaX = 0;
+        let worldDeltaZ = 0;
+        if (preserveHorizWeightShift) {
+          worldDeltaX = THREE.MathUtils.clamp((srcHipsPos.x - srcHipsRestPos.x) * heightScale, -0.35, 0.35);
+          worldDeltaZ = THREE.MathUtils.clamp((srcHipsPos.z - srcHipsRestPos.z) * heightScale, -0.35, 0.35);
+        }
+        hipsDeltaVec.set(worldDeltaX, worldDeltaY, worldDeltaZ);
+        if (isVrm0) {
+          hipsDeltaVec.applyQuaternion(ROT_Y_PI);
+        }
+        hipsDeltaVec.applyQuaternion(targetHipsParentWorldQInv);
+        hipsPosValues[f * 3] = targetHipsLocalRest.x + hipsDeltaVec.x;
+        hipsPosValues[f * 3 + 1] = targetHipsLocalRest.y + hipsDeltaVec.y;
+        hipsPosValues[f * 3 + 2] = targetHipsLocalRest.z + hipsDeltaVec.z;
       }
 
       const computedWorldQ = new Map<THREE.Object3D, THREE.Quaternion>();

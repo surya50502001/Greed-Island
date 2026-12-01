@@ -1,0 +1,15 @@
+Sword Motion-Capture Assets (`sword_mocap.glb`)
+=================================================
+
+Clips included:
+- `Sword_Idle` (Quaternius Universal Animation Library / Mesh2Motion `idle-sword.glb`)
+- `Sword_Horizontal_Slash` (Mesh2Motion `two-handed-horizontal-swing.glb`)
+- `Sword_Block` (Quaternius Universal Animation Library / Mesh2Motion `sword-block.glb`)
+
+Source:
+- Mesh2Motion (`https://github.com/scottpetrovic/mesh2motion-app`)
+- Quaternius Universal Animation Library (`https://quaternius.com`)
+
+License:
+- CC0 1.0 Universal (Public Domain Dedication)
+

@@ -100,16 +100,16 @@ export interface ComboAttackSpec {
 
 export const COMBO_SPECS: Record<ActiveComboStep, ComboAttackSpec> = {
   1: {
-    name: 'Predatory Cross Cleave',
-    duration: 0.36,
-    activeWindow: [0.20, 0.62],
-    bufferStart: 0.18,
-    chainWindow: 0.72,
-    cooldown: 0.05,
-    lunge: 6.2,
-    damage: 22,
-    knockback: 13,
-    reach: 4.5,
+    name: 'Horizontal Cleave',
+    duration: 1.14,
+    activeWindow: [0.29, 0.49],
+    bufferStart: 0.48,
+    chainWindow: 0,
+    cooldown: 0.06,
+    lunge: 0,
+    damage: 28,
+    knockback: 11,
+    reach: 2.75,
     isAoe360: false,
   },
   2: {

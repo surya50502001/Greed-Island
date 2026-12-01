@@ -342,4 +342,91 @@ describe('VRM animation & dual-arm IK verification', () => {
       }
     }
   });
+
+  it('retargets CC0 sword_mocap.glb onto hunter.glb with coordinated hip-shoulder whip and horizontal blade sweep', () => {
+    const cwd = getCwd();
+    const hunterPath = path.resolve(cwd, 'public/models/hunter.glb');
+    const swordMocapPath = path.resolve(cwd, 'public/models/sword_mocap.glb');
+    if (!fs.existsSync(hunterPath) || !fs.existsSync(swordMocapPath)) return;
+
+    const vrm = parseGlbHierarchy(hunterPath);
+    const mocap = parseGlbHierarchy(swordMocapPath);
+    const clips = retargetMixamoToVrm(vrm.scene, mocap.scene, mocap.animations);
+    const byName = new Map(clips.map((c) => [c.name, c]));
+
+    expect(byName.has('CombatIdle')).toBe(true);
+    expect(byName.has('Attack1')).toBe(true);
+    expect(byName.has('Block')).toBe(true);
+
+    const attack = byName.get('Attack1')!;
+    expect(attack.tracks.length).toBeGreaterThanOrEqual(22);
+    for (const track of attack.tracks) {
+      for (let i = 0; i < track.values.length; i++) {
+        expect(Number.isFinite(track.values[i])).toBe(true);
+      }
+    }
+
+    const rHand = vrm.scene.getObjectByName('J_Bip_R_Hand')!;
+    const lHand = vrm.scene.getObjectByName('J_Bip_L_Hand')!;
+    const chest = vrm.scene.getObjectByName('J_Bip_C_UpperChest')!;
+    const rToe = vrm.scene.getObjectByName('J_Bip_R_ToeBase')!;
+
+    // Virtual blade tip matching Player.tsx VRM right-hand socket transform
+    const swordSocket = new THREE.Group();
+    swordSocket.position.set(0.065, -0.022, -0.015);
+    swordSocket.rotation.set(-Math.PI / 2, 0, -0.15);
+    const bladeTip = new THREE.Object3D();
+    bladeTip.position.set(0, 1.24, 0);
+    swordSocket.add(bladeTip);
+    rHand.add(swordSocket);
+
+    const mixer = new THREE.AnimationMixer(vrm.scene);
+    const action = mixer.clipAction(attack);
+    action.play();
+
+    const sampleAt = (u: number) => {
+      mixer.setTime(Math.min(attack.duration - 1e-4, u * attack.duration));
+      vrm.scene.updateMatrixWorld(true);
+      const rh = new THREE.Vector3();
+      const lh = new THREE.Vector3();
+      const tip = new THREE.Vector3();
+      const toe = new THREE.Vector3();
+      const chestQ = new THREE.Quaternion();
+      rHand.getWorldPosition(rh);
+      lHand.getWorldPosition(lh);
+      bladeTip.getWorldPosition(tip);
+      rToe.getWorldPosition(toe);
+      chest.getWorldQuaternion(chestQ);
+      return { rh, lh, tip, toe, chestQ };
+    };
+
+    const s0 = sampleAt(0);
+    const sWindup = sampleAt(0.24);
+    const sContact = sampleAt(0.38);
+    const sFollow = sampleAt(0.54);
+    const sRecover = sampleAt(1.0);
+
+    // 1. Anticipation coils right (+X in hunter -Z-forward frame), strike whips across center front (-Z) to left (-X)
+    expect(sWindup.tip.x).toBeGreaterThan(0.35);
+    expect(-sContact.tip.z).toBeGreaterThan(1.3);
+    expect(sContact.tip.y).toBeGreaterThan(0.85);
+    expect(sContact.tip.y).toBeLessThan(1.45);
+    expect(sFollow.tip.x).toBeLessThan(-0.7);
+
+    // 2. Both hands remain aligned in a cohesive two-handed grip throughout the slash
+    for (const sample of [s0, sWindup, sContact, sFollow, sRecover]) {
+      expect(sample.rh.distanceTo(sample.lh)).toBeLessThan(0.25);
+      expect(sample.toe.y).toBeGreaterThan(-0.02);
+      expect(sample.toe.y).toBeLessThan(0.08);
+    }
+
+    // 3. Chest torsion follows hip drive significantly between windup and follow-through
+    expect(sWindup.chestQ.angleTo(sFollow.chestQ)).toBeGreaterThan(1.0);
+
+    // 4. Recovery returns smoothly near starting guard
+    expect(sRecover.tip.distanceTo(s0.tip)).toBeLessThan(0.2);
+
+    action.stop();
+    rHand.remove(swordSocket);
+  });
 });

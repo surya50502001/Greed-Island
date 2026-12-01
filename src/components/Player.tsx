@@ -47,6 +47,7 @@ import {
   playAtomicTransformAudio,
   playFlashAssaultSound,
   playSwordHitSound,
+  playSwordSwingSound,
   stopAtomicAudio,
 } from '../gameplay/combat/CombatAudio';
 import { CharacterAppearanceConfig } from '../core/characterConfig';
@@ -211,6 +212,7 @@ export function Player({
   const { camera, gl } = useThree();
   const { scene, animations } = useGLTF(modelUrl);
   const mixamoGltf = useGLTF('/models/animations_mixamo.glb');
+  const swordMocapGltf = useGLTF('/models/sword_mocap.glb');
   void spellCastCounter;
 
   const groupRef = useRef<THREE.Group>(null);
@@ -224,10 +226,18 @@ export function Player({
     const hasNativeLocomotion = animations.some((c) => c.name === 'Walk' || c.name === 'Run');
     const baseClips = hasNativeLocomotion ? animations : buildAdventurerAnimationClips(scene);
     const mocapClips = retargetMixamoToVrm(scene, mixamoGltf.scene, mixamoGltf.animations);
+    const swordMocapClips = retargetMixamoToVrm(
+      scene,
+      swordMocapGltf.scene,
+      swordMocapGltf.animations
+    );
     const mergedMap = new Map<string, THREE.AnimationClip>();
     for (const c of baseClips) mergedMap.set(c.name, c);
     for (const mc of mocapClips) {
       if (mc.tracks.length > 0) mergedMap.set(mc.name, mc);
+    }
+    for (const sc of swordMocapClips) {
+      if (sc.tracks.length > 0) mergedMap.set(sc.name, sc);
     }
     const clips = Array.from(mergedMap.values());
 
@@ -237,7 +247,7 @@ export function Player({
       act[clip.name] = m.clipAction(clip);
     }
     return { generatedClips: clips, mixer: m, actions: act };
-  }, [scene, animations, mixamoGltf]);
+  }, [scene, animations, mixamoGltf, swordMocapGltf]);
 
   const controllerRef = useRef<CharacterController>(
     new CharacterController(0, 0, worldPhysics)
@@ -288,6 +298,7 @@ export function Player({
   const hitEnemiesThisAttackRef = useRef<Set<string>>(new Set());
   const lastAttackIdRef = useRef<number>(0);
   const finisherShockwaveFiredRef = useRef<boolean>(false);
+  const swingWhooshFiredRef = useRef<boolean>(false);
   const hitStopTimerRef = useRef<number>(0);
   const shakeIntensityRef = useRef<number>(0);
   const fovImpulseRef = useRef<number>(0);
@@ -1215,7 +1226,17 @@ export function Player({
         : activeAtomicPhase === 'detonation'
           ? 'AtomicRelease'
           : step.state;
-    animControllerRef.current.update(animState, step.horizSpeed, actions);
+    const attackAnimDuration =
+      step.comboStep > 0 && step.flashStage === 0
+        ? COMBO_SPECS[step.comboStep as ActiveComboStep].duration
+        : undefined;
+    animControllerRef.current.update(
+      animState,
+      step.horizSpeed,
+      actions,
+      attackAnimDuration,
+      step.attackId
+    );
     mixer.update(dt);
 
     // Smoothly raise left hand holding open 3D Grimoire whenever [G] dock/book is open
@@ -1259,10 +1280,12 @@ export function Player({
       }
     }
     if (leftFingersRef.current.length > 0) {
+      const isTwoHandSlash =
+        hasWeapon && (animState === 'Attack1' || animState === 'Attack');
       const b = bookHoldBlendRef.current;
-      const thumbRx = THREE.MathUtils.lerp(-0.18, -0.08, b);
-      const thumbRz = THREE.MathUtils.lerp(0.14, 0.06, b);
-      const fingerRz = THREE.MathUtils.lerp(0.36, 0.12, b);
+      const thumbRx = isTwoHandSlash ? 0.42 : THREE.MathUtils.lerp(-0.18, -0.08, b);
+      const thumbRz = isTwoHandSlash ? 0.24 : THREE.MathUtils.lerp(0.14, 0.06, b);
+      const fingerRz = isTwoHandSlash ? 0.78 : THREE.MathUtils.lerp(0.36, 0.12, b);
       for (const f of leftFingersRef.current) {
         f.bone.quaternion.copy(f.restQuat);
         if (f.isThumb) {
@@ -1286,8 +1309,14 @@ export function Player({
           if (footPosRef.current.y < minFootY) minFootY = footPosRef.current.y;
         }
         if (minFootY < Infinity) {
-          const isSprinting = step.state === 'Sprint' || step.state === 'Jog';
-          if (isSprinting) {
+          const preserveVerticalHipPose =
+            step.state === 'Sprint' ||
+            step.state === 'Jog' ||
+            step.state === 'CombatIdle' ||
+            step.state === 'Attack' ||
+            step.state === 'Attack1' ||
+            step.state === 'Block';
+          if (preserveVerticalHipPose) {
             if (minFootY < footClearanceRef.current) {
               modelRef.current.position.y += footClearanceRef.current - minFootY;
             } else {
@@ -1466,6 +1495,7 @@ export function Player({
       lastAttackIdRef.current = step.attackId;
       hitEnemiesThisAttackRef.current.clear();
       finisherShockwaveFiredRef.current = false;
+      swingWhooshFiredRef.current = false;
       hasPrevBladeRef.current = false;
       slashRibbon.reset();
     }
@@ -1567,8 +1597,13 @@ export function Player({
       const specIsAoe360 = basicSpec ? basicSpec.isAoe360 : false;
       const serverComboStep = flashSpec ? flashSpec.serverComboStep : activeStep;
       const isFinisher = isFlash ? step.flashStage === 4 : activeStep === 4;
-      const customHitStop = flashSpec ? flashSpec.hitStop : isFinisher ? 0.082 : 0.048;
+      const customHitStop = flashSpec ? flashSpec.hitStop : isFinisher ? 0.082 : 0.056;
       const p = step.attackProgress;
+
+      if (!isFlash && p >= 0.25 && !swingWhooshFiredRef.current) {
+        swingWhooshFiredRef.current = true;
+        playSwordSwingSound();
+      }
 
       // Trigger Arcane Breaker ground shockwave at impact frame
       if (!isFlash && activeStep === 4 && p >= 0.42 && !finisherShockwaveFiredRef.current) {
@@ -1604,10 +1639,10 @@ export function Player({
         );
       }
 
-      // Feed blade-following ribbon & trailing sword-tip sparks
+      // Feed restrained directional blade trail (Flash Assault retains extra spark accents)
       if (slashRibbonMeshRef.current && groupRef.current) {
         if (step.isAttackActiveHitWindow) {
-          if (hasPrevBladeRef.current) {
+          if (isFlash && hasPrevBladeRef.current) {
             vfxRef?.current?.spawnSlashSpark(
               bladeTipRef.current,
               bladeTipRef.current.x - prevBladeTipRef.current.x,
@@ -1622,9 +1657,9 @@ export function Player({
           groupRef.current.worldToLocal(localBladeTipRef.current);
           slashRibbon.pushSample(localBladeBaseRef.current, localBladeTipRef.current);
           slashRibbon.setStyle(
-            isFinisher ? '#fef08a' : '#ffffff',
+            isFinisher ? '#fef08a' : '#e0f2fe',
             trailColor,
-            1.0,
+            isFlash ? 0.92 : 0.55,
             clock.getElapsedTime()
           );
           slashRibbonMeshRef.current.visible = true;
@@ -1651,7 +1686,7 @@ export function Player({
           });
           if (hitBoss) {
             hitStopTimerRef.current = Math.max(hitStopTimerRef.current, customHitStop);
-            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.24 : 0.10);
+            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.24 : 0.035);
             onComboHit?.(activeStep, specName);
           }
         }
@@ -1736,17 +1771,33 @@ export function Player({
               isFinisher ? 0.36 : 0.24
             );
 
-            // Combat feedback: hit-stop, camera shake, radial starburst + kill shatter embers
+            // Combat feedback: hit-stop, subtle impact camera impulse, hit sound & restrained contact spark
             hitStopTimerRef.current = Math.max(hitStopTimerRef.current, customHitStop);
-            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.26 : 0.12);
+            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, isFinisher ? 0.26 : 0.035);
             playSwordHitSound(isFinisher);
-            vfxRef?.current?.spawnHitImpact(
-              enemy.position,
-              dirX,
-              dirZ,
-              trailColor,
-              isFinisher
-            );
+            if (isFlash || isFinisher) {
+              vfxRef?.current?.spawnHitImpact(
+                enemy.position,
+                dirX,
+                dirZ,
+                trailColor,
+                isFinisher
+              );
+            } else {
+              impactPointRef.current.set(
+                enemy.position.x - dirX * hitboxRadius * 0.45,
+                enemy.position.y + 0.95,
+                enemy.position.z - dirZ * hitboxRadius * 0.45
+              );
+              vfxRef?.current?.spawnSlashSpark(
+                impactPointRef.current,
+                -dirX * 1.4,
+                1.1,
+                -dirZ * 1.4,
+                '#e0f2fe'
+              );
+              vfxRef?.current?.spawnGroundDust(ctrl.position, -pFwdX, -pFwdZ, 2);
+            }
             if (hitResult.killed) {
               vfxRef?.current?.spawnDeathShatter(enemy.position);
             }
@@ -1979,3 +2030,4 @@ export function Player({
 }
 
 useGLTF.preload('/models/animations_mixamo.glb');
+useGLTF.preload('/models/sword_mocap.glb');
