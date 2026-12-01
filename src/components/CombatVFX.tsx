@@ -7,6 +7,7 @@ import { EnemyDomainState } from '../domain/enemies/types';
 import { applyEnemyDamage } from '../domain/enemies/ai';
 
 function getEnemyHitboxRadius(species: EnemyDomainState['species']): number {
+  if (species === 'colossus') return 2.6;
   return species === 'wolf' ? 0.78 : 0.85;
 }
 import {

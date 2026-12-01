@@ -141,7 +141,70 @@ export const HUD: React.FC<HUDProps> = ({
           gap: '8px',
         }}
       >
-        {waveStatus && (
+        {waveStatus && waveStatus.bossName && waveStatus.bossMaxHp ? (
+          <div
+            style={{
+              position: 'fixed',
+              top: '14px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              width: hideKeyboardHints ? 'min(260px, 62vw)' : 'min(420px, 46vw)',
+              padding: '7px 14px 8px',
+              borderRadius: '8px',
+              background: 'rgba(12, 14, 22, 0.86)',
+              border:
+                waveStatus.clearingCountdown > 0
+                  ? '1px solid rgba(52, 211, 153, 0.75)'
+                  : '1px solid rgba(234, 179, 56, 0.45)',
+              boxShadow: '0 6px 22px rgba(0, 0, 0, 0.52)',
+              backdropFilter: 'blur(8px)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '5px',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '11px',
+                fontWeight: 700,
+                letterSpacing: '0.06em',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              <span className="gi-serif" style={{ color: '#f5e6c8', textTransform: 'uppercase' }}>
+                {waveStatus.bossName}
+              </span>
+              <span style={{ color: '#cbd5e1', fontSize: '10px' }}>
+                {waveStatus.clearingCountdown > 0
+                  ? `SLAIN · NEXT ${waveStatus.clearingCountdown.toFixed(1)}s`
+                  : `${waveStatus.bossHp ?? 0} / ${waveStatus.bossMaxHp}`}
+              </span>
+            </div>
+            <div
+              style={{
+                width: '100%',
+                height: '7px',
+                borderRadius: '999px',
+                background: 'rgba(30, 41, 59, 0.9)',
+                overflow: 'hidden',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+              }}
+            >
+              <div
+                style={{
+                  width: `${Math.max(0, Math.min(100, ((waveStatus.bossHp ?? 0) / Math.max(1, waveStatus.bossMaxHp)) * 100))}%`,
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #dc2626 0%, #f97316 65%, #fbbf24 100%)',
+                  transition: 'width 0.14s ease-out',
+                }}
+              />
+            </div>
+          </div>
+        ) : waveStatus ? (
           <div
             style={{
               position: 'fixed',
@@ -185,7 +248,7 @@ export const HUD: React.FC<HUDProps> = ({
             <span style={{ opacity: 0.45 }}>•</span>
             <span style={{ color: '#fde047' }}>SCORE {waveStatus.score}</span>
           </div>
-        )}
+        ) : null}
 
         {/* Player Health Plate */}
         <div

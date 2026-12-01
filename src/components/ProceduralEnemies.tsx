@@ -5,9 +5,11 @@ import { stepEnemyAI } from '../domain/enemies/ai';
 import { EnemyDomainState, EnemyTarget } from '../domain/enemies/types';
 import {
   ArenaWaveStatus,
+  BOSS_MONSTER_NAME,
   WAVE_CLEAR_DELAY_SEC,
   spawnArenaWaveEnemies,
 } from '../domain/enemies/arenaWaves';
+import { ProceduralBossMonster } from '../entities/ProceduralBossMonster';
 import {
   ARENA_PLAYABLE_RADIUS,
   getArenaGroundHeight,
@@ -215,6 +217,7 @@ export function ProceduralEnemies({
   onWaveStatusChange,
   onWaveCleared,
 }: ProceduralEnemiesProps) {
+  const initialBoss = enemiesRef.current.find((e) => e.species === 'colossus');
   const waveStateRef = useRef<ArenaWaveStatus>({
     wave: 1,
     totalInWave: enemiesRef.current.length,
@@ -222,6 +225,9 @@ export function ProceduralEnemies({
     kills: 0,
     score: 0,
     clearingCountdown: 0,
+    bossName: initialBoss ? BOSS_MONSTER_NAME : undefined,
+    bossHp: initialBoss ? Math.ceil(initialBoss.hp) : undefined,
+    bossMaxHp: initialBoss ? initialBoss.maxHp : undefined,
   });
   const alivePrevMapRef = useRef<Map<string, boolean>>(new Map());
   const lastResetNonceRef = useRef(waveResetNonce);
@@ -287,20 +293,28 @@ export function ProceduralEnemies({
 
       if (enemy.alive) {
         aliveCount++;
+        const isBoss = enemy.species === 'colossus';
+        const effectiveKeepClear = isBoss ? Math.max(keepClearRadius, 3.6) : keepClearRadius;
         // Keep clean personal standoff from player & cinematic camera
         const pdx = enemy.position.x - playerPos.x;
         const pdz = enemy.position.z - playerPos.z;
         const pDist = Math.hypot(pdx, pdz);
-        if (pDist < keepClearRadius) {
+        if (pDist < effectiveKeepClear) {
           const nx = pDist > 1e-4 ? pdx / pDist : 1;
           const nz = pDist > 1e-4 ? pdz / pDist : 0;
-          enemy.position.x = playerPos.x + nx * keepClearRadius;
-          enemy.position.z = playerPos.z + nz * keepClearRadius;
+          enemy.position.x = playerPos.x + nx * effectiveKeepClear;
+          enemy.position.z = playerPos.z + nz * effectiveKeepClear;
         }
-        resolveArenaCollision(enemy.position, undefined, 0.62, 1.25);
+        resolveArenaCollision(
+          enemy.position,
+          undefined,
+          isBoss ? 1.65 : 0.62,
+          isBoss ? 6.0 : 1.25
+        );
         const r = Math.hypot(enemy.position.x, enemy.position.z);
-        if (r > ARENA_PLAYABLE_RADIUS - 2) {
-          const ratio = (ARENA_PLAYABLE_RADIUS - 2) / r;
+        const maxR = isBoss ? ARENA_PLAYABLE_RADIUS - 4 : ARENA_PLAYABLE_RADIUS - 2;
+        if (r > maxR) {
+          const ratio = maxR / r;
           enemy.position.x *= ratio;
           enemy.position.z *= ratio;
         }
@@ -310,7 +324,12 @@ export function ProceduralEnemies({
       const prevAlive = alivePrevMapRef.current.get(enemy.id);
       if (prevAlive === true && !enemy.alive) {
         ws.kills += 1;
-        ws.score += enemy.species === 'spider' ? 150 : 100;
+        ws.score +=
+          enemy.species === 'colossus'
+            ? 1000
+            : enemy.species === 'spider'
+              ? 150
+              : 100;
         dirty = true;
       }
       alivePrevMapRef.current.set(enemy.id, enemy.alive);
@@ -342,6 +361,21 @@ export function ProceduralEnemies({
           b.position.z += nz * push;
         }
       }
+    }
+
+    const activeBoss = enemiesRef.current.find((e) => e.species === 'colossus');
+    const nextBossHp = activeBoss ? Math.max(0, Math.ceil(activeBoss.hp)) : undefined;
+    const nextBossMaxHp = activeBoss ? activeBoss.maxHp : undefined;
+    const nextBossName = activeBoss ? BOSS_MONSTER_NAME : undefined;
+    if (
+      ws.bossHp !== nextBossHp ||
+      ws.bossMaxHp !== nextBossMaxHp ||
+      ws.bossName !== nextBossName
+    ) {
+      ws.bossName = nextBossName;
+      ws.bossHp = nextBossHp;
+      ws.bossMaxHp = nextBossMaxHp;
+      dirty = true;
     }
 
     if (ws.aliveCount !== aliveCount) {
@@ -385,9 +419,13 @@ export function ProceduralEnemies({
 
   return (
     <group>
-      {enemiesRef.current.map((enemy) => (
-        <ProceduralEnemyActor key={enemy.id} enemy={enemy} />
-      ))}
+      {enemiesRef.current.map((enemy) =>
+        enemy.species === 'colossus' ? (
+          <ProceduralBossMonster key={enemy.id} enemy={enemy} />
+        ) : (
+          <ProceduralEnemyActor key={enemy.id} enemy={enemy} />
+        )
+      )}
     </group>
   );
 }

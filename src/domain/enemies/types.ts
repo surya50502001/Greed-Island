@@ -1,7 +1,7 @@
 import { ENEMY_ATTACK_DAMAGE, ENEMY_MAX_HP } from '../combat/rules';
 import { Vec3 } from '../math/vec3';
 
-export type EnemySpecies = 'wolf' | 'spider';
+export type EnemySpecies = 'wolf' | 'spider' | 'colossus';
 
 export type EnemyAIState =
   | 'Idle'
@@ -53,6 +53,19 @@ export const ENEMY_SPECIES_CONFIG: Record<EnemySpecies, EnemySpeciesConfig> = {
     attackCooldown: 1.4,
     respawnTime: 14,
     staggerDuration: 0.35,
+  },
+  colossus: {
+    species: 'colossus',
+    maxHp: 2400,
+    attackDamage: 16,
+    aggroRange: 34,
+    verticalAggroRange: 16,
+    attackRange: 5.2,
+    patrolSpeed: 1.9,
+    chaseSpeed: 3.1,
+    attackCooldown: 2.4,
+    respawnTime: 6,
+    staggerDuration: 0.16,
   },
 };
 
