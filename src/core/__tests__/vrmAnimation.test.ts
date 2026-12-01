@@ -314,4 +314,32 @@ describe('VRM animation & dual-arm IK verification', () => {
       ['FlashDash', 'FlashDiag', 'FlashSlashH', 'FlashThrust']
     );
   });
+
+  it('builds procedural AtomicSign and AtomicRelease IK clips on hunter.glb without NaNs', () => {
+    const cwd = getCwd();
+    const hunterPath = path.resolve(cwd, 'public/models/hunter.glb');
+    if (!fs.existsSync(hunterPath)) return;
+
+    const vrm = parseGlbHierarchy(hunterPath);
+    const clips = buildAdventurerAnimationClips(vrm.scene);
+
+    const signClip = clips.find((c) => c.name === 'AtomicSign');
+    const releaseClip = clips.find((c) => c.name === 'AtomicRelease');
+    expect(signClip).toBeDefined();
+    expect(releaseClip).toBeDefined();
+    expect(signClip!.duration).toBeCloseTo(5.2, 2);
+    expect(releaseClip!.duration).toBeCloseTo(2.0, 2);
+
+    for (const clip of [signClip!, releaseClip!]) {
+      expect(clip.tracks.length).toBeGreaterThan(5);
+      expect(clip.tracks.some((t) => t.name === 'J_Bip_R_UpperArm.quaternion')).toBe(true);
+      expect(clip.tracks.some((t) => t.name === 'J_Bip_R_LowerArm.quaternion')).toBe(true);
+      expect(clip.tracks.some((t) => t.name === 'J_Bip_R_Hand.quaternion')).toBe(true);
+      for (const track of clip.tracks) {
+        for (let i = 0; i < track.values.length; i++) {
+          expect(Number.isFinite(track.values[i])).toBe(true);
+        }
+      }
+    }
+  });
 });

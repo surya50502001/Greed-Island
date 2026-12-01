@@ -249,47 +249,19 @@ export function ShadowTransformVFX({
       radiusTarget = 0.56;
     } else {
       switch (subPhase) {
-        case 'leftLeg':
-          copySocketOrOffset(sockets?.leftFoot ?? sockets?.leftLowerLeg, 0.2);
-          anchor.y += subProgress * 0.34;
-          radiusTarget = 0.24;
+        case 'drawStance':
+          copySocketOrOffset(sockets?.hips, 0.92);
+          radiusTarget = 0.36;
           break;
-        case 'rightLeg':
-          copySocketOrOffset(sockets?.rightFoot ?? sockets?.rightLowerLeg, 0.2);
-          anchor.y += subProgress * 0.34;
-          radiusTarget = 0.24;
+        case 'swordSign':
+          copySocketOrOffset(sockets?.chest ?? sockets?.spine, 1.18);
+          radiusTarget = 0.54;
+          ribbonOpacity = 0.72;
           break;
-        case 'thighsWaist':
-          copySocketOrOffset(sockets?.hips, 0.85);
-          radiusTarget = 0.38;
-          break;
-        case 'torso':
-          copySocketOrOffset(sockets?.chest ?? sockets?.spine, 1.12);
-          radiusTarget = 0.44;
-          break;
-        case 'arms':
-          copySocketOrOffset(sockets?.chest, 1.18);
-          radiusTarget = 0.56;
-          break;
-        case 'collarShoulders':
-          copySocketOrOffset(sockets?.neck ?? sockets?.upperChest, 1.38);
-          radiusTarget = 0.42;
-          break;
-        case 'head':
-          // Keep energy halo pushed outward & dimmer so face/hair/identity remain clear
-          copySocketOrOffset(sockets?.head, 1.56);
-          radiusTarget = 0.52;
-          ribbonOpacity = 0.38;
-          break;
-        case 'hoodCloak':
-          copySocketOrOffset(sockets?.upperChest ?? sockets?.head, 1.32);
-          radiusTarget = 0.55;
-          break;
-        case 'finalReveal': {
-          // Energy contracts smoothly toward character before the single controlled pulse
-          copySocketOrOffset(sockets?.hips ?? sockets?.chest, 0.98);
+        case 'sealLock': {
+          copySocketOrOffset(sockets?.chest ?? sockets?.hips, 1.05);
           const contract = Math.max(0.15, 1 - subProgress * 0.82);
-          radiusTarget = 0.72 * contract;
+          radiusTarget = 0.64 * contract;
           ribbonOpacity = 0.75 * (1 - subProgress);
           break;
         }
@@ -350,7 +322,7 @@ export function ShadowTransformVFX({
     wispAccumRef.current += dt;
     const spawnInterval = reducedEffects ? 0.095 : 0.045;
     const wispLimit = reducedEffects ? 10 : WISP_POOL_SIZE;
-    if (isTransformActive && subPhase !== 'finalReveal' && wispAccumRef.current >= spawnInterval) {
+    if (isTransformActive && subPhase !== 'sealLock' && wispAccumRef.current >= spawnInterval) {
       wispAccumRef.current = 0;
       for (let i = 0; i < wispLimit; i++) {
         const w = wispsRef.current[i];

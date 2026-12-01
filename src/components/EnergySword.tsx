@@ -6,6 +6,8 @@ interface EnergySwordProps {
   scale?: number;
   position?: [number, number, number];
   rotation?: [number, number, number];
+  emissiveColor?: string;
+  emissiveIntensity?: number;
 }
 
 const STEEL_SWORD_URL = '/models/weapons/steel_sword.glb';
@@ -16,12 +18,22 @@ const STEEL_SWORD_URL = '/models/weapons/steel_sword.glb';
  * and leather-wrapped palm grip centered at local (0, 0, 0).
  */
 export const EnergySword = forwardRef<THREE.Group, EnergySwordProps>(
-  ({ scale = 1, position = [0, 0, 0], rotation = [0, 0, 0] }, ref) => {
+  (
+    {
+      scale = 1,
+      position = [0, 0, 0],
+      rotation = [0, 0, 0],
+      emissiveColor = '#38bdf8',
+      emissiveIntensity = 0.65,
+    },
+    ref
+  ) => {
     const { scene } = useGLTF(STEEL_SWORD_URL);
 
-    const { clonedSword, clonedMats } = useMemo(() => {
+    const { clonedSword, bladeMats, clonedMats } = useMemo(() => {
       const cloned = scene.clone(true);
       const matsToDispose: THREE.Material[] = [];
+      const edgeMats: THREE.MeshStandardMaterial[] = [];
       cloned.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -34,12 +46,13 @@ export const EnergySword = forwardRef<THREE.Group, EnergySwordProps>(
             matsToDispose.push(c);
             if ((c as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const std = c as THREE.MeshStandardMaterial;
-              // Add luminous ice-cyan arcane sheen exclusively to the steel blade material(s)
+              // Add luminous arcane sheen exclusively to the steel blade material(s)
               if (/blade|steel|edge|metal/i.test(std.name) || std.metalness > 0.6) {
                 std.emissive.set('#38bdf8');
                 std.emissiveIntensity = 0.65;
                 std.roughness = 0.24;
                 std.metalness = 0.85;
+                edgeMats.push(std);
               }
             }
             return c;
@@ -47,8 +60,15 @@ export const EnergySword = forwardRef<THREE.Group, EnergySwordProps>(
           mesh.material = Array.isArray(mesh.material) ? updated : updated[0];
         }
       });
-      return { clonedSword: cloned, clonedMats: matsToDispose };
+      return { clonedSword: cloned, bladeMats: edgeMats, clonedMats: matsToDispose };
     }, [scene]);
+
+    useEffect(() => {
+      for (const m of bladeMats) {
+        m.emissive.set(emissiveColor);
+        m.emissiveIntensity = emissiveIntensity;
+      }
+    }, [bladeMats, emissiveColor, emissiveIntensity]);
 
     useEffect(() => {
       return () => {

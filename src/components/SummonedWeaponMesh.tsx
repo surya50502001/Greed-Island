@@ -8,6 +8,8 @@ interface SummonedWeaponMeshProps {
   scale?: number;
   position?: [number, number, number];
   rotation?: [number, number, number];
+  emissiveColor?: string;
+  emissiveIntensity?: number;
 }
 
 /**
@@ -15,9 +17,28 @@ interface SummonedWeaponMeshProps {
  * and sculpted 3D meshes for Greatsword, Spear, Axe, Dagger, and Bow).
  */
 export const SummonedWeaponMesh = forwardRef<THREE.Group, SummonedWeaponMeshProps>(
-  ({ weaponType = 'Sword', scale = 1, position = [0, 0, 0], rotation = [0, 0, 0] }, ref) => {
+  (
+    {
+      weaponType = 'Sword',
+      scale = 1,
+      position = [0, 0, 0],
+      rotation = [0, 0, 0],
+      emissiveColor,
+      emissiveIntensity,
+    },
+    ref
+  ) => {
     if (weaponType === 'Sword') {
-      return <EnergySword ref={ref} scale={scale} position={position} rotation={rotation} />;
+      return (
+        <EnergySword
+          ref={ref}
+          scale={scale}
+          position={position}
+          rotation={rotation}
+          emissiveColor={emissiveColor}
+          emissiveIntensity={emissiveIntensity}
+        />
+      );
     }
 
     if (weaponType === 'Greatsword') {
@@ -27,6 +48,8 @@ export const SummonedWeaponMesh = forwardRef<THREE.Group, SummonedWeaponMeshProp
           scale={scale * 1.32}
           position={position}
           rotation={rotation}
+          emissiveColor={emissiveColor}
+          emissiveIntensity={emissiveIntensity}
         />
       );
     }

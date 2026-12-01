@@ -26,98 +26,69 @@ import {
   sharedAtomicShockUniform,
 } from '../../vfx/atomicEnvState';
 
-describe('AtomicCinematic 9-phase state machine', () => {
-  it('progresses sequentially through all 9 transformation sub-phases from left leg up to cloak & final pulse', () => {
-    const state = makeAtomicCinState(0.5, 320, 1.3);
+describe('AtomicCinematic procedural Sword-Sign & Release state machine', () => {
+  it('progresses sequentially through drawStance -> swordSign -> sealLock with smooth signProgress and front 3/4 camera', () => {
+    const startYaw = 2.6;
+    const charYaw = 0.0;
+    const state = makeAtomicCinState(startYaw, 320, 1.3, charYaw);
 
-    // Phase 1: Left Leg (0.5s)
-    tickAtomicCin(state, 0.55);
+    expect(DUR_TRANSFORMATION).toBeCloseTo(3.4, 2);
+    expect(DUR_CHARGING).toBeCloseTo(1.8, 2);
+    expect(CHARGE_SILENCE_START).toBeCloseTo(1.3, 2);
+    expect(DUR_REVERTING).toBeCloseTo(2.0, 2);
+
+    // 1. drawStance (0.0 -> 0.7s)
+    tickAtomicCin(state, 0.35);
     const p1 = getTransformSubPhase(state);
-    expect(p1.subPhase).toBe('leftLeg');
+    expect(p1.subPhase).toBe('drawStance');
     expect(p1.phaseIndex).toBe(1);
-    expect(p1.partReveals.leftBoot).toBeGreaterThan(0.2);
-    expect(p1.partReveals.rightBoot).toBe(0);
-    expect(p1.partReveals.pants).toBe(0);
+    expect(p1.signProgress).toBe(0);
 
-    // Phase 2: Right Leg (1.75s)
-    tickAtomicCin(state, 1.2);
+    // 2. swordSign (0.7 -> 2.65s)
+    tickAtomicCin(state, 1.35); // t = 1.7s
     const p2 = getTransformSubPhase(state);
-    expect(p2.subPhase).toBe('rightLeg');
-    expect(p2.partReveals.leftBoot).toBe(1);
-    expect(p2.partReveals.rightBoot).toBeGreaterThan(0.2);
-    expect(p2.partReveals.longcoat).toBe(0);
+    expect(p2.subPhase).toBe('swordSign');
+    expect(p2.phaseIndex).toBe(2);
+    expect(p2.signProgress).toBeGreaterThan(0.35);
+    expect(p2.signProgress).toBeLessThan(0.95);
 
-    // Phase 3: Thighs & Waist (3.0s)
-    tickAtomicCin(state, 1.25);
+    // 3. sealLock (2.65 -> 3.4s)
+    tickAtomicCin(state, 1.3); // t = 3.0s
     const p3 = getTransformSubPhase(state);
-    expect(p3.subPhase).toBe('thighsWaist');
-    expect(p3.partReveals.pants).toBeGreaterThan(0.5);
-    expect(p3.partReveals.belt).toBeGreaterThan(0);
+    expect(p3.subPhase).toBe('sealLock');
+    expect(p3.phaseIndex).toBe(3);
+    expect(p3.signProgress).toBe(1);
 
-    // Phase 4: Torso (4.4s)
-    tickAtomicCin(state, 1.4);
-    const p4 = getTransformSubPhase(state);
-    expect(p4.subPhase).toBe('torso');
-    expect(p4.partReveals.innerTunic).toBe(1);
-    expect(p4.partReveals.longcoat).toBeGreaterThan(0.1);
-
-    // Phase 5: Arms (5.8s)
-    tickAtomicCin(state, 1.4);
-    const p5 = getTransformSubPhase(state);
-    expect(p5.subPhase).toBe('arms');
-    expect(p5.partReveals.sleeves).toBeGreaterThan(0.7);
-    expect(p5.partReveals.gloves).toBeGreaterThan(0);
-
-    // Phase 6: Collar & Shoulders (6.95s)
-    tickAtomicCin(state, 1.15);
-    const p6 = getTransformSubPhase(state);
-    expect(p6.subPhase).toBe('collarShoulders');
-    expect(p6.partReveals.collarShoulders).toBeGreaterThan(0.3);
-
-    // Phase 7: Head (8.0s)
-    tickAtomicCin(state, 1.05);
-    const p7 = getTransformSubPhase(state);
-    expect(p7.subPhase).toBe('head');
-    expect(p7.partReveals.headEnergy).toBeGreaterThan(0.5);
-
-    // Phase 8: Hood & Cloak (9.0s)
-    tickAtomicCin(state, 1.0);
-    const p8Now = getTransformSubPhase(state);
-    expect(p8Now.subPhase).toBe('hoodCloak');
-    expect(p8Now.partReveals.hood).toBeGreaterThan(0.4);
-    expect(p8Now.partReveals.cloak).toBeGreaterThan(0.15);
-
-    // Phase 9: Final Reveal (10.0s)
-    tickAtomicCin(state, 1.0);
-    const p9 = getTransformSubPhase(state);
-    expect(p9.subPhase).toBe('finalReveal');
-    expect(p9.phaseIndex).toBe(9);
-    expect(p9.partReveals.auraPulse).toBeGreaterThan(0.5);
-    expect(p9.partReveals.cloak).toBe(1);
+    // Camera smoothly reaches front 3/4 framing (charYaw - 0.38) instead of behind caster
+    tickAtomicCin(state, 0.39); // t = 3.39s
+    const signEndCam = cinematicCamera(state);
+    expect(signEndCam.active).toBe(true);
+    expect(signEndCam.orbitYaw).toBeCloseTo(charYaw - 0.38, 2);
   });
 
   it('transitions through transformation -> charging -> detonation -> domain -> reverting -> idle with zero white-out flash', () => {
     const startYaw = 1.25;
-    const state = makeAtomicCinState(startYaw, 320, 1.3);
+    const state = makeAtomicCinState(startYaw, 320, 1.3, 0.15);
 
     expect(state.phase).toBe('transformation');
     expect(isCinematicLocked(state)).toBe(true);
     expect(isAtomicLifecycleActive(state)).toBe(true);
     expect(isShadowAttireVisible(state)).toBe(true);
 
-    // Complete 10.5s transformation
+    // Complete 3.4s transformation
     const toCharge = tickAtomicCin(state, DUR_TRANSFORMATION + 0.05);
     expect(toCharge.enteredPhase).toBe('charging');
     expect(state.phase).toBe('charging');
     expect(isCinematicLocked(state)).toBe(true);
 
-    // Verify 0.5s silence window inside 4s charging
-    tickAtomicCin(state, 3.6);
+    // Verify 0.5s silence window inside 1.8s charging (starts at 1.3s)
+    tickAtomicCin(state, 1.45);
     expect(isInChargeSilenceWindow(state)).toBe(true);
     expect(state.phaseElapsed).toBeGreaterThanOrEqual(CHARGE_SILENCE_START);
+    expect(atmosphereIntensityForState(state)).toBeGreaterThanOrEqual(0.9);
 
     // Enter 2s detonation phase
-    const toDetonate = tickAtomicCin(state, DUR_CHARGING - 3.6 + 0.05);
+    const toDetonate = tickAtomicCin(state, DUR_CHARGING - 1.45 + 0.05);
     expect(toDetonate.enteredPhase).toBe('detonation');
     expect(state.phase).toBe('detonation');
     expect(isCinematicLocked(state)).toBe(true);
@@ -147,7 +118,7 @@ describe('AtomicCinematic 9-phase state machine', () => {
     expect(sharedAtomicShockUniform.value.toArray()).toEqual([-1, 0, 0, 0]);
     expect(sharedAtomicDistortCenterUniform.value.toArray()).toEqual([0.5, 0.5]);
 
-    // Complete 30s domain -> 3s reverting -> idle
+    // Complete 30s domain -> 2s reverting -> idle
     const toRevert = tickAtomicCin(state, DUR_DOMAIN);
     expect(toRevert.enteredPhase).toBe('reverting');
     expect(state.phase).toBe('reverting');

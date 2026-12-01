@@ -441,15 +441,15 @@ export const HUD: React.FC<HUDProps> = ({
               <div>
                 {atomicPhase === 'transformation'
                   ? TRANSFORM_SUBPHASE_WINDOWS.find((w) => w.id === atomicSubPhase)?.label ??
-                    'SHADOW SOVEREIGN AWAKENING...'
+                    'INSCRIBING ARCANE SIGN...'
                   : atomicPhase === 'charging'
-                    ? 'CONVERGING ATOMIC BARRIER...'
+                    ? '✦ "...AM..." CONVERGING CORE ✦'
                     : atomicPhase === 'detonation'
                       ? '✦ I AM ATOMIC ✦'
                       : atomicPhase === 'reverting'
-                        ? 'SHADOW DOMAIN FADING...'
+                        ? 'SHADOW AURA FADING...'
                         : atomicTransforming
-                          ? 'SHADOW SOVEREIGN AWAKENING...'
+                          ? 'INSCRIBING ARCANE SIGN...'
                           : `SHADOW DOMAIN · ${atomicDomainTimer.toFixed(1)}s`}
               </div>
               {onToggleReducedEffects && (

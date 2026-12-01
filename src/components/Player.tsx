@@ -51,13 +51,11 @@ import { CharacterAppearanceConfig } from '../core/characterConfig';
 import { COMBAT_STYLES, CombatStyleId } from '../core/combatStyles';
 import {
   applyAppearanceTints,
-  applyShadowSovereignTransition,
   CharacterBoneSockets,
   findCharacterBoneSockets,
   ModularCharacterAttachments,
 } from '../entities/ModularCharacter';
-import { ShadowSovereignAttire } from '../entities/ShadowSovereignAttire';
-import { ShadowTransformVFX } from '../vfx/ShadowTransformVFX';
+import { AtomicSwordSignVFX } from '../vfx/AtomicSwordSignVFX';
 import {
   AtomicCinState,
   AtomicPhase,
@@ -66,10 +64,8 @@ import {
   cinematicCamera,
   DUR_CHARGING,
   DUR_REVERTING,
-  getTransformSubPhase,
   isCinematicLocked,
   makeAtomicCinState,
-  PartRevealMap,
   phaseProgress,
   tickAtomicCin,
 } from '../systems/AtomicCinematic';
@@ -318,19 +314,13 @@ export function Player({
   const lastTravelArrivalIdRef = useRef<string | null>(null);
   const lastTravelIgniteIdRef = useRef<string | null>(null);
   const prevStateRef = useRef<string>('Idle');
-  const lastAppliedSweepRef = useRef<number>(-1);
-  const partRevealsRef = useRef<PartRevealMap>(getTransformSubPhase(null).partReveals);
-  const horizSpeedRef = useRef<number>(0);
-  const hasExternalOutfitRef = useRef<boolean>(false);
+  const internalYawRef = useRef<number>(0);
   /** Single authoritative cinematic state machine — null when idle. */
   const atomicCinRef = useRef<AtomicCinState | null>(null);
   const lastAtomicTriggerIdRef = useRef<number>(0);
   const lastAtomicCancelNonceRef = useRef<number>(0);
   const lastAtomicUiReportRef = useRef<number>(0);
   const lastReportedPhaseRef = useRef<AtomicPhase>('idle');
-  const armPoseBlendRef = useRef<number>(0);
-  const tempArmAxisQuatRef = useRef(new THREE.Quaternion());
-  const tempArmEulerRef = useRef(new THREE.Euler());
   const isMobileGpu = useMemo(
     () =>
       typeof window !== 'undefined' &&
@@ -390,19 +380,15 @@ export function Player({
   const resetAtomicCinematic = useCallback(
     (notify = true) => {
       atomicCinRef.current = null;
-      lastAppliedSweepRef.current = -1;
-      partRevealsRef.current = getTransformSubPhase(null).partReveals;
-      armPoseBlendRef.current = 0;
       gl.toneMappingExposure = 1.0;
       stopAtomicAudio();
       vfxRef?.current?.clearAtomicDomain();
-      applyShadowSovereignTransition(scene, appearanceConfig, false, 0);
       if (notify && lastReportedPhaseRef.current !== 'idle') {
         lastReportedPhaseRef.current = 'idle';
         onAtomicStateChange?.(buildAtomicUiSnapshot(null));
       }
     },
-    [scene, appearanceConfig, gl, vfxRef, onAtomicStateChange]
+    [gl, vfxRef, onAtomicStateChange]
   );
 
   // Start cinematic when App emits a new atomicTrigger nonce (single-shot, duplicate-safe)
@@ -420,11 +406,10 @@ export function Player({
     const next = makeAtomicCinState(
       camYawRef.current,
       atomicTrigger.power,
-      atomicTrigger.searingMult
+      atomicTrigger.searingMult,
+      ctrl.yaw
     );
     atomicCinRef.current = next;
-    lastAppliedSweepRef.current = -1;
-    partRevealsRef.current = getTransformSubPhase(next).partReveals;
     lastAtomicUiReportRef.current = 0;
     lastReportedPhaseRef.current = 'transformation';
     playAtomicTransformAudio();
@@ -451,14 +436,6 @@ export function Player({
     };
   }, [resetAtomicCinematic]);
 
-  useEffect(() => {
-    if (!isShadowSovereign && atomicCinRef.current === null) {
-      lastAppliedSweepRef.current = -1;
-      applyShadowSovereignTransition(scene, appearanceConfig, false, 0);
-    }
-  }, [scene, appearanceConfig, isShadowSovereign]);
-
-  void isAtomicTransforming;
   void atomicRemainingSec;
 
   const findNearestEnemyTarget = useCallback(
@@ -973,6 +950,13 @@ export function Player({
         ? [0, 0, Math.PI / 2 + 0.16]
         : [Math.PI / 2, 0, 0];
 
+    const emissiveColor = isAtomicTransforming
+      ? '#c084fc'
+      : isShadowSovereign
+        ? '#8b5cf6'
+        : '#38bdf8';
+    const emissiveIntensity = isAtomicTransforming ? 2.15 : isShadowSovereign ? 1.25 : 0.65;
+
     return (
       <SummonedWeaponMesh
         ref={weaponGroupRef}
@@ -980,9 +964,11 @@ export function Player({
         scale={handInvScale}
         position={pos}
         rotation={rot}
+        emissiveColor={emissiveColor}
+        emissiveIntensity={emissiveIntensity}
       />
     );
-  }, [hasWeapon, weaponType, handInvScale, rightHandBone]);
+  }, [hasWeapon, weaponType, handInvScale, rightHandBone, isAtomicTransforming, isShadowSovereign]);
 
   useFrame(({ clock }, delta) => {
     const rawDt = Math.min(delta, 0.05);
@@ -1164,6 +1150,7 @@ export function Player({
 
     // Sync shared player position ref for Enemies & World
     playerPosRef.current.copy(ctrl.position);
+    internalYawRef.current = ctrl.yaw;
     if (playerYawRef) playerYawRef.current = ctrl.yaw;
 
     // Real-world kinetic landing impulse & fall damage feedback
@@ -1207,7 +1194,14 @@ export function Player({
     }
 
     // Update animation state machine & speed-matched AnimationMixer blending
-    animControllerRef.current.update(step.state, step.horizSpeed, actions);
+    const activeAtomicPhase = atomicCinRef.current?.phase;
+    const animState =
+      activeAtomicPhase === 'transformation' || activeAtomicPhase === 'charging'
+        ? 'AtomicSign'
+        : activeAtomicPhase === 'detonation'
+          ? 'AtomicRelease'
+          : step.state;
+    animControllerRef.current.update(animState, step.horizSpeed, actions);
     mixer.update(dt);
 
     // Smoothly raise left hand holding open 3D Grimoire whenever [G] dock/book is open
@@ -1227,32 +1221,6 @@ export function Player({
       bookPose.upperArmBone.quaternion.slerp(bookPose.upperQuat, b);
       bookPose.lowerArmBone.quaternion.slerp(bookPose.lowerQuat, b);
       bookPose.handBone.quaternion.slerp(bookPose.handQuat, b);
-    }
-
-    // Heroic arms-spread Shadow Sovereign awakening pose during charging & detonation (storyboard rows 3-4)
-    const activeCinForPose = atomicCinRef.current;
-    const wantsArmSpread =
-      activeCinForPose !== null &&
-      (activeCinForPose.phase === 'charging' || activeCinForPose.phase === 'detonation');
-    armPoseBlendRef.current = THREE.MathUtils.lerp(
-      armPoseBlendRef.current,
-      wantsArmSpread ? 1 : 0,
-      1 - Math.exp(-7.5 * rawDt)
-    );
-    if (boneSockets && armPoseBlendRef.current > 0.01) {
-      const b = armPoseBlendRef.current;
-      const spreadAngle =
-        activeCinForPose?.phase === 'detonation' ? 0.92 : 0.68;
-      if (boneSockets.leftUpperArm) {
-        tempArmEulerRef.current.set(0.18 * b, 0, -spreadAngle * b);
-        tempArmAxisQuatRef.current.setFromEuler(tempArmEulerRef.current);
-        boneSockets.leftUpperArm.quaternion.multiply(tempArmAxisQuatRef.current);
-      }
-      if (boneSockets.rightUpperArm) {
-        tempArmEulerRef.current.set(0.18 * b, 0, spreadAngle * b);
-        tempArmAxisQuatRef.current.setFromEuler(tempArmEulerRef.current);
-        boneSockets.rightUpperArm.quaternion.multiply(tempArmAxisQuatRef.current);
-      }
     }
 
     // Natural finger curl: relaxed open curve when empty-handed, firm grip around sword when summoned
@@ -1336,38 +1304,14 @@ export function Player({
     prevStateRef.current = step.state;
 
     // ── SINGLE AUTHORITATIVE ATOMIC CINEMATIC STATE MACHINE ───────────────────
-    horizSpeedRef.current = step.horizSpeed;
     const cin = atomicCinRef.current;
     const isActiveCinematic = cin !== null && cin.phase !== 'idle';
     let transformProgress = 0;
 
     if (isActiveCinematic && cin) {
       const { enteredPhases } = tickAtomicCin(cin, rawDt);
-      const subInfo = getTransformSubPhase(cin);
-      partRevealsRef.current = subInfo.partReveals;
       if (cin.phase === 'transformation') {
         transformProgress = phaseProgress(cin);
-      }
-
-      const sweepNorm =
-        cin.phase === 'transformation'
-          ? THREE.MathUtils.clamp(cin.phaseElapsed / 9.55, 0, 1.08)
-          : cin.phase === 'reverting'
-            ? Math.max(0, 1 - phaseProgress(cin)) * 1.08
-            : 1.08;
-
-      if (
-        Math.abs(sweepNorm - lastAppliedSweepRef.current) > 0.015 ||
-        enteredPhases.length > 0
-      ) {
-        lastAppliedSweepRef.current = sweepNorm;
-        applyShadowSovereignTransition(scene, appearanceConfig, cin.phase !== 'idle', {
-          sweep01: sweepNorm,
-          hasExternalOutfit: hasExternalOutfitRef.current,
-          shoesReplaced01: Math.min(subInfo.partReveals.leftBoot, subInfo.partReveals.rightBoot),
-          bottomsReplaced01: subInfo.partReveals.pants,
-          topsReplaced01: Math.max(subInfo.partReveals.innerTunic, subInfo.partReveals.longcoat),
-        });
       }
 
       // Preserve normal non-blinding exposure
@@ -1395,10 +1339,7 @@ export function Player({
           vfxRef?.current?.startAtomicRevert(DUR_REVERTING);
         } else if (entered === 'idle') {
           atomicCinRef.current = null;
-          lastAppliedSweepRef.current = -1;
-          partRevealsRef.current = getTransformSubPhase(null).partReveals;
           gl.toneMappingExposure = 1.0;
-          applyShadowSovereignTransition(scene, appearanceConfig, false, 0);
         }
       }
 
@@ -1974,17 +1915,6 @@ export function Player({
           showStaff={!hasWeapon}
         />
       )}
-      {boneSockets && (
-        <ShadowSovereignAttire
-          characterRoot={scene}
-          sockets={boneSockets}
-          isVrmModel={isVrmModel}
-          active={isShadowSovereign}
-          partRevealsRef={partRevealsRef}
-          horizSpeedRef={horizSpeedRef}
-          hasExternalOutfitRef={hasExternalOutfitRef}
-        />
-      )}
 
       {/* Blade-Following Anime Slash Ribbon Trail */}
       <mesh
@@ -2008,11 +1938,12 @@ export function Player({
       </group>
     </group>
 
-      {/* Choreographed 3D Curved Energy Strands (no flat scan planes or rotating discs) */}
-      <ShadowTransformVFX
+      {/* Pure Procedural Cid Kagenou Sword-Sign Ribbon, Magic Seal & Blade-Tip Void Singularity */}
+      <AtomicSwordSignVFX
         cinStateRef={atomicCinRef}
-        sockets={boneSockets}
+        weaponGroupRef={weaponGroupRef}
         playerPosRef={playerPosRef}
+        playerYawRef={internalYawRef}
         reducedEffects={reducedEffects ?? isMobileGpu}
       />
 
