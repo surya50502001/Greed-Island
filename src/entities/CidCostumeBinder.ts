@@ -20,14 +20,16 @@ const CID_SOURCE_BONE_MAP: Array<{
   cidBone: string;
   targetKey: CanonicalBoneKey;
   scaleBoost?: number;
+  offsetY?: number;
   armRef?: 'L_UPPER' | 'R_UPPER' | 'L_LOWER' | 'R_LOWER';
 }> = [
-  { re: /Cid_Sim_Hood/i, cidBone: 'Head', targetKey: 'head', scaleBoost: 1.14 },
+  { re: /Cid_Sim_Hood/i, cidBone: 'Head', targetKey: 'head', scaleBoost: 1.36, offsetY: 0.055 },
   {
     re: /Cid_(Sculpted_Collar|Collar_GoldBorder|Collar_Bead|Collar_Tassel|Throat_Diamond|Lapel_GoldTab)/i,
     cidBone: 'Spine2',
     targetKey: 'upperChest',
     scaleBoost: 1.04,
+    offsetY: -0.075,
   },
   { re: /Cid_Slime_Torso/i, cidBone: 'Spine2', targetKey: 'upperChest', scaleBoost: 1.03 },
   {
@@ -234,7 +236,8 @@ export function buildCidCostumeAttachments(
     cidOrigin: THREE.Vector3,
     targetKey: CanonicalBoneKey,
     scaleBoost: number,
-    extraRootQuat?: THREE.Quaternion
+    extraRootQuat?: THREE.Quaternion,
+    offsetY = 0
   ) => {
     const frame = getTargetBoneFrame(targetKey);
     if (!frame) {
@@ -250,6 +253,12 @@ export function buildCidCostumeAttachments(
     bakedGeo.translate(-cidOrigin.x, -cidOrigin.y, -cidOrigin.z);
     bakedGeo.applyQuaternion(combinedRot);
     bakedGeo.scale(totalScale, totalScale, totalScale);
+    if (offsetY !== 0) {
+      const localOffset = new THREE.Vector3(0, offsetY / frame.worldScale, 0).applyQuaternion(
+        frame.invWorldQuat
+      );
+      bakedGeo.translate(localOffset.x, localOffset.y, localOffset.z);
+    }
     geometriesToDispose.push(bakedGeo);
 
     const mat = Array.isArray(rawMat)
@@ -296,7 +305,8 @@ export function buildCidCostumeAttachments(
       cidOrigin,
       mapping.targetKey,
       mapping.scaleBoost ?? 1.04,
-      extraQuat
+      extraQuat,
+      mapping.offsetY ?? 0
     );
   });
 

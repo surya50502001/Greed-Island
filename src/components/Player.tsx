@@ -2086,6 +2086,23 @@ export function Player({
     }
   }, [scene, appearanceConfig]);
 
+  // Hide base character torso/hoodie mesh while Cid Shadow Sovereign costume is worn
+  // so underlying red sleeves/torso never clip through the longcoat (keeping Face & Hair visible inside hood)
+  useEffect(() => {
+    let hasSeparateFace = false;
+    scene.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && /Face/i.test(obj.name)) {
+        hasSeparateFace = true;
+      }
+    });
+    if (!hasSeparateFace) return;
+    scene.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && /^Body/i.test(obj.name)) {
+        obj.visible = !isShadowSovereign;
+      }
+    });
+  }, [scene, isShadowSovereign]);
+
   const isVrmModel = Boolean(scene.getObjectByName('J_Bip_C_Hips'));
   const isSoldierModel = modelUrl.includes('Soldier.glb');
   const styleAccent = COMBAT_STYLES[combatStyle].accentColor;
