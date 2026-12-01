@@ -1,72 +1,15 @@
 import * as THREE from 'three';
 import type { CharacterBoneSockets } from './ModularCharacter';
-import type { CanonicalBoneKey } from './ShadowOutfitBinder';
-
-export interface CidBoundBoneGroup {
-  bone: THREE.Object3D;
-  group: THREE.Group;
-}
+import { CanonicalBoneKey, resolveCanonicalBoneKey } from './ShadowOutfitBinder';
 
 export interface CidCostumeAttachmentSet {
-  boneGroups: CidBoundBoneGroup[];
+  /** Root group placed directly under `modelRef` (character local space at (0,0,0)), holding SkinnedMeshes bound to targetSkeleton. */
+  group: THREE.Group;
   dispose: () => void;
 }
 
 const EXCLUDED_IDENTITY_RE =
   /^(EyeLeft|EyeRight|Wolf3D_Head|Wolf3D_Body|Wolf3D_Outfit_Bottom|Wolf3D_Outfit_Footwear|Wolf3D_Teeth|Cid_Anime_Hair)(_Mesh)?$/i;
-
-const CID_SOURCE_BONE_MAP: Array<{
-  re: RegExp;
-  cidBone: string;
-  targetKey: CanonicalBoneKey;
-  scaleBoost?: number;
-  offsetY?: number;
-  armRef?: 'L_UPPER' | 'R_UPPER' | 'L_LOWER' | 'R_LOWER';
-}> = [
-  { re: /Cid_Sim_Hood/i, cidBone: 'Head', targetKey: 'head', scaleBoost: 1.36, offsetY: 0.055 },
-  {
-    re: /Cid_(Sculpted_Collar|Collar_GoldBorder|Collar_Bead|Collar_Tassel|Throat_Diamond|Lapel_GoldTab)/i,
-    cidBone: 'Spine2',
-    targetKey: 'upperChest',
-    scaleBoost: 1.04,
-    offsetY: -0.075,
-  },
-  { re: /Cid_Slime_Torso/i, cidBone: 'Spine2', targetKey: 'upperChest', scaleBoost: 1.03 },
-  {
-    re: /Cid_(Sim_Longcoat|Waist_Sash|Waist_GoldStripe|Hip_XStrap)/i,
-    cidBone: 'Hips',
-    targetKey: 'hips',
-    scaleBoost: 1.04,
-  },
-  {
-    re: /Cid_(Short_CoatSleeve_L|Slime_Arm_L)/i,
-    cidBone: 'LeftArm',
-    targetKey: 'leftUpperArm',
-    scaleBoost: 1.06,
-    armRef: 'L_UPPER',
-  },
-  {
-    re: /Cid_(Short_CoatSleeve_R|Slime_Arm_R)/i,
-    cidBone: 'RightArm',
-    targetKey: 'rightUpperArm',
-    scaleBoost: 1.06,
-    armRef: 'R_UPPER',
-  },
-  {
-    re: /Cid_(Purple_Gauntlet_L|Arm_GoldBand_L)/i,
-    cidBone: 'LeftForeArm',
-    targetKey: 'leftLowerArm',
-    scaleBoost: 1.06,
-    armRef: 'L_LOWER',
-  },
-  {
-    re: /Cid_(Purple_Gauntlet_R|Arm_GoldBand_R)/i,
-    cidBone: 'RightForeArm',
-    targetKey: 'rightLowerArm',
-    scaleBoost: 1.06,
-    armRef: 'R_LOWER',
-  },
-];
 
 function splitGeometryByXSign(geo: THREE.BufferGeometry): {
   left: THREE.BufferGeometry | null;
@@ -137,9 +80,108 @@ function tuneCidMaterial(raw: THREE.Material, clonedMats: THREE.Material[]): THR
 }
 
 /**
+ * Builds a dark Shadow-Slime gloved hands subset SkinnedMesh from the target's `Body` mesh
+ * so the player's real 5-finger hands still grip weapons while the red/default torso/sleeves remain hidden.
+ */
+function buildShadowHandsSubset(
+  bodyMesh: THREE.SkinnedMesh,
+  geometriesToDispose: THREE.BufferGeometry[],
+  materialsToDispose: THREE.Material[]
+): THREE.SkinnedMesh | null {
+  const skel = bodyMesh.skeleton;
+  if (!skel || !skel.bones.length) return null;
+
+  const allowedBones = new Set<number>();
+  skel.bones.forEach((b, idx) => {
+    if (/(Hand|Thumb|Index|Middle|Ring|Little|Finger|Neck)/i.test(b.name)) {
+      allowedBones.add(idx);
+    }
+  });
+  if (allowedBones.size === 0) return null;
+
+  const srcGeo = bodyMesh.geometry;
+  const nonIdx = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+  const posAttr = nonIdx.getAttribute('position');
+  const normAttr = nonIdx.getAttribute('normal');
+  const uvAttr = nonIdx.getAttribute('uv');
+  const siAttr = nonIdx.getAttribute('skinIndex');
+  const swAttr = nonIdx.getAttribute('skinWeight');
+  if (!posAttr || !siAttr || !swAttr) {
+    nonIdx.dispose();
+    return null;
+  }
+
+  const outPos: number[] = [];
+  const outNorm: number[] = [];
+  const outUv: number[] = [];
+  const outSi: number[] = [];
+  const outSw: number[] = [];
+
+  for (let i = 0; i + 2 < posAttr.count; i += 3) {
+    let isHandOrNeck = false;
+    for (let k = 0; k < 3; k++) {
+      const idx = i + k;
+      // Pick dominant skin bone of vertex
+      const weights = [swAttr.getX(idx), swAttr.getY(idx), swAttr.getZ(idx), swAttr.getW(idx)];
+      const indices = [siAttr.getX(idx), siAttr.getY(idx), siAttr.getZ(idx), siAttr.getW(idx)];
+      let bestK = 0;
+      for (let w = 1; w < 4; w++) {
+        if (weights[w] > weights[bestK]) bestK = w;
+      }
+      if (allowedBones.has(indices[bestK])) {
+        isHandOrNeck = true;
+        break;
+      }
+    }
+    if (!isHandOrNeck) continue;
+
+    for (let k = 0; k < 3; k++) {
+      const idx = i + k;
+      outPos.push(posAttr.getX(idx), posAttr.getY(idx), posAttr.getZ(idx));
+      if (normAttr) outNorm.push(normAttr.getX(idx), normAttr.getY(idx), normAttr.getZ(idx));
+      if (uvAttr) outUv.push(uvAttr.getX(idx), uvAttr.getY(idx));
+      outSi.push(siAttr.getX(idx), siAttr.getY(idx), siAttr.getZ(idx), siAttr.getW(idx));
+      outSw.push(swAttr.getX(idx), swAttr.getY(idx), swAttr.getZ(idx), swAttr.getW(idx));
+    }
+  }
+  nonIdx.dispose();
+  if (outPos.length === 0) return null;
+
+  const outGeo = new THREE.BufferGeometry();
+  outGeo.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+  if (outNorm.length === outPos.length) {
+    outGeo.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
+  } else {
+    outGeo.computeVertexNormals();
+  }
+  if (outUv.length === (outPos.length / 3) * 2) {
+    outGeo.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
+  }
+  outGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(outSi, 4));
+  outGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(outSw, 4));
+  geometriesToDispose.push(outGeo);
+
+  const gloveMat = new THREE.MeshStandardMaterial({
+    color: '#110d1e',
+    roughness: 0.42,
+    metalness: 0.22,
+    side: THREE.DoubleSide,
+  });
+  materialsToDispose.push(gloveMat);
+
+  const handsMesh = new THREE.SkinnedMesh(outGeo, gloveMat);
+  handsMesh.castShadow = true;
+  handsMesh.receiveShadow = true;
+  handsMesh.frustumCulled = false;
+  handsMesh.bind(skel, bodyMesh.bindMatrix.clone());
+  return handsMesh;
+}
+
+/**
  * Extracts all Cid Kagenou garment meshes from `cid_shadow_costume.glb` (excluding its
- * internal Wolf3D face/hair/body) and attaches them directly to the player's own rigged
- * skeleton bones so the player's real character model remains inside the costume.
+ * internal Wolf3D face/hair/body) and builds real `SkinnedMesh`es weighted smoothly across
+ * the target character's live `Skeleton`, so sleeves, collar, hood, and longcoat deform cleanly
+ * with every spine bend, arm slash, and flight hover while the player character stays inside.
  */
 export function buildCidCostumeAttachments(
   targetScene: THREE.Object3D,
@@ -149,127 +191,341 @@ export function buildCidCostumeAttachments(
   targetScene.updateMatrixWorld(true);
   cidScene.updateMatrixWorld(true);
 
+  const group = new THREE.Group();
+  group.name = 'CidCostumeSkinnedRoot';
+  const geometriesToDispose: THREE.BufferGeometry[] = [];
+  const materialsToDispose: THREE.Material[] = [];
+
+  // Find primary target SkinnedMesh + Skeleton
+  let primarySkinned: THREE.SkinnedMesh | null = null;
+  let bodySkinned: THREE.SkinnedMesh | null = null;
+  targetScene.traverse((obj) => {
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      const sm = obj as THREE.SkinnedMesh;
+      if (!primarySkinned && sm.skeleton?.bones.length) {
+        primarySkinned = sm;
+      }
+      if (/^Body/i.test(sm.name) && !bodySkinned) {
+        bodySkinned = sm;
+      }
+    }
+  });
+
+  if (!primarySkinned || !(primarySkinned as THREE.SkinnedMesh).skeleton) {
+    return { group, dispose: () => {} };
+  }
+
+  const targetSkinned = primarySkinned as THREE.SkinnedMesh;
+  const targetSkeleton = targetSkinned.skeleton;
+  const targetInvSceneMatrix = new THREE.Matrix4().copy(targetScene.matrixWorld).invert();
+
+  // Optional Shadow-gloved hands subset when target has separate `Body` mesh
+  if (bodySkinned) {
+    const handsSubset = buildShadowHandsSubset(bodySkinned, geometriesToDispose, materialsToDispose);
+    if (handsSubset) group.add(handsSubset);
+  }
+
+  // Build CanonicalBoneKey -> index in targetSkeleton.bones
+  const boneIndexByKey = new Map<CanonicalBoneKey, number>();
+  targetSkeleton.bones.forEach((b, idx) => {
+    const k = resolveCanonicalBoneKey(b.name);
+    if (k && !boneIndexByKey.has(k)) {
+      boneIndexByKey.set(k, idx);
+    }
+  });
+  for (const [k, bObj] of Object.entries(sockets)) {
+    const key = k as CanonicalBoneKey;
+    if (bObj && !boneIndexByKey.has(key)) {
+      const idx = targetSkeleton.bones.indexOf(bObj as THREE.Bone);
+      if (idx >= 0) boneIndexByKey.set(key, idx);
+    }
+  }
+
+  const getBoneIdx = (key: CanonicalBoneKey, fallback = 0): number =>
+    boneIndexByKey.get(key) ?? boneIndexByKey.get('hips') ?? fallback;
+
   const isVrm0 = Boolean(targetScene.getObjectByName('J_Bip_C_Hips'));
   const yFlipQuat = new THREE.Quaternion().setFromAxisAngle(
     new THREE.Vector3(0, 1, 0),
     isVrm0 ? Math.PI : 0
   );
 
-  const getCidBonePos = (name: string): THREE.Vector3 | null => {
+  const getCidBoneScenePos = (name: string): THREE.Vector3 | null => {
     const obj = cidScene.getObjectByName(name);
     if (!obj) return null;
     const v = new THREE.Vector3();
     obj.getWorldPosition(v);
+    cidScene.worldToLocal(v);
     return v;
   };
 
-  const getTargetBoneFrame = (
-    key: CanonicalBoneKey
-  ): { bone: THREE.Object3D; pos: THREE.Vector3; invWorldQuat: THREE.Quaternion; worldScale: number } | null => {
-    const bone = sockets[key];
-    if (!bone) return null;
-    const pos = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    const scl = new THREE.Vector3();
-    bone.getWorldPosition(pos);
-    bone.getWorldQuaternion(quat);
-    bone.getWorldScale(scl);
-    return {
-      bone,
-      pos,
-      invWorldQuat: quat.invert(),
-      worldScale: scl.x || 1,
-    };
+  const getTargetBoneLocalPos = (key: CanonicalBoneKey): THREE.Vector3 | null => {
+    const b = sockets[key];
+    if (!b) return null;
+    const v = new THREE.Vector3();
+    b.getWorldPosition(v);
+    v.applyMatrix4(targetInvSceneMatrix);
+    return v;
   };
 
-  const cidHipsPos = getCidBonePos('Hips') ?? new THREE.Vector3(0, 1.019, 0);
-  const cidHeadPos = getCidBonePos('Head') ?? new THREE.Vector3(0, 1.638, 0);
-  const targetHips = getTargetBoneFrame('hips');
-  const targetHead = getTargetBoneFrame('head');
+  const cidHipsPos = getCidBoneScenePos('Hips') ?? new THREE.Vector3(0, 1.019, 0);
+  const cidUpperChestPos = getCidBoneScenePos('Spine2') ?? new THREE.Vector3(0, 1.367, 0);
+  const cidHeadPos = getCidBoneScenePos('Head') ?? new THREE.Vector3(0, 1.638, 0);
+
+  const tgtHipsPos = getTargetBoneLocalPos('hips') ?? new THREE.Vector3(0, 0.904, 0);
+  const tgtSpinePos = getTargetBoneLocalPos('spine') ?? tgtHipsPos.clone().add(new THREE.Vector3(0, 0.1, 0));
+  const tgtChestPos = getTargetBoneLocalPos('chest') ?? tgtHipsPos.clone().add(new THREE.Vector3(0, 0.19, 0));
+  const tgtUpperChestPos =
+    getTargetBoneLocalPos('upperChest') ?? new THREE.Vector3(0, 1.172, 0);
+  const tgtHeadPos = getTargetBoneLocalPos('head') ?? new THREE.Vector3(0, 1.393, 0);
+
+  const tgtUpperArmL = getTargetBoneLocalPos('leftUpperArm') ?? new THREE.Vector3(-0.13, 1.26, 0.02);
+  const tgtLowerArmL = getTargetBoneLocalPos('leftLowerArm') ?? new THREE.Vector3(-0.33, 1.26, 0.02);
+  const tgtHandL = getTargetBoneLocalPos('leftHand') ?? new THREE.Vector3(-0.54, 1.26, 0.02);
+
+  const tgtUpperArmR = getTargetBoneLocalPos('rightUpperArm') ?? new THREE.Vector3(0.13, 1.26, 0.02);
+  const tgtLowerArmR = getTargetBoneLocalPos('rightLowerArm') ?? new THREE.Vector3(0.33, 1.26, 0.02);
+  const tgtHandR = getTargetBoneLocalPos('rightHand') ?? new THREE.Vector3(0.54, 1.26, 0.02);
 
   const cidSpan = Math.max(0.2, cidHeadPos.y - cidHipsPos.y);
-  const targetSpan =
-    targetHips && targetHead ? Math.max(0.2, targetHead.pos.y - targetHips.pos.y) : cidSpan;
-  const charScale = THREE.MathUtils.clamp(targetSpan / cidSpan, 0.72, 1.18);
+  const tgtSpan = Math.max(0.2, tgtHeadPos.y - tgtHipsPos.y);
+  const charScale = THREE.MathUtils.clamp(tgtSpan / cidSpan, 0.75, 1.16);
 
-  // Compute A-pose -> T-pose limb alignment quaternions (in flipped root space)
   const computeArmDelta = (
     cidStartName: string,
     cidEndName: string,
-    targetStartKey: CanonicalBoneKey,
-    targetEndKey: CanonicalBoneKey
+    tgtStart: THREE.Vector3,
+    tgtEnd: THREE.Vector3
   ): THREE.Quaternion => {
-    const c0 = getCidBonePos(cidStartName);
-    const c1 = getCidBonePos(cidEndName);
-    const t0 = getTargetBoneFrame(targetStartKey);
-    const t1 = getTargetBoneFrame(targetEndKey);
-    if (!c0 || !c1 || !t0 || !t1) return new THREE.Quaternion();
+    const c0 = getCidBoneScenePos(cidStartName);
+    const c1 = getCidBoneScenePos(cidEndName);
+    if (!c0 || !c1) return new THREE.Quaternion();
     const cidDir = c1.clone().sub(c0).applyQuaternion(yFlipQuat).normalize();
-    const tgtDir = t1.pos.clone().sub(t0.pos).normalize();
+    const tgtDir = tgtEnd.clone().sub(tgtStart).normalize();
     return new THREE.Quaternion().setFromUnitVectors(cidDir, tgtDir);
   };
 
-  const armQuats = {
-    L_UPPER: computeArmDelta('LeftArm', 'LeftForeArm', 'leftUpperArm', 'leftLowerArm'),
-    R_UPPER: computeArmDelta('RightArm', 'RightForeArm', 'rightUpperArm', 'rightLowerArm'),
-    L_LOWER: computeArmDelta('LeftForeArm', 'LeftHand', 'leftLowerArm', 'leftHand'),
-    R_LOWER: computeArmDelta('RightForeArm', 'RightHand', 'rightLowerArm', 'rightHand'),
-  };
+  const armQuatL = computeArmDelta('LeftArm', 'LeftForeArm', tgtUpperArmL, tgtLowerArmL);
+  const armQuatR = computeArmDelta('RightArm', 'RightForeArm', tgtUpperArmR, tgtLowerArmR);
 
-  const groupMap = new Map<THREE.Object3D, THREE.Group>();
-  const geometriesToDispose: THREE.BufferGeometry[] = [];
-  const materialsToDispose: THREE.Material[] = [];
+  const idxHips = getBoneIdx('hips');
+  const idxSpine = getBoneIdx('spine', idxHips);
+  const idxChest = getBoneIdx('chest', idxSpine);
+  const idxUpperChest = getBoneIdx('upperChest', idxChest);
+  const idxNeck = getBoneIdx('neck', idxUpperChest);
+  const idxHead = getBoneIdx('head', idxNeck);
+  const idxUpperArmL = getBoneIdx('leftUpperArm', idxUpperChest);
+  const idxLowerArmL = getBoneIdx('leftLowerArm', idxUpperArmL);
+  const idxHandL = getBoneIdx('leftHand', idxLowerArmL);
+  const idxUpperArmR = getBoneIdx('rightUpperArm', idxUpperChest);
+  const idxLowerArmR = getBoneIdx('rightLowerArm', idxUpperArmR);
+  const idxHandR = getBoneIdx('rightHand', idxLowerArmR);
+  const idxUpperLegL = getBoneIdx('leftUpperLeg', idxHips);
+  const idxLowerLegL = getBoneIdx('leftLowerLeg', idxUpperLegL);
+  const idxFootL = getBoneIdx('leftFoot', idxLowerLegL);
+  const idxUpperLegR = getBoneIdx('rightUpperLeg', idxHips);
+  const idxLowerLegR = getBoneIdx('rightLowerLeg', idxUpperLegR);
+  const idxFootR = getBoneIdx('rightFoot', idxLowerLegR);
 
-  const getOrCreateGroupForBone = (bone: THREE.Object3D): THREE.Group => {
-    let grp = groupMap.get(bone);
-    if (!grp) {
-      grp = new THREE.Group();
-      grp.name = `CidCostume_${bone.name}`;
-      groupMap.set(bone, grp);
-    }
-    return grp;
-  };
+  const cidSceneInv = new THREE.Matrix4().copy(cidScene.matrixWorld).invert();
 
-  const addBakedPiece = (
-    bakedGeo: THREE.BufferGeometry,
-    rawMat: THREE.Material | THREE.Material[],
+  /** Transforms a baked Cid-root-local geometry into `targetScene` rest pose. */
+  const placeGeoInTargetSpace = (
+    geo: THREE.BufferGeometry,
     cidOrigin: THREE.Vector3,
-    targetKey: CanonicalBoneKey,
-    scaleBoost: number,
-    extraRootQuat?: THREE.Quaternion,
-    offsetY = 0
+    tgtOrigin: THREE.Vector3,
+    scaleBoost = 1.03,
+    rotQuat?: THREE.Quaternion,
+    offsetY = 0,
+    offsetZ = 0
   ) => {
-    const frame = getTargetBoneFrame(targetKey);
-    if (!frame) {
-      bakedGeo.dispose();
-      return;
+    const s = charScale * scaleBoost;
+    geo.translate(-cidOrigin.x, -cidOrigin.y, -cidOrigin.z);
+    if (rotQuat) {
+      geo.applyQuaternion(rotQuat);
+    }
+    geo.scale(s, s, s);
+    geo.translate(tgtOrigin.x, tgtOrigin.y + offsetY, tgtOrigin.z + offsetZ);
+  };
+
+  type WeightRule =
+    | 'longcoat'
+    | 'torso'
+    | 'collar'
+    | 'hood'
+    | 'armL'
+    | 'armR'
+    | 'forearmL'
+    | 'forearmR'
+    | 'legL'
+    | 'legR';
+
+  const applySkinWeights = (geo: THREE.BufferGeometry, rule: WeightRule) => {
+    const pos = geo.getAttribute('position');
+    const n = pos.count;
+    const si = new Uint16Array(n * 4);
+    const sw = new Float32Array(n * 4);
+
+    const v = new THREE.Vector3();
+    const uArmLenL = Math.max(0.05, tgtLowerArmL.distanceTo(tgtUpperArmL));
+    const fArmLenL = Math.max(0.05, tgtHandL.distanceTo(tgtLowerArmL));
+    const uArmLenR = Math.max(0.05, tgtLowerArmR.distanceTo(tgtUpperArmR));
+    const fArmLenR = Math.max(0.05, tgtHandR.distanceTo(tgtLowerArmR));
+    const dirUpperL = tgtLowerArmL.clone().sub(tgtUpperArmL).normalize();
+    const dirUpperR = tgtLowerArmR.clone().sub(tgtUpperArmR).normalize();
+
+    const setW = (
+      i: number,
+      b0: number,
+      w0: number,
+      b1 = 0,
+      w1 = 0,
+      b2 = 0,
+      w2 = 0,
+      b3 = 0,
+      w3 = 0
+    ) => {
+      const sum = w0 + w1 + w2 + w3 || 1;
+      const o = i * 4;
+      si[o] = b0;
+      si[o + 1] = b1;
+      si[o + 2] = b2;
+      si[o + 3] = b3;
+      sw[o] = w0 / sum;
+      sw[o + 1] = w1 / sum;
+      sw[o + 2] = w2 / sum;
+      sw[o + 3] = w3 / sum;
+    };
+
+    const hipsY = tgtHipsPos.y;
+    const spineY = tgtSpinePos.y;
+    const chestY = tgtChestPos.y;
+    const uChestY = tgtUpperChestPos.y;
+
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i);
+      switch (rule) {
+        case 'hood':
+          setW(i, idxHead, 0.92, idxNeck, 0.08);
+          break;
+        case 'collar':
+          setW(i, idxUpperChest, 0.78, idxNeck, 0.22);
+          break;
+        case 'torso': {
+          if (v.y >= uChestY) {
+            setW(i, idxUpperChest, 1.0);
+          } else if (v.y >= chestY) {
+            const t = THREE.MathUtils.clamp((v.y - chestY) / Math.max(0.02, uChestY - chestY), 0, 1);
+            setW(i, idxUpperChest, t, idxChest, 1 - t);
+          } else if (v.y >= spineY) {
+            const t = THREE.MathUtils.clamp((v.y - spineY) / Math.max(0.02, chestY - spineY), 0, 1);
+            setW(i, idxChest, t, idxSpine, 1 - t);
+          } else {
+            const t = THREE.MathUtils.clamp((v.y - hipsY) / Math.max(0.02, spineY - hipsY), 0, 1);
+            setW(i, idxSpine, t, idxHips, 1 - t);
+          }
+          break;
+        }
+        case 'longcoat': {
+          if (v.y >= uChestY) {
+            setW(i, idxUpperChest, 0.9, idxChest, 0.1);
+          } else if (v.y >= chestY) {
+            const t = THREE.MathUtils.clamp((v.y - chestY) / Math.max(0.02, uChestY - chestY), 0, 1);
+            setW(i, idxUpperChest, t, idxChest, 1 - t);
+          } else if (v.y >= spineY) {
+            const t = THREE.MathUtils.clamp((v.y - spineY) / Math.max(0.02, chestY - spineY), 0, 1);
+            setW(i, idxChest, t, idxSpine, 1 - t);
+          } else if (v.y >= hipsY - 0.06) {
+            const t = THREE.MathUtils.clamp((v.y - (hipsY - 0.06)) / Math.max(0.02, spineY - (hipsY - 0.06)), 0, 1);
+            setW(i, idxSpine, t, idxHips, 1 - t);
+          } else {
+            // Coat lower skirt follows hips predominantly with gentle leg drape blend
+            const drop = THREE.MathUtils.clamp((hipsY - 0.06 - v.y) / 0.65, 0, 1);
+            const legW = 0.42 * drop;
+            // In VRM0 (-Z), Character Left is -X and Right is +X; in +Z models Left is +X
+            const isLeftSide = isVrm0 ? v.x < 0 : v.x >= 0;
+            const nearCenter = 1 - THREE.MathUtils.clamp(Math.abs(v.x) / 0.12, 0, 1);
+            const sideLeg = isLeftSide ? idxUpperLegL : idxUpperLegR;
+            const oppLeg = isLeftSide ? idxUpperLegR : idxUpperLegL;
+            setW(
+              i,
+              idxHips,
+              1 - legW,
+              sideLeg,
+              legW * (1 - 0.5 * nearCenter),
+              oppLeg,
+              legW * (0.5 * nearCenter)
+            );
+          }
+          break;
+        }
+        case 'armL':
+        case 'forearmL': {
+          const along = v.clone().sub(tgtUpperArmL).dot(dirUpperL);
+          const u = along / uArmLenL;
+          if (u < 0.22) {
+            const t = THREE.MathUtils.clamp(u / 0.22, 0, 1);
+            setW(i, idxUpperArmL, 0.55 + 0.45 * t, idxUpperChest, 0.45 * (1 - t));
+          } else if (u < 0.85) {
+            setW(i, idxUpperArmL, 1.0);
+          } else if (u < 1.15) {
+            const t = THREE.MathUtils.clamp((u - 0.85) / 0.3, 0, 1);
+            setW(i, idxLowerArmL, t, idxUpperArmL, 1 - t);
+          } else {
+            const f = THREE.MathUtils.clamp((along - uArmLenL) / fArmLenL, 0, 1);
+            setW(i, idxLowerArmL, 1 - 0.25 * f, idxHandL, 0.25 * f);
+          }
+          break;
+        }
+        case 'armR':
+        case 'forearmR': {
+          const along = v.clone().sub(tgtUpperArmR).dot(dirUpperR);
+          const u = along / uArmLenR;
+          if (u < 0.22) {
+            const t = THREE.MathUtils.clamp(u / 0.22, 0, 1);
+            setW(i, idxUpperArmR, 0.55 + 0.45 * t, idxUpperChest, 0.45 * (1 - t));
+          } else if (u < 0.85) {
+            setW(i, idxUpperArmR, 1.0);
+          } else if (u < 1.15) {
+            const t = THREE.MathUtils.clamp((u - 0.85) / 0.3, 0, 1);
+            setW(i, idxLowerArmR, t, idxUpperArmR, 1 - t);
+          } else {
+            const f = THREE.MathUtils.clamp((along - uArmLenR) / fArmLenR, 0, 1);
+            setW(i, idxLowerArmR, 1 - 0.25 * f, idxHandR, 0.25 * f);
+          }
+          break;
+        }
+        case 'legL':
+          setW(i, idxLowerLegL, v.y > 0.14 ? 0.9 : 0.65, idxFootL, v.y > 0.14 ? 0.1 : 0.35);
+          break;
+        case 'legR':
+          setW(i, idxLowerLegR, v.y > 0.14 ? 0.9 : 0.65, idxFootR, v.y > 0.14 ? 0.1 : 0.35);
+          break;
+      }
     }
 
-    const totalScale = (charScale * scaleBoost) / frame.worldScale;
-    const combinedRot = frame.invWorldQuat.clone();
-    if (extraRootQuat) combinedRot.multiply(extraRootQuat);
-    combinedRot.multiply(yFlipQuat);
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+  };
 
-    bakedGeo.translate(-cidOrigin.x, -cidOrigin.y, -cidOrigin.z);
-    bakedGeo.applyQuaternion(combinedRot);
-    bakedGeo.scale(totalScale, totalScale, totalScale);
-    if (offsetY !== 0) {
-      const localOffset = new THREE.Vector3(0, offsetY / frame.worldScale, 0).applyQuaternion(
-        frame.invWorldQuat
-      );
-      bakedGeo.translate(localOffset.x, localOffset.y, localOffset.z);
-    }
-    geometriesToDispose.push(bakedGeo);
+  const addSkinnedGarment = (
+    geo: THREE.BufferGeometry,
+    rawMat: THREE.Material | THREE.Material[],
+    rule: WeightRule
+  ) => {
+    applySkinWeights(geo, rule);
+    geometriesToDispose.push(geo);
 
     const mat = Array.isArray(rawMat)
       ? rawMat.map((m) => tuneCidMaterial(m, materialsToDispose))
       : tuneCidMaterial(rawMat, materialsToDispose);
 
-    const mesh = new THREE.Mesh(bakedGeo, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    getOrCreateGroupForBone(frame.bone).add(mesh);
+    const skinned = new THREE.SkinnedMesh(geo, mat);
+    skinned.castShadow = true;
+    skinned.receiveShadow = true;
+    skinned.frustumCulled = false;
+    skinned.bind(targetSkeleton, targetSkinned.bindMatrix.clone());
+    group.add(skinned);
   };
 
   cidScene.traverse((obj) => {
@@ -277,46 +533,92 @@ export function buildCidCostumeAttachments(
     const mesh = obj as THREE.Mesh;
     if (EXCLUDED_IDENTITY_RE.test(mesh.name)) return;
 
-    const worldBaked = mesh.geometry.clone();
-    worldBaked.applyMatrix4(mesh.matrixWorld);
+    // Bake into Cid root-local coordinate frame
+    const localBaked = mesh.geometry.clone();
+    const toCidRoot = new THREE.Matrix4().multiplyMatrices(cidSceneInv, mesh.matrixWorld);
+    localBaked.applyMatrix4(toCidRoot);
 
-    // Merged L/R boot pieces must split cleanly by X sign so left & right legs stride independently
     if (/Cid_Boot_(PurpleCuffs|ShinGuards)/i.test(mesh.name)) {
-      const { left, right } = splitGeometryByXSign(worldBaked);
-      worldBaked.dispose();
-      const cidLeftLeg = getCidBonePos('LeftLeg') ?? new THREE.Vector3(0.125, 0.567, 0);
-      const cidRightLeg = getCidBonePos('RightLeg') ?? new THREE.Vector3(-0.125, 0.567, 0);
-      if (left) addBakedPiece(left, mesh.material, cidLeftLeg, 'leftLowerLeg', 1.04);
-      if (right) addBakedPiece(right, mesh.material, cidRightLeg, 'rightLowerLeg', 1.04);
+      const { left, right } = splitGeometryByXSign(localBaked);
+      localBaked.dispose();
+      const cidLegL = getCidBoneScenePos('LeftLeg') ?? new THREE.Vector3(0.125, 0.567, 0);
+      const cidLegR = getCidBoneScenePos('RightLeg') ?? new THREE.Vector3(-0.125, 0.567, 0);
+      const tgtLegL = getTargetBoneLocalPos('leftLowerLeg') ?? new THREE.Vector3(-0.078, 0.511, 0);
+      const tgtLegR = getTargetBoneLocalPos('rightLowerLeg') ?? new THREE.Vector3(0.078, 0.511, 0);
+      if (left) {
+        placeGeoInTargetSpace(left, cidLegL, tgtLegL, 1.04, yFlipQuat);
+        addSkinnedGarment(left, mesh.material, 'legL');
+      }
+      if (right) {
+        placeGeoInTargetSpace(right, cidLegR, tgtLegR, 1.04, yFlipQuat);
+        addSkinnedGarment(right, mesh.material, 'legR');
+      }
       return;
     }
 
-    const mapping = CID_SOURCE_BONE_MAP.find((m) => m.re.test(mesh.name));
-    if (!mapping) {
-      worldBaked.dispose();
+    if (/Cid_Sim_Hood/i.test(mesh.name)) {
+      // Shift hood up over hair crown & slightly toward back of skull so face/eyes frame cleanly in front
+      const backZ = isVrm0 ? 0.025 : -0.025;
+      placeGeoInTargetSpace(localBaked, cidHeadPos, tgtHeadPos, 1.32, yFlipQuat, 0.055, backZ);
+      addSkinnedGarment(localBaked, mesh.material, 'hood');
       return;
     }
 
-    const cidOrigin = getCidBonePos(mapping.cidBone) ?? cidHipsPos;
-    const extraQuat = mapping.armRef ? armQuats[mapping.armRef] : undefined;
-    addBakedPiece(
-      worldBaked,
-      mesh.material,
-      cidOrigin,
-      mapping.targetKey,
-      mapping.scaleBoost ?? 1.04,
-      extraQuat,
-      mapping.offsetY ?? 0
-    );
+    if (/Cid_(Sculpted_Collar|Collar_GoldBorder|Collar_Bead|Collar_Tassel|Throat_Diamond|Lapel_GoldTab)/i.test(mesh.name)) {
+      placeGeoInTargetSpace(localBaked, cidUpperChestPos, tgtUpperChestPos, 1.04, yFlipQuat, -0.055);
+      addSkinnedGarment(localBaked, mesh.material, 'collar');
+      return;
+    }
+
+    if (/Cid_Slime_Torso/i.test(mesh.name)) {
+      placeGeoInTargetSpace(localBaked, cidUpperChestPos, tgtUpperChestPos, 1.02, yFlipQuat);
+      addSkinnedGarment(localBaked, mesh.material, 'torso');
+      return;
+    }
+
+    if (/Cid_(Sim_Longcoat|Waist_Sash|Waist_GoldStripe|Hip_XStrap)/i.test(mesh.name)) {
+      placeGeoInTargetSpace(localBaked, cidHipsPos, tgtHipsPos, 1.04, yFlipQuat);
+      addSkinnedGarment(localBaked, mesh.material, 'longcoat');
+      return;
+    }
+
+    if (/Cid_(Short_CoatSleeve_L|Slime_Arm_L)/i.test(mesh.name)) {
+      const cidShoulderL = getCidBoneScenePos('LeftArm') ?? new THREE.Vector3(0.166, 1.503, -0.038);
+      const comb = armQuatL.clone().multiply(yFlipQuat);
+      placeGeoInTargetSpace(localBaked, cidShoulderL, tgtUpperArmL, 1.05, comb);
+      addSkinnedGarment(localBaked, mesh.material, 'armL');
+      return;
+    }
+
+    if (/Cid_(Short_CoatSleeve_R|Slime_Arm_R)/i.test(mesh.name)) {
+      const cidShoulderR = getCidBoneScenePos('RightArm') ?? new THREE.Vector3(-0.166, 1.503, -0.038);
+      const comb = armQuatR.clone().multiply(yFlipQuat);
+      placeGeoInTargetSpace(localBaked, cidShoulderR, tgtUpperArmR, 1.05, comb);
+      addSkinnedGarment(localBaked, mesh.material, 'armR');
+      return;
+    }
+
+    if (/Cid_(Purple_Gauntlet_L|Arm_GoldBand_L)/i.test(mesh.name)) {
+      const cidElbowL = getCidBoneScenePos('LeftForeArm') ?? new THREE.Vector3(0.31, 1.258, -0.06);
+      const comb = armQuatL.clone().multiply(yFlipQuat);
+      placeGeoInTargetSpace(localBaked, cidElbowL, tgtLowerArmL, 1.05, comb);
+      addSkinnedGarment(localBaked, mesh.material, 'forearmL');
+      return;
+    }
+
+    if (/Cid_(Purple_Gauntlet_R|Arm_GoldBand_R)/i.test(mesh.name)) {
+      const cidElbowR = getCidBoneScenePos('RightForeArm') ?? new THREE.Vector3(-0.31, 1.258, -0.06);
+      const comb = armQuatR.clone().multiply(yFlipQuat);
+      placeGeoInTargetSpace(localBaked, cidElbowR, tgtLowerArmR, 1.05, comb);
+      addSkinnedGarment(localBaked, mesh.material, 'forearmR');
+      return;
+    }
+
+    localBaked.dispose();
   });
 
-  const boneGroups: CidBoundBoneGroup[] = Array.from(groupMap.entries()).map(([bone, group]) => ({
-    bone,
-    group,
-  }));
-
   return {
-    boneGroups,
+    group,
     dispose: () => {
       for (const g of geometriesToDispose) g.dispose();
       for (const m of materialsToDispose) m.dispose();

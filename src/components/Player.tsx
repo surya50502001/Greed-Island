@@ -2119,6 +2119,7 @@ export function Player({
           scale={modelNormScale}
         >
           <primitive object={scene} />
+          {isShadowSovereign && cidCostume?.group && <primitive object={cidCostume.group} />}
         </group>
       </group>
 
@@ -2140,10 +2141,6 @@ export function Player({
           showStaff={!hasWeapon}
         />
       )}
-      {isShadowSovereign &&
-        cidCostume?.boneGroups.map(({ bone, group }, idx) =>
-          createPortal(<primitive key={`cid-bone-${idx}`} object={group} />, bone)
-        )}
 
       {/* Blade-Following Anime Slash Ribbon Trail */}
       <mesh
