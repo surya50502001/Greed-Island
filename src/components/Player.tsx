@@ -1218,7 +1218,8 @@ export function Player({
       hasWeapon,
       isGrimoireOpen || cinLockedBeforeStep,
       flightSpeedMultiplier,
-      moveSpeedMultiplier
+      moveSpeedMultiplier,
+      cinLockedBeforeStep
     );
 
     // Sync shared player position ref for Enemies & World
@@ -1955,10 +1956,10 @@ export function Player({
       }
     }
 
-    // Flight aura animation
+    // Flight aura animation (hidden during Atomic sword-sign & detonation lock so Cid aura reads clean)
     const t = clock.getElapsedTime();
     if (auraGroupRef.current) {
-      auraGroupRef.current.visible = isFlying;
+      auraGroupRef.current.visible = isFlying && !isCinematicLocked(atomicCinRef.current);
       if (isFlying) {
         auraGroupRef.current.rotation.y = t * 3.2;
         auraGroupRef.current.rotation.z = Math.sin(t * 2) * 0.15;

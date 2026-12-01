@@ -582,7 +582,8 @@ export class CharacterController {
     hasWeapon: boolean,
     isGrimoireOpen: boolean,
     flightSpeedMultiplier = 1,
-    groundSpeedMultiplier = 1
+    groundSpeedMultiplier = 1,
+    isPositionLocked = false
   ): CharacterStepResult {
     const safeDt = Math.min(dt, 0.05);
     this.elapsedTime += safeDt;
@@ -695,7 +696,9 @@ export class CharacterController {
     let fallDamage = 0;
     let slopePitch = 0;
 
-    if (isFlying) {
+    if (isPositionLocked) {
+      this.velocity.set(0, 0, 0);
+    } else if (isFlying) {
       const cosPitch = Math.cos(camPitch);
       this.forwardVec
         .set(-Math.sin(camYaw) * cosPitch, -Math.sin(camPitch), -Math.cos(camYaw) * cosPitch)

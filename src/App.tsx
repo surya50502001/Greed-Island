@@ -643,7 +643,6 @@ export function App() {
           case 'i_am_atomic': {
             if (isAtomicActive) return false;
             setIsGrimoireOpen(false);
-            setIsFlying(false);
             setHasWeapon(true);
             const nextId = ++atomicTriggerSeqRef.current;
             lastAtomicBannerPhaseRef.current = 'transformation';
