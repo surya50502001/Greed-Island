@@ -33,7 +33,7 @@ import {
   ArcaneCardView,
   CardArtScene,
   CardDetailBanner,
-  getRarityStars,
+  getRarityVisuals,
 } from './ArcaneCardView';
 import { ChargeIcon, LockIcon, SparkIcon, SwordIcon } from './GameIcons';
 import './GrimoireOverlay.css';
@@ -454,8 +454,8 @@ export function GrimoireOverlay({
                   <CardArtScene
                     cardId={eqDef.id}
                     category={eqDef.category}
-                    accentColor={eqDef.accentColor}
-                    glowColor={eqDef.glowColor}
+                    rarity={eqDef.rarity}
+                    iconSize={18}
                   />
                 ) : (
                   <span>—</span>
@@ -568,26 +568,20 @@ export function GrimoireOverlay({
                 const locked = !deckCard;
                 const level = deckCard ? deckCard.level : entry.level;
                 const equippedIdx = loadout.slots.indexOf(def.id);
-                const master = getMasterCard(def.id);
                 return (
-                  <div key={def.id} style={{ minHeight: '78px' }}>
+                  <div key={def.id} style={{ minHeight: '106px' }}>
                     <ArcaneCardView
                       cardId={def.id}
                       name={def.name}
                       rarity={def.rarity}
                       category={def.category}
-                      accentColor={def.accentColor}
-                      glowColor={def.glowColor}
                       level={level}
-                      copies={deckCard?.copies ?? entry.duplicates}
+                      owned={!locked}
                       charges={deckCard?.charges ?? null}
-                      isChargeBased={Boolean(master && master.chargesPerCopy !== null)}
-                      isSoulbound={deckCard?.isSoulbound ?? false}
-                      equippedSlot={equippedIdx}
-                      cooldownSec={cooldowns[def.id] ?? 0}
+                      equippedSlot={equippedIdx >= 0 ? equippedIdx : null}
+                      cooldownSeconds={cooldowns[def.id] ?? 0}
                       isActive={activeMap[def.id] ?? false}
                       isSelected={selDef?.id === def.id}
-                      isLocked={locked}
                       compact
                       onClick={() => setSelectedCardId(def.id)}
                     />
@@ -631,10 +625,18 @@ export function GrimoireOverlay({
         </div>
 
         {/* Right Column: Selected Card Detail Panel */}
-        {selDef && (
-          <div className="full-grimoire-inspector">
-            <div style={{ position: 'relative', height: '86px', flexShrink: 0, overflow: 'hidden' }}>
-              <CardDetailBanner cardId={selDef.id} category={selDef.category} />
+        {selDef && (() => {
+          const selRarityVis = getRarityVisuals(selDef.rarity);
+          return (
+          <div className="full-grimoire-inspector" data-inspector-card={selDef.id}>
+            {/* 1. Large, clear ability logo (shared AbilityLogo component) */}
+            <div style={{ position: 'relative', flexShrink: 0 }}>
+              <CardDetailBanner
+                cardId={selDef.id}
+                category={selDef.category}
+                rarity={selDef.rarity}
+                locked={selLocked}
+              />
               {selDeck?.isSoulbound && (
                 <span
                   style={{
@@ -660,6 +662,7 @@ export function GrimoireOverlay({
             </div>
 
             <div className="full-grimoire-inspector-body">
+              {/* 2. Ability name */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
                 <div
                   className="gi-serif"
@@ -672,9 +675,9 @@ export function GrimoireOverlay({
                     style={{
                       padding: '1.5px 6px',
                       borderRadius: '4px',
-                      background: 'linear-gradient(135deg, rgba(124, 58, 237, 0.35), rgba(56, 189, 248, 0.22))',
-                      border: '1px solid rgba(168, 85, 247, 0.7)',
-                      color: '#e9d5ff',
+                      background: 'rgba(234, 179, 56, 0.14)',
+                      border: '1px solid rgba(234, 179, 56, 0.55)',
+                      color: '#fde68a',
                       fontSize: '8.5px',
                       fontWeight: 800,
                       letterSpacing: '0.06em',
@@ -686,14 +689,59 @@ export function GrimoireOverlay({
                 )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '11.5px', letterSpacing: '1px' }}>
-                  <span style={{ color: '#eab338' }}>{'★'.repeat(getRarityStars(selDef.rarity))}</span>
-                  <span style={{ color: '#44403c' }}>{'★'.repeat(5 - getRarityStars(selDef.rarity))}</span>
+              {/* 3. Rarity */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    padding: '1.5px 7px',
+                    borderRadius: '4px',
+                    background: selLocked ? 'rgba(100, 116, 139, 0.14)' : selRarityVis.badgeBg,
+                    border: `1px solid ${selLocked ? 'rgba(100, 116, 139, 0.32)' : selRarityVis.border}`,
+                    color: selLocked ? '#94a3b8' : selRarityVis.accent,
+                    fontSize: '9.5px',
+                    fontWeight: 700,
+                    letterSpacing: '0.09em',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {selRarityVis.label}
                 </span>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: selLocked ? '#78716c' : '#e7e5e4' }}>
-                  {selLocked ? 'Locked' : `Lv.${selLevel} / ${selDef.maxLevel}`}
+                <span style={{ fontSize: '10px', color: '#78716c', fontWeight: 600 }}>
+                  {selDef.category}
                 </span>
+              </div>
+
+              {/* 4. Level or ownership status */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    color: selLocked ? '#94a3b8' : '#e7e5e4',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {selLocked ? 'Locked · Unowned' : `Owned · Lv.${selLevel} / ${selDef.maxLevel}`}
+                </span>
+                {selIsActive ? (
+                  <span
+                    style={{
+                      fontSize: '9.5px',
+                      fontWeight: 700,
+                      color: '#fde047',
+                      letterSpacing: '0.06em',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    Active
+                  </span>
+                ) : selEquippedSlot >= 0 ? (
+                  <span style={{ fontSize: '10px', fontWeight: 600, color: '#eab338' }}>
+                    Slot #{selEquippedSlot + 1}
+                  </span>
+                ) : null}
               </div>
 
               <p style={{ margin: 0, fontSize: '11px', color: '#a8a29e', lineHeight: 1.38 }}>
@@ -817,7 +865,8 @@ export function GrimoireOverlay({
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Compact Keyboard Hint Footer */}

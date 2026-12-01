@@ -841,12 +841,14 @@ export const HUD: React.FC<HUDProps> = ({
                     touchAction: 'manipulation',
                   }}
                 >
-                  {/* Clean dark-spotlight centered spell emblem */}
+                  {/* Clean centered vector ability logo */}
                   {cardId ? (
                     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
                       <CardArtScene
                         cardId={cardId}
                         category={masterDef?.category ?? def?.category ?? 'Vanguard'}
+                        rarity={masterDef?.rarity ?? def?.rarity ?? 'Common'}
+                        iconSize={hideKeyboardHints ? 28 : 32}
                       />
                     </div>
                   ) : null}
