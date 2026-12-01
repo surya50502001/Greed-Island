@@ -29,7 +29,10 @@ describe('Pure Procedural Arena & Wave Loop', () => {
     expect(resolveArenaCollision({ x: 0, y: northGateY, z: -34 })).toBe(false);
 
     const layout = getCachedArenaLayout();
-    expect(layout.trees.length + layout.pines.length).toBeGreaterThanOrEqual(70);
+    expect(layout.trees.length + layout.pines.length).toBeGreaterThanOrEqual(220);
+    expect(layout.outerPines.length).toBeGreaterThanOrEqual(100);
+    expect(layout.ferns.length).toBeGreaterThanOrEqual(150);
+    expect(layout.fallenLogs.length).toBeGreaterThanOrEqual(15);
     expect(layout.rocks.length).toBeGreaterThanOrEqual(30);
     expect(layout.crystals.length).toBeGreaterThanOrEqual(10);
     expect(layout.floatingIsles.length).toBeGreaterThanOrEqual(6);

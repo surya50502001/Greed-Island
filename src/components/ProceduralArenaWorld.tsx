@@ -21,8 +21,9 @@ interface ProceduralArenaWorldProps {
   reducedEffects?: boolean;
 }
 
-const TERRAIN_SPAN = ARENA_RADIUS * 2.15;
-const TERRAIN_SEGMENTS = 128;
+const TERRAIN_SPAN = ARENA_RADIUS * 2.85;
+const TERRAIN_SEGMENTS = 144;
+const FIREFLY_COUNT = 72;
 
 const _dummy = new THREE.Object3D();
 const _tmpColor = new THREE.Color();
@@ -152,13 +153,39 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
   const canopyRef = useRef<THREE.InstancedMesh>(null);
   const pineTrunkRef = useRef<THREE.InstancedMesh>(null);
   const pineCrownRef = useRef<THREE.InstancedMesh>(null);
+  const outerPineTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const outerPineCrownRef = useRef<THREE.InstancedMesh>(null);
   const bushRef = useRef<THREE.InstancedMesh>(null);
+  const fernRef = useRef<THREE.InstancedMesh>(null);
+  const logRef = useRef<THREE.InstancedMesh>(null);
   const rockRef = useRef<THREE.InstancedMesh>(null);
   const pillarRef = useRef<THREE.InstancedMesh>(null);
   const grassRef = useRef<THREE.InstancedMesh>(null);
   const flowerRef = useRef<THREE.InstancedMesh>(null);
+  const fireflyRef = useRef<THREE.InstancedMesh>(null);
   const crystalRefs = useRef<Array<THREE.Group | null>>([]);
   const isleRefs = useRef<Array<THREE.Group | null>>([]);
+
+  const fireflySeeds = useMemo(() => {
+    const seeds: Array<{ angle: number; radius: number; yBase: number; speed: number; phase: number; size: number }> = [];
+    for (let i = 0; i < FIREFLY_COUNT; i++) {
+      const h1 = Math.sin(i * 12.9898 + 1.3) * 43758.5453;
+      const r1 = h1 - Math.floor(h1);
+      const h2 = Math.sin(i * 78.233 + 2.9) * 29431.712;
+      const r2 = h2 - Math.floor(h2);
+      const h3 = Math.sin(i * 41.17 + 0.7) * 19381.41;
+      const r3 = h3 - Math.floor(h3);
+      seeds.push({
+        angle: r1 * Math.PI * 2,
+        radius: 13.5 + r2 * 36.0,
+        yBase: 0.9 + r3 * 3.8,
+        speed: 0.35 + (i % 5) * 0.11,
+        phase: i * 1.17,
+        size: 0.055 + (i % 3) * 0.022,
+      });
+    }
+    return seeds;
+  }, []);
 
   const {
     terrainGeo,
@@ -170,10 +197,15 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
     trunkMat,
     canopyGeo,
     canopyMat,
+    pineTrunkGeo,
     pineCrownGeo,
     pineCrownMat,
     bushGeo,
     bushMat,
+    fernGeo,
+    fernMat,
+    logGeo,
+    logMat,
     rockGeo,
     rockMat,
     pillarGeo,
@@ -184,6 +216,8 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
     grassMat,
     flowerGeo,
     flowerMat,
+    fireflyGeo,
+    fireflyMat,
     crystalGeo,
     isleBodyGeo,
     isleCapGeo,
@@ -260,97 +294,166 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       blending: THREE.AdditiveBlending,
     });
 
-    // 3. Stylized Tree Trunk + Canopy Cluster
+    // 3. Sculpted Broad-Leaf Forest Tree Trunk + Layered Umbrella Canopy
     const trk = createMergedGeometry([
+      // Root flare base
       {
-        geo: new THREE.CylinderGeometry(0.18, 0.34, 2.6, 7),
-        matrix: new THREE.Matrix4().makeTranslation(0, 1.3, 0),
+        geo: new THREE.CylinderGeometry(0.28, 0.48, 0.75, 7),
+        matrix: new THREE.Matrix4().makeTranslation(0, 0.36, 0),
       },
+      // Tapered main trunk
       {
-        geo: new THREE.CylinderGeometry(0.08, 0.16, 1.1, 6),
-        matrix: new THREE.Matrix4().makeTranslation(0.28, 2.25, 0.05).multiply(new THREE.Matrix4().makeRotationZ(-0.55)),
+        geo: new THREE.CylinderGeometry(0.16, 0.29, 3.15, 7),
+        matrix: new THREE.Matrix4().makeTranslation(0, 1.95, 0),
+      },
+      // Left upper bough
+      {
+        geo: new THREE.CylinderGeometry(0.08, 0.14, 1.35, 6),
+        matrix: new THREE.Matrix4().makeTranslation(0.42, 3.05, 0.08).multiply(new THREE.Matrix4().makeRotationZ(-0.62)),
+      },
+      // Right upper bough
+      {
+        geo: new THREE.CylinderGeometry(0.07, 0.12, 1.2, 6),
+        matrix: new THREE.Matrix4().makeTranslation(-0.36, 2.9, -0.14).multiply(new THREE.Matrix4().makeRotationZ(0.58)),
       },
     ]);
     const trkMat = new THREE.MeshStandardMaterial({
-      color: '#5c4033',
-      roughness: 0.92,
+      color: '#463226',
+      roughness: 0.94,
       flatShading: true,
     });
 
     const cnp = createMergedGeometry([
       {
-        geo: new THREE.IcosahedronGeometry(1.45, 1),
-        matrix: new THREE.Matrix4().makeTranslation(0, 3.35, 0).scale(new THREE.Vector3(1.1, 0.85, 1.1)),
+        geo: new THREE.IcosahedronGeometry(1.75, 1),
+        matrix: new THREE.Matrix4().makeTranslation(0, 4.15, 0).scale(new THREE.Vector3(1.15, 0.78, 1.15)),
+      },
+      {
+        geo: new THREE.IcosahedronGeometry(1.22, 1),
+        matrix: new THREE.Matrix4().makeTranslation(0.95, 3.65, 0.52).scale(new THREE.Vector3(1.08, 0.82, 1.05)),
+      },
+      {
+        geo: new THREE.IcosahedronGeometry(1.18, 1),
+        matrix: new THREE.Matrix4().makeTranslation(-0.92, 3.72, -0.45).scale(new THREE.Vector3(1.06, 0.82, 1.06)),
       },
       {
         geo: new THREE.IcosahedronGeometry(1.05, 1),
-        matrix: new THREE.Matrix4().makeTranslation(0.75, 2.85, 0.45),
+        matrix: new THREE.Matrix4().makeTranslation(-0.18, 3.68, 0.88).scale(new THREE.Vector3(1.05, 0.8, 1.0)),
       },
       {
-        geo: new THREE.IcosahedronGeometry(0.98, 1),
-        matrix: new THREE.Matrix4().makeTranslation(-0.68, 2.95, -0.4),
-      },
-      {
-        geo: new THREE.IcosahedronGeometry(0.92, 1),
-        matrix: new THREE.Matrix4().makeTranslation(0.1, 4.1, -0.15),
+        geo: new THREE.IcosahedronGeometry(1.1, 1),
+        matrix: new THREE.Matrix4().makeTranslation(0.08, 4.95, -0.1).scale(new THREE.Vector3(1.05, 0.84, 1.05)),
       },
     ]);
     const cnpMat = new THREE.MeshStandardMaterial({
-      color: '#2f855a',
-      roughness: 0.84,
+      color: '#225c3c',
+      roughness: 0.86,
       flatShading: true,
     });
-    injectFoliageSwayAndAtomicShock(cnpMat, 0.18, 4.8);
+    injectFoliageSwayAndAtomicShock(cnpMat, 0.16, 5.8);
 
-    // 4. Stylized Layered Pine Crown
+    // 4. Towering Conifer / Pine Trunk & 4-Tier Overlapping Crown
+    const pTrk = createMergedGeometry([
+      {
+        geo: new THREE.CylinderGeometry(0.24, 0.42, 0.7, 7),
+        matrix: new THREE.Matrix4().makeTranslation(0, 0.34, 0),
+      },
+      {
+        geo: new THREE.CylinderGeometry(0.11, 0.24, 3.85, 7),
+        matrix: new THREE.Matrix4().makeTranslation(0, 2.25, 0),
+      },
+    ]);
+
     const pCrn = createMergedGeometry([
       {
-        geo: new THREE.ConeGeometry(1.55, 2.1, 7),
-        matrix: new THREE.Matrix4().makeTranslation(0, 2.6, 0),
+        geo: new THREE.ConeGeometry(1.75, 2.15, 7),
+        matrix: new THREE.Matrix4().makeTranslation(0, 2.75, 0),
       },
       {
-        geo: new THREE.ConeGeometry(1.22, 1.9, 7),
-        matrix: new THREE.Matrix4().makeTranslation(0, 3.7, 0),
+        geo: new THREE.ConeGeometry(1.44, 2.0, 7),
+        matrix: new THREE.Matrix4().makeTranslation(0, 3.85, 0).multiply(new THREE.Matrix4().makeRotationY(0.32)),
       },
       {
-        geo: new THREE.ConeGeometry(0.85, 1.65, 7),
-        matrix: new THREE.Matrix4().makeTranslation(0, 4.75, 0),
+        geo: new THREE.ConeGeometry(1.12, 1.85, 7),
+        matrix: new THREE.Matrix4().makeTranslation(0, 4.9, 0).multiply(new THREE.Matrix4().makeRotationY(0.64)),
+      },
+      {
+        geo: new THREE.ConeGeometry(0.76, 1.65, 7),
+        matrix: new THREE.Matrix4().makeTranslation(0, 5.9, 0).multiply(new THREE.Matrix4().makeRotationY(0.95)),
       },
     ]);
     const pCrnMat = new THREE.MeshStandardMaterial({
-      color: '#1e6b52',
-      roughness: 0.85,
+      color: '#174d3b',
+      roughness: 0.87,
       flatShading: true,
     });
-    injectFoliageSwayAndAtomicShock(pCrnMat, 0.14, 5.4);
+    injectFoliageSwayAndAtomicShock(pCrnMat, 0.13, 6.7);
 
-    // 5. Stylized Bush & Boulder & Ruin Column
+    // 5. Forest Undergrowth: Bushes, Radial Ferns, Mossy Fallen Logs, Faceted Boulders & Ruin Columns
     const bGeo = createMergedGeometry([
       {
-        geo: new THREE.IcosahedronGeometry(0.68, 1),
-        matrix: new THREE.Matrix4().makeTranslation(0, 0.48, 0).scale(new THREE.Vector3(1.2, 0.82, 1.1)),
+        geo: new THREE.IcosahedronGeometry(0.72, 1),
+        matrix: new THREE.Matrix4().makeTranslation(0, 0.48, 0).scale(new THREE.Vector3(1.22, 0.8, 1.12)),
       },
       {
-        geo: new THREE.IcosahedronGeometry(0.46, 1),
-        matrix: new THREE.Matrix4().makeTranslation(0.44, 0.36, 0.25),
+        geo: new THREE.IcosahedronGeometry(0.48, 1),
+        matrix: new THREE.Matrix4().makeTranslation(0.46, 0.36, 0.26),
       },
       {
-        geo: new THREE.IcosahedronGeometry(0.42, 1),
-        matrix: new THREE.Matrix4().makeTranslation(-0.4, 0.34, -0.2),
+        geo: new THREE.IcosahedronGeometry(0.44, 1),
+        matrix: new THREE.Matrix4().makeTranslation(-0.42, 0.34, -0.22),
       },
     ]);
     const bMat = new THREE.MeshStandardMaterial({
-      color: '#38965c',
-      roughness: 0.85,
+      color: '#286e44',
+      roughness: 0.86,
       flatShading: true,
     });
     injectFoliageSwayAndAtomicShock(bMat, 0.08, 1.2);
 
+    const fernParts: Array<{ geo: THREE.BufferGeometry; matrix: THREE.Matrix4 }> = [];
+    for (let f = 0; f < 6; f++) {
+      const ang = (f / 6) * Math.PI * 2 + (f % 2) * 0.18;
+      const tilt = 0.72 + (f % 2) * 0.16;
+      const frondM = new THREE.Matrix4()
+        .makeRotationY(ang)
+        .multiply(new THREE.Matrix4().makeRotationX(tilt))
+        .multiply(new THREE.Matrix4().makeTranslation(0, 0.42, 0))
+        .multiply(new THREE.Matrix4().makeScale(1.6, 1.0, 0.32));
+      fernParts.push({
+        geo: new THREE.ConeGeometry(0.14, 0.86, 4),
+        matrix: frondM,
+      });
+    }
+    const fGeo = createMergedGeometry(fernParts);
+    const fMat = new THREE.MeshStandardMaterial({
+      color: '#2d7a47',
+      roughness: 0.84,
+      flatShading: true,
+    });
+    injectFoliageSwayAndAtomicShock(fMat, 0.11, 0.9);
+
+    const lgGeo = createMergedGeometry([
+      {
+        geo: new THREE.CylinderGeometry(0.24, 0.30, 2.5, 7),
+        matrix: new THREE.Matrix4().makeRotationZ(Math.PI / 2),
+      },
+      {
+        geo: new THREE.CylinderGeometry(0.08, 0.13, 0.65, 6),
+        matrix: new THREE.Matrix4().makeTranslation(0.45, 0.26, 0.14).multiply(new THREE.Matrix4().makeRotationZ(-0.52)),
+      },
+    ]);
+    const lgMat = new THREE.MeshStandardMaterial({
+      color: '#4a3527',
+      roughness: 0.94,
+      flatShading: true,
+    });
+
     const rGeo = displaceFacetedRockGeometry(0.95, 1.7);
     const rMat = new THREE.MeshStandardMaterial({
-      color: '#64748b',
-      roughness: 0.9,
-      metalness: 0.08,
+      color: '#52606d',
+      roughness: 0.92,
+      metalness: 0.06,
       flatShading: true,
     });
 
@@ -399,8 +502,8 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       },
     ]);
     const gMat = new THREE.MeshStandardMaterial({
-      color: '#48bb78',
-      roughness: 0.84,
+      color: '#32824b',
+      roughness: 0.86,
       flatShading: true,
     });
     injectFoliageSwayAndAtomicShock(gMat, 0.16, 0.8);
@@ -424,6 +527,16 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
     });
     injectFoliageSwayAndAtomicShock(flMat, 0.14, 0.5);
 
+    const ffGeo = new THREE.OctahedronGeometry(1, 0);
+    const ffMat = new THREE.MeshBasicMaterial({
+      color: '#bef264',
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
     const cryGeo = new THREE.OctahedronGeometry(0.55, 0);
     const iBody = new THREE.ConeGeometry(1, 1.45, 7);
     iBody.rotateX(Math.PI);
@@ -439,10 +552,15 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       trunkMat: trkMat,
       canopyGeo: cnp,
       canopyMat: cnpMat,
+      pineTrunkGeo: pTrk,
       pineCrownGeo: pCrn,
       pineCrownMat: pCrnMat,
       bushGeo: bGeo,
       bushMat: bMat,
+      fernGeo: fGeo,
+      fernMat: fMat,
+      logGeo: lgGeo,
+      logMat: lgMat,
       rockGeo: rGeo,
       rockMat: rMat,
       pillarGeo: pilGeo,
@@ -453,6 +571,8 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       grassMat: gMat,
       flowerGeo: flGeo,
       flowerMat: flMat,
+      fireflyGeo: ffGeo,
+      fireflyMat: ffMat,
       crystalGeo: cryGeo,
       isleBodyGeo: iBody,
       isleCapGeo: iCap,
@@ -464,7 +584,11 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
     populateInstances(canopyRef.current, layout.trees);
     populateInstances(pineTrunkRef.current, layout.pines);
     populateInstances(pineCrownRef.current, layout.pines);
+    populateInstances(outerPineTrunkRef.current, layout.outerPines);
+    populateInstances(outerPineCrownRef.current, layout.outerPines);
     populateInstances(bushRef.current, layout.bushes);
+    populateInstances(fernRef.current, layout.ferns);
+    populateInstances(logRef.current, layout.fallenLogs);
     populateInstances(rockRef.current, layout.rocks);
     const allPillars = [...layout.ruinPillars, ...layout.gatePillars];
     populateInstances(pillarRef.current, allPillars);
@@ -483,10 +607,15 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       trunkMat.dispose();
       canopyGeo.dispose();
       canopyMat.dispose();
+      pineTrunkGeo.dispose();
       pineCrownGeo.dispose();
       pineCrownMat.dispose();
       bushGeo.dispose();
       bushMat.dispose();
+      fernGeo.dispose();
+      fernMat.dispose();
+      logGeo.dispose();
+      logMat.dispose();
       rockGeo.dispose();
       rockMat.dispose();
       pillarGeo.dispose();
@@ -497,6 +626,8 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       grassMat.dispose();
       flowerGeo.dispose();
       flowerMat.dispose();
+      fireflyGeo.dispose();
+      fireflyMat.dispose();
       crystalGeo.dispose();
       isleBodyGeo.dispose();
       isleCapGeo.dispose();
@@ -511,10 +642,15 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
     trunkMat,
     canopyGeo,
     canopyMat,
+    pineTrunkGeo,
     pineCrownGeo,
     pineCrownMat,
     bushGeo,
     bushMat,
+    fernGeo,
+    fernMat,
+    logGeo,
+    logMat,
     rockGeo,
     rockMat,
     pillarGeo,
@@ -525,6 +661,8 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
     grassMat,
     flowerGeo,
     flowerMat,
+    fireflyGeo,
+    fireflyMat,
     crystalGeo,
     isleBodyGeo,
     isleCapGeo,
@@ -544,6 +682,24 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       const cfg = layout.floatingIsles[i];
       if (!grp) continue;
       grp.position.y = cfg.y + Math.sin(t * cfg.bobSpeed + cfg.bobOffset) * 0.85;
+    }
+    const ffMesh = fireflyRef.current;
+    if (ffMesh && !reducedEffects) {
+      for (let i = 0; i < fireflySeeds.length; i++) {
+        const s = fireflySeeds[i];
+        const a = s.angle + Math.sin(t * s.speed * 0.4 + s.phase) * 0.14;
+        const fx = Math.cos(a) * s.radius + Math.cos(t * s.speed + s.phase) * 0.65;
+        const fz = Math.sin(a) * s.radius + Math.sin(t * s.speed * 0.85 + s.phase) * 0.65;
+        const fy = getArenaGroundHeight(fx, fz) + s.yBase + Math.sin(t * 1.6 + s.phase) * 0.42;
+        const pulse = s.size * (0.7 + 0.35 * Math.sin(t * 2.4 + s.phase * 1.7));
+        _dummy.position.set(fx, fy, fz);
+        _dummy.rotation.set(0, t + s.phase, 0);
+        _dummy.scale.setScalar(pulse);
+        _dummy.updateMatrix();
+        ffMesh.setMatrixAt(i, _dummy.matrix);
+      }
+      ffMesh.count = fireflySeeds.length;
+      ffMesh.instanceMatrix.needsUpdate = true;
     }
   });
 
@@ -568,7 +724,7 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
         <meshBasicMaterial color="#67e8f9" transparent opacity={0.48} />
       </mesh>
 
-      {/* Stylized Instanced Trees, Pines, Bushes, Rocks & Ancient Pillars */}
+      {/* Deep Thick Procedural Forest: Broad-Leaf Trees, Towering Pines, Backdrop Ridge Pines, Ferns, Logs & Boulders */}
       <instancedMesh
         ref={trunkRef}
         args={[trunkGeo, trunkMat, Math.max(1, layout.trees.length)]}
@@ -583,7 +739,7 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       />
       <instancedMesh
         ref={pineTrunkRef}
-        args={[trunkGeo, trunkMat, Math.max(1, layout.pines.length)]}
+        args={[pineTrunkGeo, trunkMat, Math.max(1, layout.pines.length)]}
         castShadow
         receiveShadow
       />
@@ -594,8 +750,27 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
         receiveShadow
       />
       <instancedMesh
+        ref={outerPineTrunkRef}
+        args={[pineTrunkGeo, trunkMat, Math.max(1, layout.outerPines.length)]}
+      />
+      <instancedMesh
+        ref={outerPineCrownRef}
+        args={[pineCrownGeo, pineCrownMat, Math.max(1, layout.outerPines.length)]}
+      />
+      <instancedMesh
         ref={bushRef}
         args={[bushGeo, bushMat, Math.max(1, layout.bushes.length)]}
+        receiveShadow
+      />
+      <instancedMesh
+        ref={fernRef}
+        args={[fernGeo, fernMat, Math.max(1, layout.ferns.length)]}
+        receiveShadow
+      />
+      <instancedMesh
+        ref={logRef}
+        args={[logGeo, logMat, Math.max(1, layout.fallenLogs.length)]}
+        castShadow
         receiveShadow
       />
       <instancedMesh
@@ -611,7 +786,7 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
         receiveShadow
       />
 
-      {/* Grass & Flowers */}
+      {/* Grass, Wildflowers & Forest Fireflies */}
       {!reducedEffects && (
         <>
           <instancedMesh
@@ -622,6 +797,10 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
           <instancedMesh
             ref={flowerRef}
             args={[flowerGeo, flowerMat, Math.max(1, layout.flowers.length)]}
+          />
+          <instancedMesh
+            ref={fireflyRef}
+            args={[fireflyGeo, fireflyMat, FIREFLY_COUNT]}
           />
         </>
       )}

@@ -46,7 +46,10 @@ export interface ArenaFloatingIsle {
 export interface ArenaWorldLayout {
   trees: ArenaPropTransform[];
   pines: ArenaPropTransform[];
+  outerPines: ArenaPropTransform[];
   bushes: ArenaPropTransform[];
+  ferns: ArenaPropTransform[];
+  fallenLogs: ArenaPropTransform[];
   rocks: ArenaPropTransform[];
   grassTufts: ArenaPropTransform[];
   flowers: ArenaPropTransform[];
@@ -168,16 +171,27 @@ export function getArenaSurfaceColor(
     };
   }
 
-  // Meadow grass to mossy rim cliff rock
-  const rockSlope = smoothstep(0.32, 0.65, slope);
-  const n = Math.sin(x * 0.17 + 0.5) * Math.cos(z * 0.16 - 0.3) * 0.05;
-  const gR = 0.21 + n;
-  const gG = 0.53 + n * 1.1;
-  const gB = 0.24 + n * 0.5;
+  // Meadow grass to deep shaded forest floor & mossy rim rock
+  const rockSlope = smoothstep(0.34, 0.68, slope);
+  const forestDepth = smoothstep(16.5, 42.0, r);
+  const needlePatch = Math.sin(x * 0.22 + 0.7) * Math.cos(z * 0.21 - 0.4) * 0.5 + 0.5;
 
-  const rR = 0.34;
-  const rG = 0.36;
-  const rB = 0.41;
+  // Inner sunny glade -> rich deep woodland moss & humus
+  const gladeR = 0.17;
+  const gladeG = 0.40;
+  const gladeB = 0.19;
+
+  const deepR = 0.10 + needlePatch * 0.05;
+  const deepG = 0.24 + (1 - needlePatch) * 0.06;
+  const deepB = 0.11 + (1 - needlePatch) * 0.03;
+
+  const gR = gladeR * (1 - forestDepth) + deepR * forestDepth;
+  const gG = gladeG * (1 - forestDepth) + deepG * forestDepth;
+  const gB = gladeB * (1 - forestDepth) + deepB * forestDepth;
+
+  const rR = 0.28;
+  const rG = 0.31;
+  const rB = 0.35;
 
   return {
     color: [
@@ -195,7 +209,10 @@ export function generateArenaWorldLayout(): ArenaWorldLayout {
   const rand = seededRandom(42077);
   const trees: ArenaPropTransform[] = [];
   const pines: ArenaPropTransform[] = [];
+  const outerPines: ArenaPropTransform[] = [];
   const bushes: ArenaPropTransform[] = [];
+  const ferns: ArenaPropTransform[] = [];
+  const fallenLogs: ArenaPropTransform[] = [];
   const rocks: ArenaPropTransform[] = [];
   const grassTufts: ArenaPropTransform[] = [];
   const flowers: ArenaPropTransform[] = [];
@@ -290,58 +307,118 @@ export function generateArenaWorldLayout(): ArenaWorldLayout {
     });
   }
 
-  // 4. Stylized Trees (52 Canopy Trees + 38 Pines) & Crystal Clusters around clearing rim
+  // 4. Deep Thick Forest: 95 Broad-leaf Trees + 185 Towering Pines (r = 18.5..70.5m) + 140 Outer Ridge Pines
   const isClearSpot = (x: number, z: number, minPath: number): boolean => {
     const r = Math.hypot(x, z);
-    if (r < 19.5 || r > ARENA_RADIUS - 3) return false;
+    if (r < SANCTUARY_PLAZA_RADIUS + 5.0 || r > ARENA_RADIUS - 1.5) return false;
     if (getCardinalPathDistance(x, z) < minPath) return false;
     for (const p of ruinPillars) {
-      if (Math.hypot(x - p.x, z - p.z) < 3.2) return false;
+      if (Math.hypot(x - p.x, z - p.z) < 3.0) return false;
     }
     return true;
   };
 
-  for (let attempt = 0; attempt < 340 && trees.length + pines.length < 90; attempt++) {
+  for (let attempt = 0; attempt < 1600 && trees.length + pines.length < 280; attempt++) {
     const ang = rand() * Math.PI * 2;
-    const rad = 21 + Math.pow(rand(), 0.72) * 44;
+    const rad = 19.5 + Math.pow(rand(), 0.62) * 51.0;
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
-    if (!isClearSpot(x, z, 4.2)) continue;
-    const tooClose = [...trees, ...pines].some((o) => Math.hypot(x - o.x, z - o.z) < 4.4);
+    if (!isClearSpot(x, z, 4.1)) continue;
+
+    // Tighter spacing further into the woods so the canopy closes into a dense forest wall
+    const minSpacing = rad > 36 ? 2.55 : 3.35;
+    let tooClose = false;
+    for (let i = 0; i < trees.length; i++) {
+      if (Math.hypot(x - trees[i].x, z - trees[i].z) < minSpacing) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (!tooClose) {
+      for (let i = 0; i < pines.length; i++) {
+        if (Math.hypot(x - pines[i].x, z - pines[i].z) < minSpacing) {
+          tooClose = true;
+          break;
+        }
+      }
+    }
     if (tooClose) continue;
 
-    const item: ArenaPropTransform = {
+    const wantPine = rad > 38 ? rand() < 0.72 : rand() < 0.56;
+    if (wantPine && pines.length < 185) {
+      pines.push({
+        x,
+        y: getArenaGroundHeight(x, z),
+        z,
+        rotation: rand() * Math.PI * 2,
+        scale: 1.05 + rand() * 1.0,
+        variant: Math.floor(rand() * 3),
+        tint: [0.68 + rand() * 0.24, 0.84 + rand() * 0.24, 0.76 + rand() * 0.24],
+      });
+    } else if (trees.length < 95) {
+      trees.push({
+        x,
+        y: getArenaGroundHeight(x, z),
+        z,
+        rotation: rand() * Math.PI * 2,
+        scale: 1.0 + rand() * 0.75,
+        variant: Math.floor(rand() * 3),
+        tint: [0.74 + rand() * 0.26, 0.86 + rand() * 0.24, 0.72 + rand() * 0.22],
+      });
+    } else if (pines.length < 185) {
+      pines.push({
+        x,
+        y: getArenaGroundHeight(x, z),
+        z,
+        rotation: rand() * Math.PI * 2,
+        scale: 1.05 + rand() * 1.0,
+        variant: Math.floor(rand() * 3),
+        tint: [0.68 + rand() * 0.24, 0.84 + rand() * 0.24, 0.76 + rand() * 0.24],
+      });
+    }
+  }
+
+  // Outer backdrop ridge forest (140 tall silhouette pines framing the valley rim)
+  for (let attempt = 0; attempt < 520 && outerPines.length < 140; attempt++) {
+    const ang = rand() * Math.PI * 2;
+    const rad = ARENA_RADIUS - 1.0 + rand() * 25.0;
+    const x = Math.cos(ang) * rad;
+    const z = Math.sin(ang) * rad;
+    let tooClose = false;
+    for (let i = 0; i < outerPines.length; i++) {
+      if (Math.hypot(x - outerPines[i].x, z - outerPines[i].z) < 3.1) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+    outerPines.push({
       x,
       y: getArenaGroundHeight(x, z),
       z,
       rotation: rand() * Math.PI * 2,
-      scale: 0.85 + rand() * 0.65,
+      scale: 1.5 + rand() * 1.0,
       variant: Math.floor(rand() * 3),
-      tint: [0.85 + rand() * 0.25, 0.9 + rand() * 0.2, 0.82 + rand() * 0.25],
-    };
-    if (rad > 38 || rand() < 0.42) {
-      pines.push(item);
-    } else {
-      trees.push(item);
-    }
+      tint: [0.58 + rand() * 0.22, 0.78 + rand() * 0.22, 0.70 + rand() * 0.22],
+    });
   }
 
-  // 5. Stylized Faceted Boulders & Mossy Rocks (44) + Glowing Rim Crystal Shards (8)
-  for (let attempt = 0; attempt < 220 && rocks.length < 44; attempt++) {
+  // 5. Stylized Faceted Boulders & Mossy Rocks (64) + Glowing Rim Crystal Shards (8)
+  for (let attempt = 0; attempt < 340 && rocks.length < 64; attempt++) {
     const ang = rand() * Math.PI * 2;
-    const rad = 18.5 + rand() * 44;
+    const rad = 18.5 + rand() * 46;
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
     if (!isClearSpot(x, z, 3.6)) continue;
-    if (rocks.some((o) => Math.hypot(x - o.x, z - o.z) < 2.9)) continue;
+    if (rocks.some((o) => Math.hypot(x - o.x, z - o.z) < 2.6)) continue;
     rocks.push({
       x,
       y: getArenaGroundHeight(x, z) - 0.1,
       z,
       rotation: rand() * Math.PI * 2,
-      scale: 0.75 + rand() * 1.15,
+      scale: 0.75 + rand() * 1.25,
       variant: Math.floor(rand() * 3),
-      tint: [0.85 + rand() * 0.2, 0.88 + rand() * 0.2, 0.92 + rand() * 0.15],
+      tint: [0.75 + rand() * 0.2, 0.84 + rand() * 0.18, 0.82 + rand() * 0.16],
     });
   }
 
@@ -360,10 +437,10 @@ export function generateArenaWorldLayout(): ArenaWorldLayout {
     });
   }
 
-  // 6. Stylized Bushes (64), Swaying Grass Tufts (560), and Glowing Wildflowers (150)
-  for (let attempt = 0; attempt < 240 && bushes.length < 64; attempt++) {
+  // 6. Undergrowth: Bushes (130), Ferns (220), Fallen Logs (24), Swaying Grass (900), Flowers (160)
+  for (let attempt = 0; attempt < 460 && bushes.length < 130; attempt++) {
     const ang = rand() * Math.PI * 2;
-    const rad = 16.5 + rand() * 40;
+    const rad = 16.5 + rand() * 45;
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
     if (getCardinalPathDistance(x, z) < 3.1) continue;
@@ -372,15 +449,50 @@ export function generateArenaWorldLayout(): ArenaWorldLayout {
       y: getArenaGroundHeight(x, z),
       z,
       rotation: rand() * Math.PI * 2,
-      scale: 0.7 + rand() * 0.7,
+      scale: 0.72 + rand() * 0.82,
       variant: Math.floor(rand() * 2),
-      tint: [0.8 + rand() * 0.35, 0.88 + rand() * 0.25, 0.8 + rand() * 0.3],
+      tint: [0.72 + rand() * 0.28, 0.84 + rand() * 0.24, 0.74 + rand() * 0.24],
     });
   }
 
-  for (let i = 0; i < 650 && grassTufts.length < 560; i++) {
+  for (let attempt = 0; attempt < 520 && ferns.length < 220; attempt++) {
     const ang = rand() * Math.PI * 2;
-    const rad = 14.5 + Math.pow(rand(), 0.78) * 44;
+    const rad = 16.0 + rand() * 42;
+    const x = Math.cos(ang) * rad;
+    const z = Math.sin(ang) * rad;
+    if (getCardinalPathDistance(x, z) < 2.9) continue;
+    ferns.push({
+      x,
+      y: getArenaGroundHeight(x, z),
+      z,
+      rotation: rand() * Math.PI * 2,
+      scale: 0.78 + rand() * 0.75,
+      variant: Math.floor(rand() * 3),
+      tint: [0.74 + rand() * 0.24, 0.88 + rand() * 0.22, 0.72 + rand() * 0.2],
+    });
+  }
+
+  for (let attempt = 0; attempt < 180 && fallenLogs.length < 24; attempt++) {
+    const ang = rand() * Math.PI * 2;
+    const rad = 20.5 + rand() * 31;
+    const x = Math.cos(ang) * rad;
+    const z = Math.sin(ang) * rad;
+    if (!isClearSpot(x, z, 4.5)) continue;
+    if (fallenLogs.some((o) => Math.hypot(x - o.x, z - o.z) < 5.5)) continue;
+    fallenLogs.push({
+      x,
+      y: getArenaGroundHeight(x, z) + 0.16,
+      z,
+      rotation: rand() * Math.PI * 2,
+      scale: 0.85 + rand() * 0.45,
+      variant: 0,
+      tint: [0.82 + rand() * 0.18, 0.84 + rand() * 0.18, 0.78 + rand() * 0.16],
+    });
+  }
+
+  for (let i = 0; i < 1100 && grassTufts.length < 900; i++) {
+    const ang = rand() * Math.PI * 2;
+    const rad = 14.5 + Math.pow(rand(), 0.78) * 46;
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
     if (getCardinalPathDistance(x, z) < 2.7) continue;
@@ -389,15 +501,15 @@ export function generateArenaWorldLayout(): ArenaWorldLayout {
       y: getArenaGroundHeight(x, z),
       z,
       rotation: rand() * Math.PI * 2,
-      scale: 0.72 + rand() * 0.75,
+      scale: 0.72 + rand() * 0.78,
       variant: Math.floor(rand() * 3),
-      tint: [0.85 + rand() * 0.25, 0.9 + rand() * 0.2, 0.75 + rand() * 0.25],
+      tint: [0.75 + rand() * 0.25, 0.88 + rand() * 0.22, 0.72 + rand() * 0.22],
     });
   }
 
-  for (let i = 0; i < 200 && flowers.length < 150; i++) {
+  for (let i = 0; i < 240 && flowers.length < 160; i++) {
     const ang = rand() * Math.PI * 2;
-    const rad = 15.2 + rand() * 36;
+    const rad = 15.2 + rand() * 34;
     const x = Math.cos(ang) * rad;
     const z = Math.sin(ang) * rad;
     if (getCardinalPathDistance(x, z) < 2.8) continue;
@@ -437,7 +549,10 @@ export function generateArenaWorldLayout(): ArenaWorldLayout {
   return {
     trees,
     pines,
+    outerPines,
     bushes,
+    ferns,
+    fallenLogs,
     rocks,
     grassTufts,
     flowers,
@@ -493,8 +608,16 @@ function getArenaCollisionGrid(): Map<number, ArenaCylinderCollider[]> {
     }
   };
 
-  for (const t of layout.trees) add(t.x, t.y - 0.1, t.z, 5.5 * t.scale, 0.44 * t.scale);
-  for (const p of layout.pines) add(p.x, p.y - 0.1, p.z, 6.2 * p.scale, 0.42 * p.scale);
+  for (const t of layout.trees) {
+    if (Math.hypot(t.x, t.z) <= ARENA_PLAYABLE_RADIUS + 5) {
+      add(t.x, t.y - 0.1, t.z, 6.2 * t.scale, 0.44 * t.scale);
+    }
+  }
+  for (const p of layout.pines) {
+    if (Math.hypot(p.x, p.z) <= ARENA_PLAYABLE_RADIUS + 5) {
+      add(p.x, p.y - 0.1, p.z, 7.0 * p.scale, 0.42 * p.scale);
+    }
+  }
   for (const r of layout.rocks) add(r.x, r.y - 0.1, r.z, 1.5 * r.scale, 0.92 * r.scale);
   for (const c of layout.ruinPillars) add(c.x, c.y - 0.1, c.z, 4.4 * c.scale, 0.56 * c.scale);
   for (const g of layout.gatePillars) add(g.x, g.y - 0.1, g.z, 5.5, 0.58);

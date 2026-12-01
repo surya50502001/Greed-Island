@@ -30,11 +30,11 @@ export function WorldAtmosphere({
   const ambientRef = useRef<THREE.AmbientLight>(null);
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const atomicBlendRef = useRef(0);
-  const dayFogCol = useMemo(() => new THREE.Color('#c4e2f6'), []);
+  const dayFogCol = useMemo(() => new THREE.Color('#9ec4bd'), []);
   const atomicFogCol = useMemo(() => new THREE.Color('#1d1438'), []);
-  const dayAmbCol = useMemo(() => new THREE.Color('#d8e6ff'), []);
+  const dayAmbCol = useMemo(() => new THREE.Color('#cfe4dc'), []);
   const atomicAmbCol = useMemo(() => new THREE.Color('#7c5cff'), []);
-  const daySunCol = useMemo(() => new THREE.Color('#ffe5be'), []);
+  const daySunCol = useMemo(() => new THREE.Color('#ffdfa8'), []);
   const atomicSunCol = useMemo(() => new THREE.Color('#93c5fd'), []);
 
   const isMobileGpu =
@@ -177,7 +177,7 @@ export function WorldAtmosphere({
 
     if (fogRef.current) {
       fogRef.current.color.copy(dayFogCol).lerp(atomicFogCol, Math.min(1, b + shockPulse * 0.25));
-      fogRef.current.density = THREE.MathUtils.lerp(0.00046, 0.00058, b) + shockPulse * 0.00018;
+      fogRef.current.density = THREE.MathUtils.lerp(0.0048, 0.0056, b) + shockPulse * 0.0008;
     }
     if (ambientRef.current) {
       ambientRef.current.color.copy(dayAmbCol).lerp(atomicAmbCol, b);
@@ -213,21 +213,21 @@ export function WorldAtmosphere({
 
   return (
     <>
-      <fogExp2 ref={fogRef} attach="fog" args={['#c4e2f6', 0.00046]} />
+      <fogExp2 ref={fogRef} attach="fog" args={['#9ec4bd', 0.0048]} />
 
       <mesh ref={skyMeshRef} material={skyMaterial} frustumCulled={false}>
         <sphereGeometry args={[3600, 36, 22]} />
       </mesh>
 
-      <ambientLight ref={ambientRef} intensity={0.14} color="#d8e6ff" />
-      <hemisphereLight ref={hemiRef} args={['#9fd5ff', '#4b6e42', 0.62]} />
-      <directionalLight position={[-75, 34, 52]} color="#a6d4ff" intensity={0.34} />
+      <ambientLight ref={ambientRef} intensity={0.14} color="#cfe4dc" />
+      <hemisphereLight ref={hemiRef} args={['#a4d6e8', '#2e5438', 0.62]} />
+      <directionalLight position={[-75, 34, 52]} color="#9cd0e8" intensity={0.34} />
 
       <directionalLight
         ref={sunLightRef}
         castShadow
         position={[SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z]}
-        color="#ffe5be"
+        color="#ffdfa8"
         intensity={2.35}
         shadow-bias={-0.00025}
         shadow-normalBias={0.025}
