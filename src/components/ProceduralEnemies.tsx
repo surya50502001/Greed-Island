@@ -24,6 +24,14 @@ interface ProceduralEnemiesProps {
   isPlayerDead: boolean;
   keepClearRadius?: number;
   waveResetNonce?: number;
+  getGroundHeightFn?: (x: number, z: number) => number;
+  resolveCollisionFn?: (
+    pos: { x: number; y: number; z: number },
+    vel?: { x: number; z: number },
+    actorRadius?: number,
+    actorHeight?: number
+  ) => boolean;
+  maxRadius?: number;
   onPlayerHit?: (damage: number, enemyId: string) => void;
   onWaveStatusChange?: (status: ArenaWaveStatus) => void;
   onWaveCleared?: (completedWave: number, bonusScore: number) => void;
@@ -213,6 +221,9 @@ export function ProceduralEnemies({
   isPlayerDead,
   keepClearRadius = 1.75,
   waveResetNonce = 0,
+  getGroundHeightFn = getArenaGroundHeight,
+  resolveCollisionFn = resolveArenaCollision,
+  maxRadius = ARENA_PLAYABLE_RADIUS,
   onPlayerHit,
   onWaveStatusChange,
   onWaveCleared,
@@ -247,7 +258,7 @@ export function ProceduralEnemies({
     if (waveResetNonce === lastResetNonceRef.current) return;
     lastResetNonceRef.current = waveResetNonce;
     const waveNum = waveStateRef.current.wave;
-    const spawned = spawnArenaWaveEnemies(waveNum, getArenaGroundHeight);
+    const spawned = spawnArenaWaveEnemies(waveNum, getGroundHeightFn);
     enemiesRef.current.splice(0, enemiesRef.current.length, ...spawned);
     const m = new Map<string, boolean>();
     for (const e of spawned) m.set(e.id, e.alive);
@@ -257,7 +268,7 @@ export function ProceduralEnemies({
     waveStateRef.current.clearingCountdown = 0;
     setWaveRenderKey((k) => k + 1);
     onWaveStatusChange?.({ ...waveStateRef.current });
-  }, [waveResetNonce, enemiesRef, onWaveStatusChange]);
+  }, [waveResetNonce, enemiesRef, onWaveStatusChange, getGroundHeightFn]);
 
   const targetRef = useRef<EnemyTarget[]>([
     {
@@ -289,7 +300,7 @@ export function ProceduralEnemies({
         enemy.respawnTimer = 999999;
       }
 
-      const hitEvent = stepEnemyAI(enemy, targetRef.current, dt, getArenaGroundHeight);
+      const hitEvent = stepEnemyAI(enemy, targetRef.current, dt, getGroundHeightFn);
 
       if (enemy.alive) {
         aliveCount++;
@@ -305,20 +316,20 @@ export function ProceduralEnemies({
           enemy.position.x = playerPos.x + nx * effectiveKeepClear;
           enemy.position.z = playerPos.z + nz * effectiveKeepClear;
         }
-        resolveArenaCollision(
+        resolveCollisionFn(
           enemy.position,
           undefined,
           isBoss ? 1.65 : 0.62,
           isBoss ? 6.0 : 1.25
         );
         const r = Math.hypot(enemy.position.x, enemy.position.z);
-        const maxR = isBoss ? ARENA_PLAYABLE_RADIUS - 4 : ARENA_PLAYABLE_RADIUS - 2;
+        const maxR = isBoss ? maxRadius - 4 : maxRadius - 2;
         if (r > maxR) {
           const ratio = maxR / r;
           enemy.position.x *= ratio;
           enemy.position.z *= ratio;
         }
-        enemy.position.y = getArenaGroundHeight(enemy.position.x, enemy.position.z);
+        enemy.position.y = getGroundHeightFn(enemy.position.x, enemy.position.z);
       }
 
       const prevAlive = alivePrevMapRef.current.get(enemy.id);
@@ -400,7 +411,7 @@ export function ProceduralEnemies({
         }
         if (ws.clearingCountdown === 0) {
           ws.wave += 1;
-          const nextEnemies = spawnArenaWaveEnemies(ws.wave, getArenaGroundHeight);
+          const nextEnemies = spawnArenaWaveEnemies(ws.wave, getGroundHeightFn);
           enemiesRef.current.splice(0, enemiesRef.current.length, ...nextEnemies);
           alivePrevMapRef.current.clear();
           for (const ne of nextEnemies) alivePrevMapRef.current.set(ne.id, ne.alive);

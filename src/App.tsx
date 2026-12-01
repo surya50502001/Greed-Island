@@ -34,9 +34,13 @@ import {
 } from './core/combatStyles';
 import { usePlayerDeckStore } from './core/playerDeckStore';
 import { getTerrainHeight } from './world/terrain';
-import { getArenaGroundHeight } from './world/proceduralArena';
-import { ARENA_WORLD_PHYSICS } from './systems/worldPhysics';
-import { ProceduralArenaWorld } from './components/ProceduralArenaWorld';
+import {
+  PHOTOREAL_WORLD_HALF_EXTENT,
+  getPhotorealGroundHeight,
+  resolvePhotorealCollision,
+} from './world/photorealWorld';
+import { PHOTOREAL_WORLD_PHYSICS } from './systems/worldPhysics';
+import { PhotorealProceduralWorld } from './components/PhotorealProceduralWorld';
 import { EnemyEntity } from './components/Enemies';
 import { ProceduralEnemies } from './components/ProceduralEnemies';
 import {
@@ -284,11 +288,11 @@ export function App() {
 
 
   const playerPosRef = useRef<THREE.Vector3>(
-    new THREE.Vector3(0, getArenaGroundHeight(0, 0), 0)
+    new THREE.Vector3(0, getPhotorealGroundHeight(0, 0), 0)
   );
   const playerYawRef = useRef<number>(0);
   const enemiesRef = useRef<EnemyEntity[]>(
-    spawnArenaWaveEnemies(1, getArenaGroundHeight)
+    spawnArenaWaveEnemies(1, getPhotorealGroundHeight)
   );
   const [waveStatus, setWaveStatus] = useState<ArenaWaveStatus>({
     wave: 1,
@@ -1302,7 +1306,7 @@ export function App() {
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.0,
         }}
-        camera={{ fov: 60, near: 0.1, far: 4800, position: [0, 6, 10] }}
+        camera={{ fov: 60, near: 0.15, far: 16000, position: [0, 31, -8] }}
         onContextMenu={(e) => e.preventDefault()}
       >
         <WorldAtmosphere
@@ -1346,7 +1350,10 @@ export function App() {
 
         <SceneErrorBoundary label="World">
           <Suspense fallback={null}>
-            <ProceduralArenaWorld reducedEffects={reducedEffects} />
+            <PhotorealProceduralWorld
+              playerPosRef={playerPosRef}
+              reducedEffects={reducedEffects}
+            />
           </Suspense>
         </SceneErrorBoundary>
 
@@ -1359,6 +1366,9 @@ export function App() {
             isPlayerDead={isDead}
             keepClearRadius={isAtomicCinematicLocked ? 4.2 : 1.75}
             waveResetNonce={waveResetNonce}
+            getGroundHeightFn={getPhotorealGroundHeight}
+            resolveCollisionFn={resolvePhotorealCollision}
+            maxRadius={PHOTOREAL_WORLD_HALF_EXTENT}
             onPlayerHit={handlePlayerHit}
             onWaveStatusChange={setWaveStatus}
             onWaveCleared={handleWaveCleared}
@@ -1372,7 +1382,7 @@ export function App() {
           shieldActive={shieldHp > 0 || ironResolveTimer > 0}
           windstepActive={windstepTimer > 0}
           reducedEffects={reducedEffects}
-          getGroundHeightFn={getArenaGroundHeight}
+          getGroundHeightFn={getPhotorealGroundHeight}
           onDamageNumber={handleDamageNumber}
           onHitBossAt={handleSpellBossCheck}
         />
@@ -1422,7 +1432,7 @@ export function App() {
                   atomicCancelNonce={atomicCancelNonce}
                   onAtomicStateChange={handleAtomicStateChange}
                   reducedEffects={reducedEffects}
-                  worldPhysics={ARENA_WORLD_PHYSICS}
+                  worldPhysics={PHOTOREAL_WORLD_PHYSICS}
                   isCardCastingLocked={isAtomicCinematicLocked}
                   initialSpawn={mpLocalSpawn}
                   characterName={isMultiplayerActive ? mpCharacterName : null}
@@ -1480,7 +1490,7 @@ export function App() {
                 atomicCancelNonce={atomicCancelNonce}
                 onAtomicStateChange={handleAtomicStateChange}
                 reducedEffects={reducedEffects}
-                worldPhysics={ARENA_WORLD_PHYSICS}
+                worldPhysics={PHOTOREAL_WORLD_PHYSICS}
                 isCardCastingLocked={isAtomicCinematicLocked}
                 initialSpawn={mpLocalSpawn}
                 characterName={isMultiplayerActive ? mpCharacterName : null}

@@ -10,14 +10,15 @@ interface WorldAtmosphereProps {
   atomicIntensity?: number;
 }
 
-const SUN_OFFSET = new THREE.Vector3(95, 62, -55);
+const SUN_OFFSET = new THREE.Vector3(120, 92, -78);
 const SUN_DIR = SUN_OFFSET.clone().normalize();
-const DESKTOP_SHADOW_HALF = 68;
-const MOBILE_SHADOW_HALF = 52;
+const DESKTOP_SHADOW_HALF = 76;
+const MOBILE_SHADOW_HALF = 56;
 
 /**
- * Semi-realistic anime fantasy sky dome (Ghibli azure zenith, cumulus cloud bands, warm Mie sun glow),
- * atmospheric horizon fog, cool-vs-warm painterly key/rim lighting, and adaptive texel-snapped sun shadows.
+ * Photoreal Rayleigh + Mie procedural daylight sky dome (deep cobalt zenith,
+ * volumetric-feel 3D-lit sunlit cumulus clouds, crisp alpine aerial perspective haze),
+ * texel-snapped sun shadows, and seamless eclipse transition during "I Am Atomic".
  */
 export function WorldAtmosphere({
   playerPosRef,
@@ -30,11 +31,11 @@ export function WorldAtmosphere({
   const ambientRef = useRef<THREE.AmbientLight>(null);
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const atomicBlendRef = useRef(0);
-  const dayFogCol = useMemo(() => new THREE.Color('#9ec4bd'), []);
+  const dayFogCol = useMemo(() => new THREE.Color('#9ec5e6'), []);
   const atomicFogCol = useMemo(() => new THREE.Color('#1d1438'), []);
-  const dayAmbCol = useMemo(() => new THREE.Color('#cfe4dc'), []);
+  const dayAmbCol = useMemo(() => new THREE.Color('#d2e6f5'), []);
   const atomicAmbCol = useMemo(() => new THREE.Color('#7c5cff'), []);
-  const daySunCol = useMemo(() => new THREE.Color('#ffdfa8'), []);
+  const daySunCol = useMemo(() => new THREE.Color('#fff1d4'), []);
   const atomicSunCol = useMemo(() => new THREE.Color('#93c5fd'), []);
 
   const isMobileGpu =
@@ -102,35 +103,50 @@ export function WorldAtmosphere({
           vec3 dir = normalize(vDir);
           float h = clamp(dir.y, 0.0, 1.0);
 
-          vec3 zenith = mix(vec3(0.15, 0.44, 0.86), vec3(0.025, 0.02, 0.11), uAtomicBlend);
-          vec3 midSky = mix(vec3(0.42, 0.74, 0.96), vec3(0.08, 0.055, 0.24), uAtomicBlend);
-          vec3 horizon = mix(vec3(0.86, 0.92, 0.97), vec3(0.20, 0.12, 0.44), uAtomicBlend);
+          // Crisp photoreal Rayleigh daylight sky (cobalt zenith -> cerulean mid -> sunlit pale alpine horizon)
+          vec3 zenith = mix(vec3(0.095, 0.31, 0.72), vec3(0.025, 0.02, 0.11), uAtomicBlend);
+          vec3 midSky = mix(vec3(0.32, 0.61, 0.90), vec3(0.08, 0.055, 0.24), uAtomicBlend);
+          vec3 horizon = mix(vec3(0.76, 0.87, 0.96), vec3(0.20, 0.12, 0.44), uAtomicBlend);
 
-          vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.28, h));
-          col = mix(col, zenith, smoothstep(0.26, 0.88, h));
+          vec3 col = mix(horizon, midSky, smoothstep(0.0, 0.24, h));
+          col = mix(col, zenith, smoothstep(0.22, 0.86, h));
 
-          // Warm golden-sun Mie horizon scatter (shifts to violet-cyan eclipse glow during Atomic Domain)
-          float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-          vec3 sunHaloCol = mix(vec3(1.0, 0.86, 0.62), vec3(0.45, 0.35, 1.0), uAtomicBlend);
-          vec3 sunCoreCol = mix(vec3(1.0, 0.95, 0.84), vec3(0.4, 0.85, 1.0), uAtomicBlend);
-          col += sunHaloCol * pow(sunDot, 7.0) * 0.22 * (1.0 - h * 0.6);
-          col += sunCoreCol * smoothstep(0.9945, 0.9993, sunDot) * 0.68;
+          // Warm golden-sun Mie scatter (shifts to violet-cyan eclipse glow during Atomic Domain)
+          vec3 sunDirN = normalize(uSunDir);
+          float sunDot = max(dot(dir, sunDirN), 0.0);
+          vec3 sunHaloCol = mix(vec3(1.0, 0.90, 0.72), vec3(0.45, 0.35, 1.0), uAtomicBlend);
+          vec3 sunCoreCol = mix(vec3(1.0, 0.97, 0.88), vec3(0.4, 0.85, 1.0), uAtomicBlend);
+          col += sunHaloCol * pow(sunDot, 6.0) * 0.26 * (1.0 - h * 0.55);
+          col += sunCoreCol * smoothstep(0.995, 0.9994, sunDot) * 0.85;
 
-          // Drifting sunlit cumulus cloud bands above horizon
-          if (dir.y > 0.03) {
-            vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.65 + vec2(uTime * 0.008, uTime * 0.004);
-            float n = fbm(cloudUv);
-            float cloudMask = smoothstep(0.48, 0.74, n) * smoothstep(0.03, 0.24, dir.y);
-            vec3 cloudDay = mix(vec3(0.91, 0.95, 0.99), vec3(1.0, 0.98, 0.93), pow(sunDot, 2.0));
-            vec3 cloudAtomic = mix(vec3(0.14, 0.10, 0.32), vec3(0.45, 0.30, 0.78), pow(sunDot, 2.0));
-            vec3 cloudLit = mix(cloudDay, cloudAtomic, uAtomicBlend);
-            col = mix(col, cloudLit, cloudMask * 0.8);
+          // Photoreal scattered 3D-lit cumulus clouds (sunlit bright crowns + shadowed cool blue bases)
+          if (dir.y > 0.015) {
+            vec2 cloudUv = dir.xz / (dir.y + 0.16) * 1.45 + vec2(uTime * 0.006, uTime * 0.003);
+            vec2 warp = vec2(fbm(cloudUv * 0.65 + 4.1), fbm(cloudUv * 0.65 - 2.7)) * 0.35;
+            float baseC = fbm(cloudUv + warp);
+            float detailC = fbm(cloudUv * 2.4 + warp * 1.4 - vec2(uTime * 0.005, 0.0));
+            float density = smoothstep(0.44, 0.74, baseC * 0.76 + detailC * 0.24);
+
+            // Directional self-shadow offset toward the sun for realistic sunlit puffs vs cool cloud bottoms
+            vec2 sunStep = sunDirN.xz / max(sunDirN.y + 0.35, 0.35) * 0.18;
+            float litSample = fbm(cloudUv + warp + sunStep);
+            float cloudLitFactor = clamp(0.45 + (baseC - litSample) * 2.4 + pow(sunDot, 2.5) * 0.35, 0.0, 1.0);
+
+            vec3 cloudBrightDay = vec3(0.99, 0.985, 0.96);
+            vec3 cloudShadowDay = vec3(0.56, 0.68, 0.82);
+            vec3 cloudDay = mix(cloudShadowDay, cloudBrightDay, cloudLitFactor);
+
+            vec3 cloudAtomic = mix(vec3(0.14, 0.10, 0.32), vec3(0.45, 0.30, 0.78), cloudLitFactor);
+            vec3 cloudCol = mix(cloudDay, cloudAtomic, uAtomicBlend);
+
+            float horizonFade = smoothstep(0.015, 0.16, dir.y);
+            col = mix(col, cloudCol, density * horizonFade * 0.88);
           }
 
-          // Blend slightly below horizon into ocean haze color
+          // Smooth alpine mist haze below horizon
           if (dir.y < 0.0) {
-            vec3 oceanHaze = mix(vec3(0.70, 0.84, 0.94), vec3(0.12, 0.09, 0.26), uAtomicBlend);
-            col = mix(horizon, oceanHaze, clamp(-dir.y * 4.0, 0.0, 1.0));
+            vec3 lowerHaze = mix(vec3(0.56, 0.72, 0.88), vec3(0.12, 0.09, 0.26), uAtomicBlend);
+            col = mix(horizon, lowerHaze, clamp(-dir.y * 4.0, 0.0, 1.0));
           }
 
           // Reactive Atomic detonation atmospheric shock crest across dome & horizon (zero whiteout)
@@ -177,14 +193,14 @@ export function WorldAtmosphere({
 
     if (fogRef.current) {
       fogRef.current.color.copy(dayFogCol).lerp(atomicFogCol, Math.min(1, b + shockPulse * 0.25));
-      fogRef.current.density = THREE.MathUtils.lerp(0.0048, 0.0056, b) + shockPulse * 0.0008;
+      fogRef.current.density = THREE.MathUtils.lerp(0.00022, 0.0018, b) + shockPulse * 0.00035;
     }
     if (ambientRef.current) {
       ambientRef.current.color.copy(dayAmbCol).lerp(atomicAmbCol, b);
-      ambientRef.current.intensity = THREE.MathUtils.lerp(0.14, 0.28, b) + shockPulse * 0.14 - chargeTension * 0.04;
+      ambientRef.current.intensity = THREE.MathUtils.lerp(0.22, 0.32, b) + shockPulse * 0.14 - chargeTension * 0.04;
     }
     if (hemiRef.current) {
-      hemiRef.current.intensity = THREE.MathUtils.lerp(0.62, 0.42, b) + shockPulse * 0.28;
+      hemiRef.current.intensity = THREE.MathUtils.lerp(0.72, 0.45, b) + shockPulse * 0.28;
     }
 
     if (skyMeshRef.current) {
@@ -194,7 +210,7 @@ export function WorldAtmosphere({
     const sun = sunLightRef.current;
     if (sun) {
       sun.color.copy(daySunCol).lerp(atomicSunCol, Math.min(1, b + shockPulse * 0.65));
-      sun.intensity = THREE.MathUtils.lerp(2.35, 1.25, b) * (1 - chargeTension * 0.22) + shockPulse * 2.85;
+      sun.intensity = THREE.MathUtils.lerp(2.65, 1.35, b) * (1 - chargeTension * 0.22) + shockPulse * 2.85;
       // Snap shadow camera target to texel grid around player to eliminate shadow shimmer;
       // swing key-light angle during detonation shockwave so real shadows sweep across terrain.
       const px = Math.round(playerPosRef.current.x / shadowTexel) * shadowTexel;
@@ -213,29 +229,29 @@ export function WorldAtmosphere({
 
   return (
     <>
-      <fogExp2 ref={fogRef} attach="fog" args={['#9ec4bd', 0.0048]} />
+      <fogExp2 ref={fogRef} attach="fog" args={['#9ec5e6', 0.00022]} />
 
       <mesh ref={skyMeshRef} material={skyMaterial} frustumCulled={false}>
-        <sphereGeometry args={[3600, 36, 22]} />
+        <sphereGeometry args={[12500, 40, 24]} />
       </mesh>
 
-      <ambientLight ref={ambientRef} intensity={0.14} color="#cfe4dc" />
-      <hemisphereLight ref={hemiRef} args={['#a4d6e8', '#2e5438', 0.62]} />
-      <directionalLight position={[-75, 34, 52]} color="#9cd0e8" intensity={0.34} />
+      <ambientLight ref={ambientRef} intensity={0.22} color="#d2e6f5" />
+      <hemisphereLight ref={hemiRef} args={['#9fd4f8', '#2e4a22', 0.72]} />
+      <directionalLight position={[-95, 42, 68]} color="#a2d2f4" intensity={0.42} />
 
       <directionalLight
         ref={sunLightRef}
         castShadow
         position={[SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z]}
-        color="#ffdfa8"
-        intensity={2.35}
+        color="#fff1d4"
+        intensity={2.65}
         shadow-bias={-0.00025}
         shadow-normalBias={0.025}
         shadow-radius={2}
         shadow-mapSize-width={shadowMapSize}
         shadow-mapSize-height={shadowMapSize}
         shadow-camera-near={10}
-        shadow-camera-far={300}
+        shadow-camera-far={380}
         shadow-camera-left={-shadowHalf}
         shadow-camera-right={shadowHalf}
         shadow-camera-top={shadowHalf}
