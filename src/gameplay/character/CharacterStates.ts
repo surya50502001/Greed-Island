@@ -15,11 +15,14 @@ export type CharacterLocomotionState =
   | 'Fall'
   | 'Land'
   | 'CombatIdle'
+  | 'CombatRun'
   | 'Attack'
   | 'Attack1'
   | 'Attack2'
   | 'Attack3'
   | 'Attack4'
+  | 'Attack5'
+  | 'Attack6'
   | 'FlashDash'
   | 'FlashSlashH'
   | 'FlashDiag'
@@ -64,15 +67,18 @@ export const STATE_CLIP_CANDIDATES: Record<CharacterLocomotionState, string[]> =
   Fall: ['Fall', 'Falling', 'InAir'],
   Land: ['Land', 'Landing'],
   CombatIdle: ['CombatIdle', 'SwordIdle'],
+  CombatRun: ['CombatRun', 'Run', 'Jog', 'Walk'],
   Attack: ['Attack', 'Attack1', 'SwordSlash', 'Slash'],
   Attack1: ['Attack1', 'Attack', 'SwordSlash', 'Slash'],
-  Attack2: ['Attack2', 'Attack', 'SwordSlash', 'Slash'],
-  Attack3: ['Attack3', 'Attack', 'SwordSlash', 'Slash'],
+  Attack2: ['Attack2', 'Attack1', 'Attack', 'SwordSlash', 'Slash'],
+  Attack3: ['Attack3', 'Attack1', 'Attack', 'SwordSlash', 'Slash'],
   Attack4: ['Attack4', 'Attack3', 'Attack', 'SwordSlash', 'Slash'],
-  FlashDash: ['FlashDash', 'Dodge', 'Run'],
+  Attack5: ['Attack5', 'Attack3', 'Attack1', 'Attack', 'SwordSlash'],
+  Attack6: ['Attack6', 'Attack4', 'Attack3', 'Attack', 'SwordSlash'],
+  FlashDash: ['FlashDash', 'CombatRun', 'Dodge', 'Run'],
   FlashSlashH: ['FlashSlashH', 'Attack1', 'Attack', 'SwordSlash'],
   FlashDiag: ['FlashDiag', 'Attack2', 'Attack', 'SwordSlash'],
-  FlashThrust: ['FlashThrust', 'Attack4', 'Attack3', 'SwordSlash'],
+  FlashThrust: ['FlashThrust', 'Attack5', 'Attack4', 'Attack3', 'SwordSlash'],
   AtomicSign: ['AtomicSign', 'CombatIdle', 'Idle'],
   AtomicRelease: ['AtomicRelease', 'Attack1', 'CombatIdle'],
   Block: ['Block', 'SwordBlock', 'Guard'],
@@ -97,6 +103,8 @@ const ONE_SHOT_STATES = new Set<CharacterLocomotionState>([
   'Attack2',
   'Attack3',
   'Attack4',
+  'Attack5',
+  'Attack6',
   'FlashDash',
   'FlashSlashH',
   'FlashDiag',

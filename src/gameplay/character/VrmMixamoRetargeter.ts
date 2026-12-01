@@ -22,6 +22,15 @@ const CLIP_NAME_MAP: Record<string, string> = {
   sword_block: 'Block',
   attack: 'Attack',
   attack1: 'Attack1',
+  // Mixamo 6-hit sword combat pack (`public/models/sword_combat_pack.glb`)
+  combo_1: 'Attack1',
+  combo_2: 'Attack2',
+  combo_3: 'Attack3',
+  combo_4: 'Attack4',
+  combo_5: 'Attack5',
+  combo_6: 'Attack6',
+  combat_idle: 'CombatIdle',
+  combat_run: 'CombatRun',
   // Flash Assault mocap override hooks
   flash_dash: 'FlashDash',
   flashdash: 'FlashDash',
@@ -41,6 +50,11 @@ const COMBAT_WEIGHT_SHIFT_CLIPS = new Set<string>([
   'CombatIdle',
   'Attack',
   'Attack1',
+  'Attack2',
+  'Attack3',
+  'Attack4',
+  'Attack5',
+  'Attack6',
   'Block',
 ]);
 

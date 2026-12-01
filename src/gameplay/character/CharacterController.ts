@@ -234,11 +234,12 @@ export class CharacterController {
 
     this.pendingAssistTarget = meleeAssistTarget ?? null;
 
-    // Buffer a follow-up slash during late active/recovery window
+    // Buffer the next hit in the 6-hit auto-combo chain during active/recovery window
     if (this.attackTimer > 0) {
       const progress = 1 - this.attackTimer / Math.max(0.001, this.attackDuration);
-      const spec = COMBO_SPECS[1];
-      if (progress >= spec.bufferStart) {
+      const activeStep = (this.comboStep >= 1 && this.comboStep <= 6 ? this.comboStep : 1) as ActiveComboStep;
+      const spec = COMBO_SPECS[activeStep];
+      if (progress >= spec.bufferStart && this.comboStep < 6) {
         this.attackQueued = true;
       }
       return false;
@@ -246,35 +247,90 @@ export class CharacterController {
 
     if (this.attackCooldown > 0) return false;
 
-    this.startNextComboHit();
+    // Contextual openers: Mid-Air Jump Slam (Combo 6) or Sprint Dash Cleave (Combo 3)
+    let forcedStep: ActiveComboStep | undefined;
+    if (!this.grounded && !this.prevIsFlying) {
+      forcedStep = 6;
+    } else if (this.comboStep === 0 && input.sprint && Math.hypot(this.velocity.x, this.velocity.z) > 5.2) {
+      forcedStep = 3;
+    }
+
+    this.startNextComboHit(forcedStep);
     return true;
   }
 
-  private startNextComboHit(): void {
-    // Temporarily lock basic melee to single polished horizontal slash (Hit 1)
-    const nextStep: ActiveComboStep = 1;
+  /**
+   * Extra-button Heavy / Branching Finisher (bound to R / quick Right-Click):
+   * - Chains into 360° Tempest Whirlwind (Combo 4) from neutral/early combo
+   * - Chains into Astral Leap Breaker (Combo 6) from mid-combo (>= 3) or mid-air
+   */
+  public triggerHeavyAttack(
+    hasWeapon: boolean,
+    isGrimoireOpen: boolean,
+    meleeAssistTarget?: { x: number; z: number } | null,
+    isCardCastingLocked = false
+  ): boolean {
+    if (
+      this.isDead ||
+      !hasWeapon ||
+      isGrimoireOpen ||
+      this.prevIsFlying ||
+      this.flashStage > 0 ||
+      isCardCastingLocked
+    ) {
+      return false;
+    }
+    const input = this.readInputs(isGrimoireOpen);
+    if (this.hitReactionTimer > 0 || this.dodgeTimer > 0 || this.pendingJump || input.block) {
+      return false;
+    }
+    if (this.attackCooldown > 0 && this.attackTimer <= 0) return false;
+
+    this.pendingAssistTarget = meleeAssistTarget ?? null;
+    const heavyStep: ActiveComboStep =
+      !this.grounded || this.comboStep >= 3 ? 6 : 4;
+    this.startNextComboHit(heavyStep);
+    return true;
+  }
+
+  private startNextComboHit(forcedStep?: ActiveComboStep): void {
+    const nextStep: ActiveComboStep =
+      forcedStep ??
+      (this.comboStep >= 1 && this.comboStep < 6
+        ? ((this.comboStep + 1) as ActiveComboStep)
+        : 1);
     const spec = COMBO_SPECS[nextStep];
     this.comboStep = nextStep;
     this.attackDuration = spec.duration;
     this.attackTimer = spec.duration;
     this.attackCooldown = spec.cooldown;
-    this.comboWindowTimer = 0;
+    this.comboWindowTimer = spec.chainWindow;
     this.attackQueued = false;
     this.attackId += 1;
 
-    // Preserve intended facing: orient into movement dir if moving, or gently align to nearby frontal enemy
-    if (this.moveDir.lengthSq() > 0.04) {
-      this.yaw = Math.atan2(this.moveDir.x, this.moveDir.z);
-    } else if (this.pendingAssistTarget) {
+    // Soft target magnetism toward nearby enemy (within 6.2m) or player movement direction
+    let magnetized = false;
+    if (this.pendingAssistTarget) {
       const dx = this.pendingAssistTarget.x - this.position.x;
       const dz = this.pendingAssistTarget.z - this.position.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 0.25 && dist <= 3.6) {
-        const fwdDot = (dx * Math.sin(this.yaw) + dz * Math.cos(this.yaw)) / dist;
-        if (fwdDot > 0.35) {
-          this.yaw = Math.atan2(dx, dz);
-        }
+      if (dist > 0.25 && dist <= 6.2) {
+        this.yaw = Math.atan2(dx, dz);
+        magnetized = true;
       }
+    }
+    if (!magnetized && this.moveDir.lengthSq() > 0.04) {
+      this.yaw = Math.atan2(this.moveDir.x, this.moveDir.z);
+    }
+
+    // Grounded forward combat step impulse (or descending plunge on mid-air slam)
+    if (spec.lunge > 0) {
+      const stepImpulse = spec.lunge * 0.62;
+      this.velocity.x = Math.sin(this.yaw) * stepImpulse;
+      this.velocity.z = Math.cos(this.yaw) * stepImpulse;
+    }
+    if (!this.grounded && nextStep === 6) {
+      this.velocity.y = Math.min(this.velocity.y, -9.8);
     }
   }
 
@@ -467,10 +523,12 @@ export class CharacterController {
       case 'Attack2':
       case 'Attack3':
       case 'Attack4':
+      case 'Attack5':
+      case 'Attack6':
         this.attackTimer = 0;
         if (this.attackQueued) {
           this.startNextComboHit();
-        } else {
+        } else if (this.comboStep >= 6 || this.comboWindowTimer <= 0) {
           this.comboStep = 0;
         }
         break;
@@ -561,8 +619,8 @@ export class CharacterController {
       const attackElapsedRatio = 1 - this.attackTimer / Math.max(0.001, this.attackDuration);
       const wantsMoveNow = input.forward || input.backward || input.left || input.right;
       const canFinishEarly =
-        (this.attackQueued && attackElapsedRatio >= 0.8) ||
-        (!this.attackQueued && attackElapsedRatio >= 0.72 && wantsMoveNow);
+        (this.attackQueued && attackElapsedRatio >= 0.76) ||
+        (!this.attackQueued && attackElapsedRatio >= 0.78 && wantsMoveNow);
       if (this.attackTimer === 0 || canFinishEarly) {
         if (
           this.attackQueued &&
@@ -573,11 +631,17 @@ export class CharacterController {
           !input.block
         ) {
           this.startNextComboHit();
-        } else if (this.attackTimer === 0 || (!this.attackQueued && attackElapsedRatio >= 0.72 && wantsMoveNow)) {
+        } else if (this.attackTimer === 0 || (!this.attackQueued && attackElapsedRatio >= 0.78 && wantsMoveNow)) {
+          const curStep = (this.comboStep >= 1 && this.comboStep <= 6 ? this.comboStep : 1) as ActiveComboStep;
+          const chainWin = COMBO_SPECS[curStep].chainWindow;
           this.attackTimer = 0;
-          this.comboStep = 0;
-          this.comboWindowTimer = 0;
           this.attackQueued = false;
+          if (chainWin > 0 && curStep < 6) {
+            this.comboWindowTimer = chainWin;
+          } else {
+            this.comboStep = 0;
+            this.comboWindowTimer = 0;
+          }
         }
       }
     } else if (this.comboWindowTimer > 0) {
@@ -951,7 +1015,7 @@ export class CharacterController {
     const activeFlashStage = (isFlashActive ? this.flashStage : 0) as FlashAssaultStage;
     const [winStart, winEnd] = isFlashActive
       ? FLASH_ASSAULT_STAGES[activeFlashStage as ActiveFlashStage].activeWindow
-      : activeComboStep >= 1 && activeComboStep <= 4
+      : activeComboStep >= 1 && activeComboStep <= 6
         ? COMBO_SPECS[activeComboStep as ActiveComboStep].activeWindow
         : [1, 0];
     const isAttackActiveHitWindow =
@@ -1010,6 +1074,8 @@ export class CharacterController {
       if (this.comboStep === 2) return 'Attack2';
       if (this.comboStep === 3) return 'Attack3';
       if (this.comboStep === 4) return 'Attack4';
+      if (this.comboStep === 5) return 'Attack5';
+      if (this.comboStep === 6) return 'Attack6';
       return 'Attack1';
     }
     if (isBlocking) return 'Block';
@@ -1039,6 +1105,7 @@ export class CharacterController {
       if (forwardInput < 0 && strafeInput === 0) return 'WalkBackward';
       if (forwardInput === 0 && strafeInput < 0) return 'StrafeLeft';
       if (forwardInput === 0 && strafeInput > 0) return 'StrafeRight';
+      if (hasWeapon && horizSpeed > 4.4) return 'CombatRun';
       if (sprint && horizSpeed > 6.0) return 'Sprint';
       if (horizSpeed > 6.2) return 'Jog';
       return 'Walk';

@@ -129,11 +129,14 @@ export class CharacterAnimationController {
       const isFastOneShot =
         state === 'JumpStart' ||
         state === 'HitReaction' ||
+        state === 'Attack1' ||
         state === 'Attack2' ||
         state === 'Attack3' ||
-        state === 'Attack4';
-      const isSwordSlash = state === 'Attack' || state === 'Attack1';
-      const blendDuration = isSwordSlash ? 0.09 : isFastOneShot ? 0.065 : isFlight ? 0.28 : 0.18;
+        state === 'Attack4' ||
+        state === 'Attack5' ||
+        state === 'Attack6';
+      const isSwordSlash = state === 'Attack';
+      const blendDuration = isSwordSlash ? 0.08 : isFastOneShot ? 0.065 : isFlight ? 0.28 : 0.18;
 
       if (prevAction && prevAction !== nextAction) {
         prevAction.fadeOut(blendDuration);
@@ -167,15 +170,26 @@ export class CharacterAnimationController {
     }
 
     // Match animation playback speed to ground movement speed or authored attack duration
+    const isComboAttack =
+      state === 'Attack' ||
+      state === 'Attack1' ||
+      state === 'Attack2' ||
+      state === 'Attack3' ||
+      state === 'Attack4' ||
+      state === 'Attack5' ||
+      state === 'Attack6';
+
     if (resolved.clipName === 'Walk') {
       const rate = THREE.MathUtils.clamp(horizSpeed / 4.6, 0.55, 1.4);
       nextAction.timeScale = this.currentReverse ? -rate : rate;
+    } else if (resolved.clipName === 'CombatRun') {
+      nextAction.timeScale = THREE.MathUtils.clamp(horizSpeed / 8.8, 0.82, 1.45);
     } else if (resolved.clipName === 'Run') {
       const rate = THREE.MathUtils.clamp(horizSpeed / 12.2, 0.85, 1.35);
       nextAction.timeScale = rate;
     } else if (resolved.clipName === 'StrafeLeft' || resolved.clipName === 'StrafeRight') {
       nextAction.timeScale = THREE.MathUtils.clamp(horizSpeed / 4.4, 0.65, 1.35);
-    } else if ((state === 'Attack' || state === 'Attack1') && stateDuration && stateDuration > 0) {
+    } else if (isComboAttack && stateDuration && stateDuration > 0) {
       const clipDur = nextAction.getClip().duration;
       nextAction.timeScale = clipDur > 0 ? clipDur / stateDuration : 1.0;
     } else {

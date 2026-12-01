@@ -32,7 +32,7 @@ describe('combat rules & progression', () => {
   });
 
   it('calculates melee damage and awards XP/levels', () => {
-    expect(calculateMeleeDamage(COMBO_SPECS[4].damage, 4)).toBe(56);
+    expect(calculateMeleeDamage(COMBO_SPECS[6].damage, 4)).toBe(68);
     const base = createDefaultPlayerStats();
     const leveled = awardExperience(base, 150);
     expect(leveled.level).toBe(2);
@@ -102,43 +102,52 @@ describe('combat rules & progression', () => {
     expect(ctrl.getFlashCooldown()).toBeGreaterThan(FLASH_ASSAULT_COOLDOWN - 1);
   });
 
-  it('executes single horizontal slash without velocity lunge skating, syncs active window, and buffers repeat swings cleanly', () => {
+  it('chains the full 6-hit automatic Left-Click sword combo with input buffering and supports heavy branching & air slam', () => {
     const ctrl = new CharacterController(0, 0);
-    expect(COMBO_SPECS[1].lunge).toBe(0);
-
     expect(ctrl.triggerAttack(true, false)).toBe(true);
 
-    let activeFrames = 0;
-    let earlyWindupHit = false;
-    let lateRecoveryHit = false;
-    let peakHorizSpeed = 0;
-    let bufferedRepeat = false;
-    let sawSecondAttackId = false;
+    const seenComboSteps = new Set<number>();
+    const seenStates = new Set<string>();
+    const bufferedForAttackId = new Set<number>();
 
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 140; i++) {
       const step = ctrl.update(0.03, 0, 0.2, false, true, false, 1);
-      peakHorizSpeed = Math.max(peakHorizSpeed, step.horizSpeed);
-
-      if (step.attackId === 1 && step.comboStep === 1) {
-        if (step.attackProgress < 0.29 && step.isAttackActiveHitWindow) earlyWindupHit = true;
-        if (step.attackProgress > 0.49 && step.isAttackActiveHitWindow) lateRecoveryHit = true;
-        if (step.isAttackActiveHitWindow) activeFrames++;
-        if (step.attackProgress >= 0.55 && !bufferedRepeat) {
-          // Pressing attack mid-recovery queues the next slash instead of chaining into Attack2
+      if (step.comboStep > 0) {
+        seenComboSteps.add(step.comboStep);
+        seenStates.add(step.state);
+        if (
+          step.comboStep < 6 &&
+          step.attackProgress >= 0.45 &&
+          !bufferedForAttackId.has(step.attackId)
+        ) {
           ctrl.triggerAttack(true, false);
-          bufferedRepeat = true;
+          bufferedForAttackId.add(step.attackId);
         }
-      } else if (step.attackId === 2 && step.comboStep > 0) {
-        sawSecondAttackId = true;
-        expect(step.comboStep).toBe(1);
-        expect(step.state).toBe('Attack1');
       }
     }
 
-    expect(earlyWindupHit).toBe(false);
-    expect(lateRecoveryHit).toBe(false);
-    expect(activeFrames).toBeGreaterThan(3);
-    expect(peakHorizSpeed).toBeLessThan(0.1);
-    expect(sawSecondAttackId).toBe(true);
+    expect(Array.from(seenComboSteps).sort()).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(seenStates.has('Attack1')).toBe(true);
+    expect(seenStates.has('Attack2')).toBe(true);
+    expect(seenStates.has('Attack3')).toBe(true);
+    expect(seenStates.has('Attack4')).toBe(true);
+    expect(seenStates.has('Attack5')).toBe(true);
+    expect(seenStates.has('Attack6')).toBe(true);
+
+    // Extra-button Heavy Attack from neutral triggers 360° Tempest Whirlwind (Combo 4)
+    const ctrl2 = new CharacterController(0, 0);
+    expect(ctrl2.triggerHeavyAttack(true, false)).toBe(true);
+    const heavyStep = ctrl2.update(0.02, 0, 0.2, false, true, false, 1);
+    expect(heavyStep.comboStep).toBe(4);
+    expect(heavyStep.state).toBe('Attack4');
+
+    // Mid-air Left-Click executes Aerial Helm-Breaker Slam (Combo 6)
+    const ctrl3 = new CharacterController(0, 0);
+    ctrl3.grounded = false;
+    ctrl3.position.y += 4.0;
+    expect(ctrl3.triggerAttack(true, false)).toBe(true);
+    const airStep = ctrl3.update(0.02, 0, 0.2, false, true, false, 1);
+    expect(airStep.comboStep).toBe(6);
+    expect(airStep.state).toBe('Attack6');
   });
 });
