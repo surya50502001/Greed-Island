@@ -258,17 +258,28 @@ describe('Milestone A: Master Card Catalog, Combat Styles & Player Deck Store', 
     const origBootsHex = (bootsMesh.material as THREE.MeshStandardMaterial).color.getHexString();
     const origCoatHex = (coatMesh.material as THREE.MeshStandardMaterial).color.getHexString();
 
-    // At leg pass (sweep01 = 0.25), boots change while upper coat remains unchanged
-    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, true, 0.25);
-    expect((bootsMesh.material as THREE.MeshStandardMaterial).color.getHexString()).not.toBe(origBootsHex);
+    // Without an external .glb outfit yet: preserves base albedo (no black silhouette) and pulses contour emissive at leg height
+    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, true, 0.16);
+    expect((bootsMesh.material as THREE.MeshStandardMaterial).color.getHexString()).toBe(origBootsHex);
     expect((coatMesh.material as THREE.MeshStandardMaterial).color.getHexString()).toBe(origCoatHex);
+    expect((bootsMesh.material as THREE.MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(1.2);
+    expect((coatMesh.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(1);
 
-    // At full head completion (sweep01 = 1.05), entire outfit transitions
-    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, true, 1.05);
-    expect((coatMesh.material as THREE.MeshStandardMaterial).color.getHexString()).not.toBe(origCoatHex);
+    // With an external .glb outfit covering boots & coat: hides only covered base clothing progressively
+    applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, true, {
+      sweep01: 0.25,
+      hasExternalOutfit: true,
+      shoesReplaced01: 0.85,
+      bottomsReplaced01: 0,
+      topsReplaced01: 0,
+    });
+    expect((bootsMesh.material as THREE.MeshStandardMaterial).visible).toBe(false);
+    expect((coatMesh.material as THREE.MeshStandardMaterial).visible).toBe(true);
 
-    // Deactivation restores original palette cleanly
+    // Deactivation restores original palette, visibility, and emissive cleanly
     applyShadowSovereignTransition(root, DEFAULT_CHARACTER_CONFIG, false, 0);
     expect((bootsMesh.material as THREE.MeshStandardMaterial).color.getHexString()).toBe(origBootsHex);
+    expect((bootsMesh.material as THREE.MeshStandardMaterial).visible).toBe(true);
+    expect((bootsMesh.material as THREE.MeshStandardMaterial).emissiveIntensity).toBe(1);
   });
 });

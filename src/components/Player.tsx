@@ -57,6 +57,7 @@ import {
   ModularCharacterAttachments,
 } from '../entities/ModularCharacter';
 import { ShadowSovereignAttire } from '../entities/ShadowSovereignAttire';
+import { ShadowTransformVFX } from '../vfx/ShadowTransformVFX';
 import {
   AtomicCinState,
   AtomicPhase,
@@ -65,12 +66,11 @@ import {
   cinematicCamera,
   DUR_CHARGING,
   DUR_REVERTING,
-  exposureBoostForState,
+  getTransformSubPhase,
   isCinematicLocked,
   makeAtomicCinState,
+  PartRevealMap,
   phaseProgress,
-  sweepHeightForState,
-  sweepNormalizedForState,
   tickAtomicCin,
 } from '../systems/AtomicCinematic';
 
@@ -137,6 +137,7 @@ interface PlayerProps {
   atomicTrigger?: { id: number; power: number; searingMult: number } | null;
   atomicCancelNonce?: number;
   onAtomicStateChange?: (snapshot: AtomicUiSnapshot) => void;
+  reducedEffects?: boolean;
   isCardCastingLocked?: boolean;
   initialSpawn?: { x: number; y: number; z: number; yaw: number } | null;
   characterName?: string | null;
@@ -193,6 +194,7 @@ export function Player({
   atomicTrigger = null,
   atomicCancelNonce = 0,
   onAtomicStateChange,
+  reducedEffects,
   isCardCastingLocked = false,
   initialSpawn = null,
   characterName = null,
@@ -316,11 +318,10 @@ export function Player({
   const lastTravelArrivalIdRef = useRef<string | null>(null);
   const lastTravelIgniteIdRef = useRef<string | null>(null);
   const prevStateRef = useRef<string>('Idle');
-  const transformRingGroupRef = useRef<THREE.Group>(null);
   const lastAppliedSweepRef = useRef<number>(-1);
-  const sweepHeightRef = useRef<number>(-0.1);
-  const formAlphaRef = useRef<number>(1.0);
-  const transformSparkAccumRef = useRef<number>(0);
+  const partRevealsRef = useRef<PartRevealMap>(getTransformSubPhase(null).partReveals);
+  const horizSpeedRef = useRef<number>(0);
+  const hasExternalOutfitRef = useRef<boolean>(false);
   /** Single authoritative cinematic state machine — null when idle. */
   const atomicCinRef = useRef<AtomicCinState | null>(null);
   const lastAtomicTriggerIdRef = useRef<number>(0);
@@ -338,7 +339,7 @@ export function Player({
     []
   );
 
-  const { scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo, afterimageGeo, afterimageMats } =
+  const { afterimageGeo, afterimageMats } =
     useMemo(() => {
       const ag = new THREE.PlaneGeometry(1.0, 1.85);
       ag.translate(0, 0.92, 0);
@@ -374,9 +375,6 @@ export function Player({
         })
       );
       return {
-        scanRingOuterGeo: new THREE.RingGeometry(0.68, 0.94, 48),
-        scanRingInnerGeo: new THREE.RingGeometry(0.44, 0.56, 40),
-        scanCurtainGeo: new THREE.PlaneGeometry(1.5, 0.38),
         afterimageGeo: ag,
         afterimageMats: am,
       };
@@ -384,20 +382,16 @@ export function Player({
 
   useEffect(() => {
     return () => {
-      scanRingOuterGeo.dispose();
-      scanRingInnerGeo.dispose();
-      scanCurtainGeo.dispose();
       afterimageGeo.dispose();
       for (const m of afterimageMats) m.dispose();
     };
-  }, [scanRingOuterGeo, scanRingInnerGeo, scanCurtainGeo, afterimageGeo, afterimageMats]);
+  }, [afterimageGeo, afterimageMats]);
 
   const resetAtomicCinematic = useCallback(
     (notify = true) => {
       atomicCinRef.current = null;
       lastAppliedSweepRef.current = -1;
-      sweepHeightRef.current = -0.1;
-      formAlphaRef.current = 1.0;
+      partRevealsRef.current = getTransformSubPhase(null).partReveals;
       armPoseBlendRef.current = 0;
       gl.toneMappingExposure = 1.0;
       stopAtomicAudio();
@@ -430,8 +424,7 @@ export function Player({
     );
     atomicCinRef.current = next;
     lastAppliedSweepRef.current = -1;
-    sweepHeightRef.current = -0.08;
-    formAlphaRef.current = 1.0;
+    partRevealsRef.current = getTransformSubPhase(next).partReveals;
     lastAtomicUiReportRef.current = 0;
     lastReportedPhaseRef.current = 'transformation';
     playAtomicTransformAudio();
@@ -1341,38 +1334,44 @@ export function Player({
     prevStateRef.current = step.state;
 
     // ── SINGLE AUTHORITATIVE ATOMIC CINEMATIC STATE MACHINE ───────────────────
+    horizSpeedRef.current = step.horizSpeed;
     const cin = atomicCinRef.current;
     const isActiveCinematic = cin !== null && cin.phase !== 'idle';
     let transformProgress = 0;
 
     if (isActiveCinematic && cin) {
       const { enteredPhases } = tickAtomicCin(cin, rawDt);
+      const subInfo = getTransformSubPhase(cin);
+      partRevealsRef.current = subInfo.partReveals;
+      if (cin.phase === 'transformation') {
+        transformProgress = phaseProgress(cin);
+      }
 
-      // Keep vertical sweep height & opacity synchronized across transformation, domain, and reversion
-      const newSweep = sweepHeightForState(cin);
-      sweepHeightRef.current = newSweep;
-      formAlphaRef.current =
-        cin.phase === 'reverting'
-          ? THREE.MathUtils.clamp(1 - phaseProgress(cin) * 0.65, 0.05, 1.0)
-          : 1.0;
+      const sweepNorm =
+        cin.phase === 'transformation'
+          ? THREE.MathUtils.clamp(cin.phaseElapsed / 9.55, 0, 1.08)
+          : cin.phase === 'reverting'
+            ? Math.max(0, 1 - phaseProgress(cin)) * 1.08
+            : 1.08;
 
-      // Apply base character material transition (works both forward 0->1.08 and reverse 1.08->0!)
-      const sweepNorm = sweepNormalizedForState(cin);
       if (
         Math.abs(sweepNorm - lastAppliedSweepRef.current) > 0.015 ||
         enteredPhases.length > 0
       ) {
         lastAppliedSweepRef.current = sweepNorm;
-        applyShadowSovereignTransition(
-          scene,
-          appearanceConfig,
-          cin.phase !== 'idle',
-          sweepNorm
-        );
+        applyShadowSovereignTransition(scene, appearanceConfig, cin.phase !== 'idle', {
+          sweep01: sweepNorm,
+          hasExternalOutfit: hasExternalOutfitRef.current,
+          shoesReplaced01: Math.min(subInfo.partReveals.leftBoot, subInfo.partReveals.rightBoot),
+          bottomsReplaced01: subInfo.partReveals.pants,
+          topsReplaced01: Math.min(subInfo.partReveals.innerTunic, subInfo.partReveals.longcoat),
+        });
       }
 
-      // Temporary non-blinding exposure flash during detonation
-      gl.toneMappingExposure = 1.0 + exposureBoostForState(cin);
+      // Preserve normal non-blinding exposure
+      if (gl.toneMappingExposure !== 1.0) {
+        gl.toneMappingExposure = 1.0;
+      }
 
       // Fire exact one-shot phase entry hooks (handles multiple crossed phases cleanly)
       for (const entered of enteredPhases) {
@@ -1381,11 +1380,10 @@ export function Player({
           vfxRef?.current?.castAtomicCharge(ctrl.position, DUR_CHARGING);
         } else if (entered === 'detonation') {
           vfxRef?.current?.detonateAtomicBoom(ctrl.position, cin.power, cin.searingMult);
-          hitStopTimerRef.current = 0.18;
-          shakeIntensityRef.current = 0.58;
-          fovImpulseRef.current = 14;
+          hitStopTimerRef.current = 0.14;
+          shakeIntensityRef.current = 0.34;
+          fovImpulseRef.current = 9;
         } else if (entered === 'domain') {
-          // Align player follow yaw/pitch smoothly with the end of the cinematic pullback
           const exitCam = cinematicCamera({ ...cin, phase: 'detonation', phaseElapsed: 2.0 });
           camYawRef.current = exitCam.orbitYaw;
           camPitchRef.current = 0.16;
@@ -1396,14 +1394,12 @@ export function Player({
         } else if (entered === 'idle') {
           atomicCinRef.current = null;
           lastAppliedSweepRef.current = -1;
-          sweepHeightRef.current = -0.1;
-          formAlphaRef.current = 1.0;
+          partRevealsRef.current = getTransformSubPhase(null).partReveals;
           gl.toneMappingExposure = 1.0;
           applyShadowSovereignTransition(scene, appearanceConfig, false, 0);
         }
       }
 
-      // Subtle periodic domain hum pulse during the 30-second domain phase
       if (cin.phase === 'domain') {
         cin.domainPulseAccum += rawDt;
         if (cin.domainPulseAccum >= 4.5) {
@@ -1412,90 +1408,13 @@ export function Player({
         }
       }
 
-      // Report throttled UI snapshot (immediate on phase transition, ~12Hz for smooth countdown/flash)
+      // Report throttled UI snapshot (immediate on phase/subPhase transition)
       const nowPhase = atomicCinRef.current?.phase ?? 'idle';
       lastAtomicUiReportRef.current += rawDt;
       if (nowPhase !== lastReportedPhaseRef.current || lastAtomicUiReportRef.current >= 0.08) {
         lastAtomicUiReportRef.current = 0;
         lastReportedPhaseRef.current = nowPhase;
         onAtomicStateChange?.(buildAtomicUiSnapshot(atomicCinRef.current));
-      }
-
-      // Mobile-throttled phase particles (zero allocations, pooled sparks)
-      transformSparkAccumRef.current += rawDt;
-      if (cin.phase === 'transformation') {
-        transformProgress = phaseProgress(cin);
-        const interval = isMobileGpu ? 0.055 : 0.028;
-        if (transformSparkAccumRef.current >= interval) {
-          transformSparkAccumRef.current = 0;
-          const scanWorldY = ctrl.position.y + Math.max(0.06, Math.min(1.96, newSweep));
-          const a = Math.random() * Math.PI * 2;
-          const r = transformProgress < 0.3 ? 0.36 + Math.random() * 0.28 : 0.52 + Math.random() * 0.34;
-          vfxRef?.current?.spawnSlashSpark(
-            {
-              x: ctrl.position.x + Math.cos(a) * r,
-              y: scanWorldY,
-              z: ctrl.position.z + Math.sin(a) * r,
-            },
-            -Math.cos(a) * 0.35,
-            3.2 + Math.random() * 1.8,
-            -Math.sin(a) * 0.35,
-            Math.random() > 0.38 ? '#a855f7' : '#38bdf8'
-          );
-          // Ascending dark-mana energy streams rising from boots during transformation
-          if (!isMobileGpu || Math.random() > 0.5) {
-            const sa = Math.random() * Math.PI * 2;
-            vfxRef?.current?.spawnSlashSpark(
-              {
-                x: ctrl.position.x + Math.cos(sa) * 0.42,
-                y: ctrl.position.y + 0.08,
-                z: ctrl.position.z + Math.sin(sa) * 0.42,
-              },
-              -Math.cos(sa) * 0.25,
-              4.2 + Math.random() * 1.4,
-              -Math.sin(sa) * 0.25,
-              '#c084fc'
-            );
-          }
-        }
-      } else if (cin.phase === 'charging') {
-        const cp = phaseProgress(cin);
-        const interval = isMobileGpu ? 0.08 : 0.042;
-        if (transformSparkAccumRef.current >= interval) {
-          transformSparkAccumRef.current = 0;
-          // Inward energy pull converging toward the caster & spherical barrier
-          const a = Math.random() * Math.PI * 2;
-          const r = 4.5 + Math.random() * 11;
-          const pullSpeed = 2.8 + cp * 5.2;
-          vfxRef?.current?.spawnSlashSpark(
-            {
-              x: ctrl.position.x + Math.cos(a) * r,
-              y: ctrl.position.y + 0.3 + Math.random() * 2.4,
-              z: ctrl.position.z + Math.sin(a) * r,
-            },
-            -Math.cos(a) * pullSpeed,
-            0.4 + Math.random() * 1.2,
-            -Math.sin(a) * pullSpeed,
-            cp > 0.55 ? '#c084fc' : '#38bdf8'
-          );
-        }
-      } else if (cin.phase === 'reverting') {
-        const interval = isMobileGpu ? 0.095 : 0.055;
-        if (transformSparkAccumRef.current >= interval) {
-          transformSparkAccumRef.current = 0;
-          const a = Math.random() * Math.PI * 2;
-          vfxRef?.current?.spawnSlashSpark(
-            {
-              x: ctrl.position.x + Math.cos(a) * 0.58,
-              y: ctrl.position.y + Math.max(0.05, newSweep),
-              z: ctrl.position.z + Math.sin(a) * 0.58,
-            },
-            Math.cos(a) * 0.55,
-            -1.4,
-            Math.sin(a) * 0.55,
-            '#7c3aed'
-          );
-        }
       }
     } else if (gl.toneMappingExposure !== 1.0) {
       gl.toneMappingExposure = 1.0;
@@ -1530,11 +1449,11 @@ export function Player({
           postureLerp
         );
         if (cin.phase === 'transformation') {
-          // Grounded on boots during 0–3s close-up, gentle heroic levitation after 3s
+          // Subtle grounded anticipation stance (feet firmly planted through leg/waist phases)
           targetHoverY =
-            transformProgress < 0.3
+            transformProgress < 0.72
               ? 0
-              : Math.sin(((transformProgress - 0.3) / 0.7) * Math.PI) * 0.22;
+              : Math.sin(((transformProgress - 0.72) / 0.28) * Math.PI) * 0.1;
         } else if (cin.phase === 'charging') {
           targetHoverY = 0.14 + Math.sin(clock.getElapsedTime() * 3.0) * 0.04;
         } else {
@@ -1582,24 +1501,6 @@ export function Player({
           0,
           postureLerp
         );
-      }
-    }
-
-    if (transformRingGroupRef.current) {
-      const showRing =
-        isActiveCinematic &&
-        cin !== null &&
-        (cin.phase === 'transformation' || cin.phase === 'reverting');
-      transformRingGroupRef.current.visible = showRing;
-      if (showRing && cin) {
-        const hoverY = tiltGroupRef.current?.position.y ?? 0;
-        const ringY = THREE.MathUtils.clamp(sweepHeightRef.current, 0.05, 1.98);
-        transformRingGroupRef.current.position.y = hoverY + ringY;
-        transformRingGroupRef.current.rotation.y =
-          clock.getElapsedTime() * (cin.phase === 'reverting' ? -6.5 : 8.5);
-        const p = phaseProgress(cin);
-        const pulse = 0.88 + Math.sin(p * Math.PI) * 0.24;
-        transformRingGroupRef.current.scale.set(pulse, 1, pulse);
       }
     }
 
@@ -1985,7 +1886,7 @@ export function Player({
     }
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
-    const shoulderOffset = useCinCam ? 0 : 0.58; // cinematic: centered character orbit
+    const shoulderOffset = useCinCam && cinCam ? cinCam.lateralOffset : 0.58; // cinematic: controlled centering
 
     const lagLerp = 1 - Math.exp(-9.5 * rawDt);
     camLagRef.current.lerp(ctrl.position, lagLerp);
@@ -2073,62 +1974,17 @@ export function Player({
       )}
       {boneSockets && (
         <ShadowSovereignAttire
+          characterRoot={scene}
           sockets={boneSockets}
-          handInvScale={handInvScale}
           isVrmModel={isVrmModel}
           active={isShadowSovereign}
-          sweepHeightRef={sweepHeightRef}
-          formAlphaRef={formAlphaRef}
+          partRevealsRef={partRevealsRef}
+          horizSpeedRef={horizSpeedRef}
+          onExternalOutfitLoaded={(loaded) => {
+            hasExternalOutfitRef.current = loaded;
+          }}
         />
       )}
-
-      {/* Leg-to-head 3D costume transformation scanner rings */}
-      <group ref={transformRingGroupRef} visible={false}>
-        <mesh geometry={scanRingOuterGeo} rotation={[-Math.PI / 2, 0, 0]}>
-          <meshBasicMaterial
-            color="#a855f7"
-            toneMapped={false}
-            transparent
-            opacity={0.92}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <mesh geometry={scanRingInnerGeo} rotation={[-Math.PI / 2, 0, 0]}>
-          <meshBasicMaterial
-            color="#38bdf8"
-            toneMapped={false}
-            transparent
-            opacity={0.95}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <mesh geometry={scanCurtainGeo}>
-          <meshBasicMaterial
-            color="#818cf8"
-            toneMapped={false}
-            transparent
-            opacity={0.45}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-        <mesh geometry={scanCurtainGeo} rotation={[0, Math.PI / 2, 0]}>
-          <meshBasicMaterial
-            color="#38bdf8"
-            toneMapped={false}
-            transparent
-            opacity={0.45}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      </group>
 
       {/* Blade-Following Anime Slash Ribbon Trail */}
       <mesh
@@ -2151,6 +2007,14 @@ export function Player({
         </mesh>
       </group>
     </group>
+
+      {/* Choreographed 3D Curved Energy Strands (no flat scan planes or rotating discs) */}
+      <ShadowTransformVFX
+        cinStateRef={atomicCinRef}
+        sockets={boneSockets}
+        playerPosRef={playerPosRef}
+        reducedEffects={reducedEffects ?? isMobileGpu}
+      />
 
       {/* Pooled World-Space Flash Assault Dash Afterimages */}
       {afterimageMats.map((mat, i) => (

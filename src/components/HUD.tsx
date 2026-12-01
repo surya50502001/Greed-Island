@@ -17,7 +17,12 @@ import {
   WingIcon,
 } from './GameIcons';
 import { CardArtScene } from './ArcaneCardView';
-import { AtomicPhase, DUR_DOMAIN } from '../systems/AtomicCinematic';
+import {
+  AtomicPhase,
+  DUR_DOMAIN,
+  TRANSFORM_SUBPHASE_WINDOWS,
+  TransformSubPhase,
+} from '../systems/AtomicCinematic';
 
 export interface ActiveDamageNumber extends FloatingDamageEvent {
   id: number;
@@ -33,9 +38,12 @@ interface HUDProps {
   searingActive?: boolean;
   stoneBulwarkActive?: boolean;
   atomicPhase?: AtomicPhase;
+  atomicSubPhase?: TransformSubPhase | null;
   atomicTransforming?: boolean;
   atomicDomainTimer?: number;
   atomicFlash?: number;
+  reducedEffects?: boolean;
+  onToggleReducedEffects?: () => void;
   isDead: boolean;
   isFlying: boolean;
   hasWeapon: boolean;
@@ -67,9 +75,12 @@ export const HUD: React.FC<HUDProps> = ({
   searingActive = false,
   stoneBulwarkActive = false,
   atomicPhase = 'idle',
+  atomicSubPhase = null,
   atomicTransforming = false,
   atomicDomainTimer = 0,
   atomicFlash = 0,
+  reducedEffects = false,
+  onToggleReducedEffects,
   isDead,
   isFlying,
   hasWeapon,
@@ -115,20 +126,8 @@ export const HUD: React.FC<HUDProps> = ({
             : undefined,
       }}
     >
-      {/* Blinding White-Violet Thermal Detonation Flash for I Am Atomic */}
-      {atomicFlash > 0.01 && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            pointerEvents: 'none',
-            background:
-              'radial-gradient(circle at center, rgba(248,250,255,0.95) 0%, rgba(192,132,252,0.8) 48%, rgba(30,27,75,0.75) 100%)',
-            opacity: Math.min(1, atomicFlash),
-            zIndex: 60,
-          }}
-        />
-      )}
+      {/* Screen-blinding full-screen white flash removed cleanly per Stage 1 art direction */}
+      {void atomicFlash}
       {/* Top bar: Player HP (left, away from top-right touch toggle) + Active Ability Pills */}
       <div
         style={{
@@ -441,7 +440,8 @@ export const HUD: React.FC<HUDProps> = ({
             >
               <div>
                 {atomicPhase === 'transformation'
-                  ? 'SHADOW SOVEREIGN AWAKENING...'
+                  ? TRANSFORM_SUBPHASE_WINDOWS.find((w) => w.id === atomicSubPhase)?.label ??
+                    'SHADOW SOVEREIGN AWAKENING...'
                   : atomicPhase === 'charging'
                     ? 'CONVERGING ATOMIC BARRIER...'
                     : atomicPhase === 'detonation'
@@ -452,6 +452,26 @@ export const HUD: React.FC<HUDProps> = ({
                           ? 'SHADOW SOVEREIGN AWAKENING...'
                           : `SHADOW DOMAIN · ${atomicDomainTimer.toFixed(1)}s`}
               </div>
+              {onToggleReducedEffects && (
+                <button
+                  type="button"
+                  onClick={onToggleReducedEffects}
+                  style={{
+                    pointerEvents: 'auto',
+                    marginTop: '2px',
+                    padding: '2px 6px',
+                    borderRadius: '4px',
+                    border: '1px solid rgba(168, 85, 247, 0.5)',
+                    background: reducedEffects ? 'rgba(56, 189, 248, 0.25)' : 'rgba(15, 23, 42, 0.65)',
+                    color: '#cbd5e1',
+                    fontSize: '9px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {reducedEffects ? 'FX: MOBILE / REDUCED' : 'FX: FULL'}
+                </button>
+              )}
               {atomicPhase === 'domain' && atomicDomainTimer > 0 && (
                 <div
                   style={{

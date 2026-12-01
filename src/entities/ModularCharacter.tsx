@@ -20,13 +20,23 @@ import {
 
 export interface CharacterBoneSockets {
   head: THREE.Object3D | null;
+  neck: THREE.Object3D | null;
   chest: THREE.Object3D | null;
+  upperChest: THREE.Object3D | null;
+  spine: THREE.Object3D | null;
   hips: THREE.Object3D | null;
+  leftHand: THREE.Object3D | null;
   rightHand: THREE.Object3D | null;
   leftFoot: THREE.Object3D | null;
   rightFoot: THREE.Object3D | null;
+  leftToe: THREE.Object3D | null;
+  rightToe: THREE.Object3D | null;
   leftLowerLeg: THREE.Object3D | null;
   rightLowerLeg: THREE.Object3D | null;
+  leftUpperLeg: THREE.Object3D | null;
+  rightUpperLeg: THREE.Object3D | null;
+  leftShoulder: THREE.Object3D | null;
+  rightShoulder: THREE.Object3D | null;
   leftUpperArm: THREE.Object3D | null;
   rightUpperArm: THREE.Object3D | null;
   leftLowerArm: THREE.Object3D | null;
@@ -36,13 +46,23 @@ export interface CharacterBoneSockets {
 export function findCharacterBoneSockets(root: THREE.Object3D): CharacterBoneSockets {
   const sockets: CharacterBoneSockets = {
     head: null,
+    neck: null,
     chest: null,
+    upperChest: null,
+    spine: null,
     hips: null,
+    leftHand: null,
     rightHand: null,
     leftFoot: null,
     rightFoot: null,
+    leftToe: null,
+    rightToe: null,
     leftLowerLeg: null,
     rightLowerLeg: null,
+    leftUpperLeg: null,
+    rightUpperLeg: null,
+    leftShoulder: null,
+    rightShoulder: null,
     leftUpperArm: null,
     rightUpperArm: null,
     leftLowerArm: null,
@@ -53,21 +73,48 @@ export function findCharacterBoneSockets(root: THREE.Object3D): CharacterBoneSoc
     const n = obj.name;
     if (!sockets.head && /^(J_Bip_C_Head|mixamorig:?Head|Head|Bip001[\s_]+Head)(_\d+)?$/i.test(n)) {
       sockets.head = obj;
+    } else if (!sockets.neck && /^(J_Bip_C_Neck|mixamorig:?Neck|Neck|Bip001[\s_]+Neck)(_\d+)?$/i.test(n)) {
+      sockets.neck = obj;
+    } else if (
+      !sockets.upperChest &&
+      /^(J_Bip_C_UpperChest|mixamorig:?Spine2|Spine2|Bip001[\s_]+Spine2)(_\d+)?$/i.test(n)
+    ) {
+      sockets.upperChest = obj;
     } else if (
       !sockets.chest &&
-      /^(J_Bip_C_UpperChest|J_Bip_C_Chest|mixamorig:?Spine2|Chest|Spine2|Bip001[\s_]+Spine2)(_\d+)?$/i.test(n)
+      /^(J_Bip_C_Chest|J_Bip_C_UpperChest|mixamorig:?Spine2|mixamorig:?Spine1|Chest|Torso|Spine1|Bip001[\s_]+Spine1)(_\d+)?$/i.test(n)
     ) {
       sockets.chest = obj;
+    } else if (
+      !sockets.spine &&
+      /^(J_Bip_C_Spine|mixamorig:?Spine|Spine|Abdomen|Bip001[\s_]+Spine)(_\d+)?$/i.test(n)
+    ) {
+      sockets.spine = obj;
     } else if (
       !sockets.hips &&
       /^(J_Bip_C_Hips|mixamorig:?Hips|Hips|Bip001[\s_]+Pelvis)(_\d+)?$/i.test(n)
     ) {
       sockets.hips = obj;
     } else if (
+      !sockets.leftHand &&
+      /^(J_Bip_L_Hand|mixamorig:?LeftHand|LeftHand|Hand\.L|Bip001[\s_]+L[\s_]+Hand)(_\d+)?$/i.test(n)
+    ) {
+      sockets.leftHand = obj;
+    } else if (
       !sockets.rightHand &&
       /^(J_Bip_R_Hand|mixamorig:?RightHand|RightHand|Hand\.R|Bip001[\s_]+R[\s_]+Hand)(_\d+)?$/i.test(n)
     ) {
       sockets.rightHand = obj;
+    } else if (
+      !sockets.leftToe &&
+      /^(J_Bip_L_ToeBase|mixamorig:?LeftToeBase|LeftToeBase|Toe\.L|Bip001[\s_]+L[\s_]+Toe0)(_\d+)?$/i.test(n)
+    ) {
+      sockets.leftToe = obj;
+    } else if (
+      !sockets.rightToe &&
+      /^(J_Bip_R_ToeBase|mixamorig:?RightToeBase|RightToeBase|Toe\.R|Bip001[\s_]+R[\s_]+Toe0)(_\d+)?$/i.test(n)
+    ) {
+      sockets.rightToe = obj;
     } else if (
       !sockets.leftFoot &&
       /^(J_Bip_L_Foot|mixamorig:?LeftFoot|LeftFoot|Foot\.L|Bip001[\s_]+L[\s_]+Foot)(_\d+)?$/i.test(n)
@@ -80,37 +127,58 @@ export function findCharacterBoneSockets(root: THREE.Object3D): CharacterBoneSoc
       sockets.rightFoot = obj;
     } else if (
       !sockets.leftLowerLeg &&
-      /^(J_Bip_L_LowerLeg|mixamorig:?LeftLeg|LeftLeg|Bip001[\s_]+L[\s_]+Calf)(_\d+)?$/i.test(n)
+      /^(J_Bip_L_LowerLeg|mixamorig:?LeftLeg|LeftLeg|LowerLeg\.L|Bip001[\s_]+L[\s_]+Calf)(_\d+)?$/i.test(n)
     ) {
       sockets.leftLowerLeg = obj;
     } else if (
       !sockets.rightLowerLeg &&
-      /^(J_Bip_R_LowerLeg|mixamorig:?RightLeg|RightLeg|Bip001[\s_]+R[\s_]+Calf)(_\d+)?$/i.test(n)
+      /^(J_Bip_R_LowerLeg|mixamorig:?RightLeg|RightLeg|LowerLeg\.R|Bip001[\s_]+R[\s_]+Calf)(_\d+)?$/i.test(n)
     ) {
       sockets.rightLowerLeg = obj;
     } else if (
+      !sockets.leftUpperLeg &&
+      /^(J_Bip_L_UpperLeg|mixamorig:?LeftUpLeg|LeftUpLeg|UpperLeg\.L|Bip001[\s_]+L[\s_]+Thigh)(_\d+)?$/i.test(n)
+    ) {
+      sockets.leftUpperLeg = obj;
+    } else if (
+      !sockets.rightUpperLeg &&
+      /^(J_Bip_R_UpperLeg|mixamorig:?RightUpLeg|RightUpLeg|UpperLeg\.R|Bip001[\s_]+R[\s_]+Thigh)(_\d+)?$/i.test(n)
+    ) {
+      sockets.rightUpperLeg = obj;
+    } else if (
+      !sockets.leftShoulder &&
+      /^(J_Bip_L_Shoulder|mixamorig:?LeftShoulder|LeftShoulder|Shoulder\.L|Bip001[\s_]+L[\s_]+Clavicle)(_\d+)?$/i.test(n)
+    ) {
+      sockets.leftShoulder = obj;
+    } else if (
+      !sockets.rightShoulder &&
+      /^(J_Bip_R_Shoulder|mixamorig:?RightShoulder|RightShoulder|Shoulder\.R|Bip001[\s_]+R[\s_]+Clavicle)(_\d+)?$/i.test(n)
+    ) {
+      sockets.rightShoulder = obj;
+    } else if (
       !sockets.leftUpperArm &&
-      /^(J_Bip_L_UpperArm|mixamorig:?LeftArm|LeftUpperArm|UpperArm\.L|Bip001[\s_]+L[\s_]+UpperArm)(_\d+)?$/i.test(n)
+      /^(J_Bip_L_UpperArm|mixamorig:?LeftArm|LeftArm|UpperArm\.L|Bip001[\s_]+L[\s_]+UpperArm)(_\d+)?$/i.test(n)
     ) {
       sockets.leftUpperArm = obj;
     } else if (
       !sockets.rightUpperArm &&
-      /^(J_Bip_R_UpperArm|mixamorig:?RightArm|RightUpperArm|UpperArm\.R|Bip001[\s_]+R[\s_]+UpperArm)(_\d+)?$/i.test(n)
+      /^(J_Bip_R_UpperArm|mixamorig:?RightArm|RightArm|UpperArm\.R|Bip001[\s_]+R[\s_]+UpperArm)(_\d+)?$/i.test(n)
     ) {
       sockets.rightUpperArm = obj;
     } else if (
       !sockets.leftLowerArm &&
-      /^(J_Bip_L_LowerArm|mixamorig:?LeftForeArm|LeftLowerArm|LowerArm\.L|Bip001[\s_]+L[\s_]+Forearm)(_\d+)?$/i.test(n)
+      /^(J_Bip_L_LowerArm|mixamorig:?LeftForeArm|LeftForeArm|LowerArm\.L|Bip001[\s_]+L[\s_]+Forearm)(_\d+)?$/i.test(n)
     ) {
       sockets.leftLowerArm = obj;
     } else if (
       !sockets.rightLowerArm &&
-      /^(J_Bip_R_LowerArm|mixamorig:?RightForeArm|RightLowerArm|LowerArm\.R|Bip001[\s_]+R[\s_]+Forearm)(_\d+)?$/i.test(n)
+      /^(J_Bip_R_LowerArm|mixamorig:?RightForeArm|RightForeArm|LowerArm\.R|Bip001[\s_]+R[\s_]+Forearm)(_\d+)?$/i.test(n)
     ) {
       sockets.rightLowerArm = obj;
     }
   });
 
+  if (!sockets.chest && sockets.upperChest) sockets.chest = sockets.upperChest;
   return sockets;
 }
 
@@ -193,32 +261,50 @@ interface ShadowMatSnapshot {
   emissiveIntensity?: number;
   roughness?: number;
   metalness?: number;
+  visible?: boolean;
+  transparent: boolean;
+  opacity: number;
+  depthWrite: boolean;
 }
 
-const SHADOW_COLOR_BOOTS = new THREE.Color('#19132e');
-const SHADOW_COLOR_PANTS = new THREE.Color('#100c1f');
-const SHADOW_COLOR_COAT = new THREE.Color('#0c091a');
-const SHADOW_COLOR_HAIR = new THREE.Color('#130f26');
-const SHADOW_COLOR_EYE = new THREE.Color('#38bdf8');
-const SHADOW_EMISSIVE_EYE = new THREE.Color('#a855f7');
-const SHADOW_EMISSIVE_RIM = new THREE.Color('#4c1d95');
-const SHADOW_WAVE_FLASH = new THREE.Color('#818cf8');
-const TEMP_COL = new THREE.Color();
+const SHADOW_RIM_ACCENT = new THREE.Color('#8b5cf6');
+const SHADOW_BOOT_ACCENT = new THREE.Color('#6366f1');
+
+export interface ShadowRevealProgress {
+  /** Overall normalized sweep (0..1.08) used for pulse contour feedback. */
+  sweep01: number;
+  /** True only when an authored external Shadow outfit .glb has replaced the base garment slots. */
+  hasExternalOutfit: boolean;
+  /** Per-slot replacement weights (0..1) when external outfit meshes cover that base slot. */
+  shoesReplaced01?: number;
+  bottomsReplaced01?: number;
+  topsReplaced01?: number;
+}
 
 /**
- * Progressively transforms the character's entire clothing, boots, hair, and eyes
- * from legs (sweep01 = 0) up to head (sweep01 = 1) into Shadow Sovereign attire,
- * or restores original appearance cleanly when deactivated.
+ * Non-destructive Shadow transformation pass on base character meshes:
+ * - Strictly preserves face, eyes, hair, skin, and facial structure (NO black silhouette darkening).
+ * - Never crushes base clothing textures into flat black under dark ambient lighting.
+ * - When an authored external outfit `.glb` is bound (`hasExternalOutfit = true`), cleanly masks out
+ *   only the covered base cloth sub-materials (`Shoes`, `Bottoms`, `Tops`) as each garment forms.
+ * - Otherwise, pulses a subtle contoured rim highlight along the active anatomical zone without
+ *   pretending color tinting is a new outfit.
  */
 export function applyShadowSovereignTransition(
   root: THREE.Object3D,
   _config: CharacterAppearanceConfig | undefined,
   active: boolean,
-  sweep01: number
+  sweepOrProgress: number | ShadowRevealProgress
 ): void {
+  const opts: ShadowRevealProgress =
+    typeof sweepOrProgress === 'number'
+      ? { sweep01: sweepOrProgress, hasExternalOutfit: false }
+      : sweepOrProgress;
+
   root.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
     const mesh = obj as THREE.Mesh;
+    if (mesh.userData.__isShadowOutfitMesh) return;
     const meshName = mesh.name || '';
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
 
@@ -239,12 +325,20 @@ export function applyShadowSovereignTransition(
           emissiveIntensity: isStd ? (typed as THREE.MeshStandardMaterial).emissiveIntensity : undefined,
           roughness: isStd ? (typed as THREE.MeshStandardMaterial).roughness : undefined,
           metalness: isStd ? (typed as THREE.MeshStandardMaterial).metalness : undefined,
+          visible: typed.visible,
+          transparent: typed.transparent,
+          opacity: typed.opacity,
+          depthWrite: typed.depthWrite,
         } satisfies ShadowMatSnapshot;
       }
       const snap = typed.userData.__shadowSnap as ShadowMatSnapshot;
 
       if (!active) {
         typed.color.copy(snap.color);
+        typed.visible = snap.visible ?? true;
+        typed.transparent = snap.transparent;
+        typed.opacity = snap.opacity;
+        typed.depthWrite = snap.depthWrite;
         if (isStd && snap.emissive) {
           const std = typed as THREE.MeshStandardMaterial;
           std.emissive.copy(snap.emissive);
@@ -256,70 +350,54 @@ export function applyShadowSovereignTransition(
         continue;
       }
 
-      if (/FaceMouth|FaceBrow|FaceEyelash|FaceEyeline|EyeWhite|EyeHighlight|GlassesLow|SKIN/i.test(matName)) {
+      // Strictly preserve face, eyes, hair, skin, and glasses identity & lighting
+      if (
+        /FaceMouth|FaceBrow|FaceEyelash|FaceEyeline|EyeWhite|EyeHighlight|EyeIris|Glasses|Hair|SKIN/i.test(
+          combined
+        )
+      ) {
         continue;
       }
 
-      const isEye = /EyeIris|Eye|Iris|Pupil/i.test(combined);
-      const isHair = /HairBack|Hair_0|Hair|Beard|Bang|Pony/i.test(combined);
       const isBoots = /Shoes|Footwear|Boot|Shoe/i.test(combined);
       const isLower = /Bottoms|Pants|Skirt|Leg|Greave/i.test(combined);
-      const isUpper = /Tops|CLOTH|Outfit_Top|Cloth|Coat|Suit|Shirt|Robe|Jacket|Outfit|Torso|Body/i.test(
+      const isUpper = /Tops|CLOTH|Outfit_Top|Cloth|Coat|Suit|Shirt|Robe|Jacket|Outfit|Torso/i.test(
         combined
       );
 
-      if (!isEye && !isHair && !isBoots && !isLower && !isUpper) continue;
+      if (!isBoots && !isLower && !isUpper) continue;
 
-      const slotHeight = isBoots
-        ? 0.1
-        : isLower
-          ? 0.36
-          : isUpper
-            ? 0.62
-            : isHair
-              ? 0.85
-              : 0.9;
-
-      const delta = sweep01 - slotHeight;
-      if (delta < -0.05) {
+      if (opts.hasExternalOutfit) {
+        const replaced = isBoots
+          ? (opts.shoesReplaced01 ?? 0)
+          : isLower
+            ? (opts.bottomsReplaced01 ?? 0)
+            : (opts.topsReplaced01 ?? 0);
+        // Hide covered base clothing cleanly once the newly rigged garment settles over it
+        const hideUnderCloth = replaced > 0.65;
+        typed.visible = !hideUnderCloth;
         typed.color.copy(snap.color);
         if (isStd && snap.emissive) {
           (typed as THREE.MeshStandardMaterial).emissive.copy(snap.emissive);
           (typed as THREE.MeshStandardMaterial).emissiveIntensity = snap.emissiveIntensity ?? 0;
         }
+        typed.needsUpdate = true;
         continue;
       }
 
-      const progress = Math.min(1, Math.max(0, (delta + 0.05) / 0.14));
-      const wavePeak = Math.max(0, 1 - Math.abs(sweep01 - slotHeight) / 0.15);
-
-      const targetCol = isEye
-        ? SHADOW_COLOR_EYE
-        : isHair
-          ? SHADOW_COLOR_HAIR
-          : isBoots
-            ? SHADOW_COLOR_BOOTS
-            : isLower
-              ? SHADOW_COLOR_PANTS
-              : SHADOW_COLOR_COAT;
-
-      TEMP_COL.copy(snap.color).lerp(targetCol, progress);
-      if (wavePeak > 0.05) {
-        TEMP_COL.lerp(SHADOW_WAVE_FLASH, wavePeak * 0.55);
-      }
-      typed.color.copy(TEMP_COL);
+      // Without external outfit .glb loaded yet: keep full original lighting/albedo readability
+      // and pulse only a subtle narrow contour wave while assembling.
+      typed.visible = true;
+      typed.color.copy(snap.color);
+      const slotHeight = isBoots ? 0.14 : isLower ? 0.42 : 0.7;
+      const wavePeak = Math.max(0, 1 - Math.abs(opts.sweep01 - slotHeight) / 0.18);
 
       if (isStd) {
         const std = typed as THREE.MeshStandardMaterial;
-        if (isEye) {
-          std.emissive.copy(SHADOW_EMISSIVE_EYE).lerp(SHADOW_COLOR_EYE, 0.4);
-          std.emissiveIntensity = 1.65 * progress + wavePeak * 0.8;
-        } else {
-          std.emissive.copy(SHADOW_EMISSIVE_RIM).lerp(SHADOW_WAVE_FLASH, wavePeak);
-          std.emissiveIntensity = 0.22 * progress + wavePeak * 1.45;
-          std.metalness = isBoots ? 0.55 : 0.25;
-          std.roughness = 0.48;
-        }
+        std.emissive
+          .copy(snap.emissive ?? SHADOW_RIM_ACCENT)
+          .lerp(isBoots ? SHADOW_BOOT_ACCENT : SHADOW_RIM_ACCENT, wavePeak * 0.75);
+        std.emissiveIntensity = (snap.emissiveIntensity ?? 0) + wavePeak * 0.65;
       }
       typed.needsUpdate = true;
     }

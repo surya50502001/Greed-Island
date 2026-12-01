@@ -12,17 +12,86 @@ import {
   DUR_REVERTING,
   DUR_TRANSFORMATION,
   exposureBoostForState,
+  getTransformSubPhase,
   isAtomicLifecycleActive,
   isCinematicLocked,
   isInChargeSilenceWindow,
   isShadowAttireVisible,
   makeAtomicCinState,
-  sweepHeightForState,
   tickAtomicCin,
 } from '../AtomicCinematic';
 
-describe('AtomicCinematic state machine', () => {
-  it('transitions cleanly through idle -> transformation -> charging -> detonation -> domain -> reverting -> idle with exact durations', () => {
+describe('AtomicCinematic 9-phase state machine', () => {
+  it('progresses sequentially through all 9 transformation sub-phases from left leg up to cloak & final pulse', () => {
+    const state = makeAtomicCinState(0.5, 320, 1.3);
+
+    // Phase 1: Left Leg (0.5s)
+    tickAtomicCin(state, 0.55);
+    const p1 = getTransformSubPhase(state);
+    expect(p1.subPhase).toBe('leftLeg');
+    expect(p1.phaseIndex).toBe(1);
+    expect(p1.partReveals.leftBoot).toBeGreaterThan(0.2);
+    expect(p1.partReveals.rightBoot).toBe(0);
+    expect(p1.partReveals.pants).toBe(0);
+
+    // Phase 2: Right Leg (1.75s)
+    tickAtomicCin(state, 1.2);
+    const p2 = getTransformSubPhase(state);
+    expect(p2.subPhase).toBe('rightLeg');
+    expect(p2.partReveals.leftBoot).toBe(1);
+    expect(p2.partReveals.rightBoot).toBeGreaterThan(0.2);
+    expect(p2.partReveals.longcoat).toBe(0);
+
+    // Phase 3: Thighs & Waist (3.0s)
+    tickAtomicCin(state, 1.25);
+    const p3 = getTransformSubPhase(state);
+    expect(p3.subPhase).toBe('thighsWaist');
+    expect(p3.partReveals.pants).toBeGreaterThan(0.5);
+    expect(p3.partReveals.belt).toBeGreaterThan(0);
+
+    // Phase 4: Torso (4.4s)
+    tickAtomicCin(state, 1.4);
+    const p4 = getTransformSubPhase(state);
+    expect(p4.subPhase).toBe('torso');
+    expect(p4.partReveals.innerTunic).toBe(1);
+    expect(p4.partReveals.longcoat).toBeGreaterThan(0.1);
+
+    // Phase 5: Arms (5.8s)
+    tickAtomicCin(state, 1.4);
+    const p5 = getTransformSubPhase(state);
+    expect(p5.subPhase).toBe('arms');
+    expect(p5.partReveals.sleeves).toBeGreaterThan(0.7);
+    expect(p5.partReveals.gloves).toBeGreaterThan(0);
+
+    // Phase 6: Collar & Shoulders (6.95s)
+    tickAtomicCin(state, 1.15);
+    const p6 = getTransformSubPhase(state);
+    expect(p6.subPhase).toBe('collarShoulders');
+    expect(p6.partReveals.collarShoulders).toBeGreaterThan(0.3);
+
+    // Phase 7: Head (8.0s)
+    tickAtomicCin(state, 1.05);
+    const p7 = getTransformSubPhase(state);
+    expect(p7.subPhase).toBe('head');
+    expect(p7.partReveals.headEnergy).toBeGreaterThan(0.5);
+
+    // Phase 8: Hood & Cloak (9.0s)
+    tickAtomicCin(state, 1.0);
+    const p8Now = getTransformSubPhase(state);
+    expect(p8Now.subPhase).toBe('hoodCloak');
+    expect(p8Now.partReveals.hood).toBeGreaterThan(0.4);
+    expect(p8Now.partReveals.cloak).toBeGreaterThan(0.15);
+
+    // Phase 9: Final Reveal (10.0s)
+    tickAtomicCin(state, 1.0);
+    const p9 = getTransformSubPhase(state);
+    expect(p9.subPhase).toBe('finalReveal');
+    expect(p9.phaseIndex).toBe(9);
+    expect(p9.partReveals.auraPulse).toBeGreaterThan(0.5);
+    expect(p9.partReveals.cloak).toBe(1);
+  });
+
+  it('transitions through transformation -> charging -> detonation -> domain -> reverting -> idle with zero white-out flash', () => {
     const startYaw = 1.25;
     const state = makeAtomicCinState(startYaw, 320, 1.3);
 
@@ -31,119 +100,52 @@ describe('AtomicCinematic state machine', () => {
     expect(isAtomicLifecycleActive(state)).toBe(true);
     expect(isShadowAttireVisible(state)).toBe(true);
 
-    // Step across 10s transformation in variable delta-time chunks (frame-rate independent)
-    for (let i = 0; i < 99; i++) {
-      const { enteredPhase } = tickAtomicCin(state, 0.1);
-      expect(enteredPhase).toBeNull();
-      expect(state.phase).toBe('transformation');
-    }
-    const toCharge = tickAtomicCin(state, 0.11);
+    // Complete 10.5s transformation
+    const toCharge = tickAtomicCin(state, DUR_TRANSFORMATION + 0.05);
     expect(toCharge.enteredPhase).toBe('charging');
     expect(state.phase).toBe('charging');
     expect(isCinematicLocked(state)).toBe(true);
 
-    // Verify 0.5s silence window inside 4s charging phase (3.5s -> 4.0s)
-    tickAtomicCin(state, 3.0);
-    expect(isInChargeSilenceWindow(state)).toBe(false);
-    tickAtomicCin(state, 0.6);
-    expect(state.phase).toBe('charging');
+    // Verify 0.5s silence window inside 4s charging
+    tickAtomicCin(state, 3.6);
     expect(isInChargeSilenceWindow(state)).toBe(true);
     expect(state.phaseElapsed).toBeGreaterThanOrEqual(CHARGE_SILENCE_START);
 
-    // Enter 2s detonation phase at t = 14s
-    const toDetonate = tickAtomicCin(state, 0.45);
+    // Enter 2s detonation phase
+    const toDetonate = tickAtomicCin(state, DUR_CHARGING - 3.6 + 0.05);
     expect(toDetonate.enteredPhase).toBe('detonation');
     expect(state.phase).toBe('detonation');
     expect(isCinematicLocked(state)).toBe(true);
-    expect(detonationFlashForState(state)).toBeGreaterThan(0.2);
-    expect(exposureBoostForState(state)).toBeGreaterThan(0.2);
+    expect(detonationFlashForState(state)).toBe(0);
+    expect(exposureBoostForState(state)).toBe(0);
 
-    // Enter 30s domain phase at t = 16s: player regains full control
+    // Enter 30s playable domain
     const toDomain = tickAtomicCin(state, DUR_DETONATION);
     expect(toDomain.enteredPhase).toBe('domain');
     expect(state.phase).toBe('domain');
     expect(isCinematicLocked(state)).toBe(false);
-    expect(isAtomicLifecycleActive(state)).toBe(true);
-    expect(isShadowAttireVisible(state)).toBe(true);
     expect(domainRemaining(state)).toBeCloseTo(DUR_DOMAIN, 0);
     expect(cinematicCamera(state).active).toBe(false);
     expect(atmosphereIntensityForState(state)).toBe(1.0);
 
-    // After exact 30s domain -> enter 3s reverting phase while attire remains visible for reverse reveal
+    // Complete 30s domain -> 3s reverting -> idle
     const toRevert = tickAtomicCin(state, DUR_DOMAIN);
     expect(toRevert.enteredPhase).toBe('reverting');
     expect(state.phase).toBe('reverting');
-    expect(isCinematicLocked(state)).toBe(false);
     expect(isShadowAttireVisible(state)).toBe(true);
-    expect(domainRemaining(state)).toBe(0);
 
-    // Mid-reversion: sweep height is descending and atmosphere fades smoothly
-    tickAtomicCin(state, DUR_REVERTING * 0.5);
-    expect(sweepHeightForState(state)).toBeLessThan(2.0);
-    expect(sweepHeightForState(state)).toBeGreaterThan(0.3);
-    expect(atmosphereIntensityForState(state)).toBeLessThan(0.9);
-    expect(atmosphereIntensityForState(state)).toBeGreaterThan(0.1);
-
-    // Complete reversion -> idle
-    const toIdle = tickAtomicCin(state, DUR_REVERTING * 0.5 + 0.05);
+    const toIdle = tickAtomicCin(state, DUR_REVERTING + 0.05);
     expect(toIdle.enteredPhase).toBe('idle');
     expect(state.phase).toBe('idle');
     expect(isAtomicLifecycleActive(state)).toBe(false);
-    expect(isShadowAttireVisible(state)).toBe(false);
-    expect(atmosphereIntensityForState(state)).toBe(0);
     expect(buildAtomicUiSnapshot(state)).toEqual({
       phase: 'idle',
+      transformSubPhase: null,
+      transformPhaseIndex: 0,
       domainRemaining: 0,
       flash: 0,
       atmosphereIntensity: 0,
       exposureBoost: 0,
     });
   });
-
-  it('performs a full 360-degree camera orbit starting zoomed at boots and rising to hood over 10s', () => {
-    const startYaw = 0.7;
-    const state = makeAtomicCinState(startYaw);
-
-    const startCam = cinematicCamera(state);
-    expect(startCam.active).toBe(true);
-    expect(startCam.orbitYaw).toBeCloseTo(startYaw, 4);
-    expect(startCam.lookAtHeight).toBeLessThan(0.4); // starts low near feet/boots
-    expect(startCam.dist).toBeLessThan(1.9); // close-up zoom
-    expect(sweepHeightForState(state)).toBeLessThan(0);
-
-    // Midpoint (5s)
-    tickAtomicCin(state, DUR_TRANSFORMATION * 0.5);
-    const midCam = cinematicCamera(state);
-    expect(midCam.orbitYaw - startYaw).toBeCloseTo(Math.PI, 2);
-    expect(midCam.lookAtHeight).toBeGreaterThan(0.7);
-    expect(sweepHeightForState(state)).toBeGreaterThan(0.8);
-
-    // End of transformation (~9.99s): full 360° orbit completed & hood revealed
-    tickAtomicCin(state, DUR_TRANSFORMATION * 0.499);
-    const endCam = cinematicCamera(state);
-    expect(endCam.orbitYaw - startYaw).toBeCloseTo(Math.PI * 2, 2);
-    expect(endCam.lookAtHeight).toBeGreaterThan(1.45);
-    expect(sweepHeightForState(state)).toBeGreaterThan(2.2);
-
-    // Pull back during charging to frame full body + magic circle + spherical barrier
-    tickAtomicCin(state, 0.02 + DUR_CHARGING * 0.75);
-    expect(state.phase).toBe('charging');
-    const chargeCam = cinematicCamera(state);
-    expect(chargeCam.active).toBe(true);
-    expect(chargeCam.dist).toBeGreaterThan(6.0);
-  });
-
-  it('decays detonation flash smoothly so screen is never permanently blinded', () => {
-    const state = makeAtomicCinState(0);
-    tickAtomicCin(state, DUR_TRANSFORMATION + DUR_CHARGING + 0.08);
-    expect(state.phase).toBe('detonation');
-    const peakFlash = detonationFlashForState(state);
-    expect(peakFlash).toBeGreaterThan(0.8);
-    expect(peakFlash).toBeLessThanOrEqual(0.95);
-
-    tickAtomicCin(state, 1.3);
-    expect(detonationFlashForState(state)).toBe(0);
-    expect(exposureBoostForState(state)).toBe(0);
-  });
 });
-

@@ -56,7 +56,7 @@ import {
   playSpellCastSound,
   stopAtomicAudio,
 } from './gameplay/combat/CombatAudio';
-import { AtomicPhase, AtomicUiSnapshot } from './systems/AtomicCinematic';
+import { AtomicPhase, AtomicUiSnapshot, TransformSubPhase } from './systems/AtomicCinematic';
 import {
   BASE_MODEL_URLS,
   CharacterAppearanceConfig,
@@ -149,9 +149,31 @@ export function App() {
   const stoneBulwarkPowerRef = useRef(0);
   const [stoneBulwarkActive, setStoneBulwarkActive] = useState(false);
   const [atomicPhase, setAtomicPhase] = useState<AtomicPhase>('idle');
+  const [atomicSubPhase, setAtomicSubPhase] = useState<TransformSubPhase | null>(null);
   const [atomicDomainTimer, setAtomicDomainTimer] = useState(0);
   const [atomicFlash, setAtomicFlash] = useState(0);
   const [atomicAtmosphere, setAtomicAtmosphere] = useState(0);
+  const [reducedEffects, setReducedEffects] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const saved = window.localStorage.getItem('greed_island_reduced_fx');
+    if (saved === '1' || saved === 'true') return true;
+    if (saved === '0' || saved === 'false') return false;
+    return (
+      (window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+      /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+    );
+  });
+  const toggleReducedEffects = useCallback(() => {
+    setReducedEffects((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('greed_island_reduced_fx', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
   const [atomicTrigger, setAtomicTrigger] = useState<{
     id: number;
     power: number;
@@ -442,6 +464,7 @@ export function App() {
   const handleAtomicStateChange = useCallback(
     (snap: AtomicUiSnapshot) => {
       setAtomicPhase(snap.phase);
+      setAtomicSubPhase(snap.transformSubPhase);
       setAtomicDomainTimer(snap.domainRemaining);
       setAtomicFlash(snap.flash);
       setAtomicAtmosphere(snap.atmosphereIntensity);
@@ -1352,6 +1375,7 @@ export function App() {
                   atomicTrigger={atomicTrigger}
                   atomicCancelNonce={atomicCancelNonce}
                   onAtomicStateChange={handleAtomicStateChange}
+                  reducedEffects={reducedEffects}
                   isCardCastingLocked={isAtomicCinematicLocked}
                   initialSpawn={mpLocalSpawn}
                   characterName={isMultiplayerActive ? mpCharacterName : null}
@@ -1408,6 +1432,7 @@ export function App() {
                 atomicTrigger={atomicTrigger}
                 atomicCancelNonce={atomicCancelNonce}
                 onAtomicStateChange={handleAtomicStateChange}
+                reducedEffects={reducedEffects}
                 isCardCastingLocked={isAtomicCinematicLocked}
                 initialSpawn={mpLocalSpawn}
                 characterName={isMultiplayerActive ? mpCharacterName : null}
@@ -1474,12 +1499,12 @@ export function App() {
         </SceneErrorBoundary>
         <CinematicPostProcessing
           bloomStrength={
-            atomicFlash > 0.2
-              ? 0.72
-              : atomicPhase === 'charging'
-                ? 0.44
+            atomicPhase === 'charging'
+              ? 0.32
+              : atomicPhase === 'transformation'
+                ? 0.26
                 : isShadowSovereign
-                  ? 0.34
+                  ? 0.24
                   : 0.2
           }
         />
@@ -1511,9 +1536,12 @@ export function App() {
         searingActive={searingBuffTimer > 0}
         stoneBulwarkActive={stoneBulwarkActive}
         atomicPhase={atomicPhase}
+        atomicSubPhase={atomicSubPhase}
         atomicTransforming={isAtomicCinematicLocked}
         atomicDomainTimer={atomicDomainTimer}
         atomicFlash={atomicFlash}
+        reducedEffects={reducedEffects}
+        onToggleReducedEffects={toggleReducedEffects}
         isDead={isDead}
         isFlying={isFlying}
         hasWeapon={hasWeapon}
