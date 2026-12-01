@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { ISLAND_RADIUS } from '../../types/game';
-import { getGroundHeight, getTerrainNormal, getWaterSurfaceY } from '../../world/terrain';
-import { resolveWorldCollision } from '../../systems/worldCollision';
+import {
+  ISLAND_WORLD_PHYSICS,
+  WorldPhysicsProvider,
+} from '../../systems/worldPhysics';
 import {
   AIR_DRAG_COEFF,
   BUOYANCY_STIFFNESS,
@@ -76,6 +77,7 @@ export class CharacterController {
   public yaw = 0;
   public grounded = true;
 
+  private worldPhysics: WorldPhysicsProvider;
   private keys: Record<string, boolean> = {};
   private touchMoveX = 0;
   private touchMoveY = 0;
@@ -156,8 +158,21 @@ export class CharacterController {
     slopePitch: 0,
   };
 
-  constructor(initialX = 0, initialZ = 0) {
-    this.position = new THREE.Vector3(initialX, getGroundHeight(initialX, initialZ), initialZ);
+  constructor(
+    initialX = 0,
+    initialZ = 0,
+    worldPhysics: WorldPhysicsProvider = ISLAND_WORLD_PHYSICS
+  ) {
+    this.worldPhysics = worldPhysics;
+    this.position = new THREE.Vector3(
+      initialX,
+      worldPhysics.getGroundHeight(initialX, initialZ),
+      initialZ
+    );
+  }
+
+  public setWorldPhysics(worldPhysics: WorldPhysicsProvider): void {
+    this.worldPhysics = worldPhysics;
   }
 
   public setKey(code: string, pressed: boolean): void {
@@ -368,9 +383,9 @@ export class CharacterController {
     for (let s = 0; s < 4; s++) {
       this.position.x += stepX;
       this.position.z += stepZ;
-      resolveWorldCollision(this.position, this.velocity, 0.44, 1.82);
+      this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
     }
-    const groundY = getGroundHeight(this.position.x, this.position.z);
+    const groundY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z);
     if (this.position.y < groundY) {
       this.position.y = groundY;
       this.velocity.y = 0;
@@ -415,7 +430,7 @@ export class CharacterController {
 
   public reviveAt(x = 0, z = 0): void {
     this.isDead = false;
-    this.position.set(x, getGroundHeight(x, z), z);
+    this.position.set(x, this.worldPhysics.getGroundHeight(x, z), z);
     this.velocity.set(0, 0, 0);
     this.yaw = 0;
     this.grounded = true;
@@ -624,9 +639,9 @@ export class CharacterController {
       const accel = this.moveDir.lengthSq() > 0.01 ? 6.5 : 4.5;
       this.velocity.lerp(targetVel, 1 - Math.exp(-accel * safeDt));
       this.position.addScaledVector(this.velocity, safeDt);
-      resolveWorldCollision(this.position, this.velocity, 0.44, 1.82);
+      this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
 
-      const floorY = getGroundHeight(this.position.x, this.position.z) + 0.4;
+      const floorY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z) + 0.4;
       if (this.position.y < floorY) {
         this.position.y = floorY;
         if (this.velocity.y < 0) this.velocity.y = 0;
@@ -660,14 +675,16 @@ export class CharacterController {
         this.moveDir.normalize();
       }
 
-      const waterY = getWaterSurfaceY(this.position.x, this.position.z, this.elapsedTime);
-      const groundHereY = getGroundHeight(this.position.x, this.position.z);
+      const waterY = this.worldPhysics.getWaterSurfaceY
+        ? this.worldPhysics.getWaterSurfaceY(this.position.x, this.position.z, this.elapsedTime)
+        : -999;
+      const groundHereY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z);
       const submersion = waterY - this.position.y;
       const waterDepth = waterY - groundHereY;
       inWater = submersion > 0.05 && waterDepth > 0.05;
       isSwimming = submersion >= SWIM_SUBMERSION_DEPTH && waterDepth >= SWIM_SUBMERSION_DEPTH;
 
-      getTerrainNormal(this.position.x, this.position.z, this.normalVec);
+      this.worldPhysics.getTerrainNormal(this.position.x, this.position.z, this.normalVec);
       onSteepSlope = !isSwimming && this.grounded && this.normalVec.y < MAX_WALKABLE_NORMAL_Y;
 
       const hasMoveInput = this.moveDir.lengthSq() > 0.01;
@@ -840,10 +857,10 @@ export class CharacterController {
       this.position.z += this.velocity.z * safeDt;
       this.position.y += this.velocity.y * safeDt;
 
-      // Solid O(1) spatial-hash collision against buildings, walls, gates, rocks & tree trunks
-      resolveWorldCollision(this.position, this.velocity, 0.44, 1.82);
+      // Solid O(1) spatial-hash collision against arena / world props
+      this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
 
-      const groundY = getGroundHeight(this.position.x, this.position.z);
+      const groundY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z);
       if (this.position.y <= groundY) {
         this.jumpStartHoldTimer = 0;
         if (!this.grounded && !isSwimming && waterY - groundY < 1.2) {
@@ -883,7 +900,7 @@ export class CharacterController {
     }
 
     const distFromCenter = Math.hypot(this.position.x, this.position.z);
-    const maxR = ISLAND_RADIUS - 5;
+    const maxR = this.worldPhysics.maxRadius;
     if (distFromCenter > maxR) {
       const ratio = maxR / distFromCenter;
       this.position.x *= ratio;

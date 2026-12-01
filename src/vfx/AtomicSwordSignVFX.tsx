@@ -52,6 +52,7 @@ export function AtomicSwordSignVFX({
   const trailCountRef = useRef(0);
   const hasPrevSampleRef = useRef(false);
   const sealPosRef = useRef(new THREE.Vector3());
+  const focusPosRef = useRef(new THREE.Vector3());
   const bladeBaseVecRef = useRef(new THREE.Vector3());
   const bladeTipVecRef = useRef(new THREE.Vector3());
 
@@ -307,8 +308,9 @@ export function AtomicSwordSignVFX({
         const cp = phaseProgress(cin);
         const snapT = THREE.MathUtils.clamp(cp / 0.72, 0, 1);
         const easedSnap = snapT * snapT * snapT;
-        sealGroupRef.current.position.copy(frontAnchor).lerp(tip, easedSnap);
-        sealScale = THREE.MathUtils.lerp(1.4, 0.14, easedSnap);
+        const focusPt = focusPosRef.current.copy(base).lerp(tip, 0.58);
+        sealGroupRef.current.position.copy(frontAnchor).lerp(focusPt, easedSnap);
+        sealScale = THREE.MathUtils.lerp(1.35, 0.14, easedSnap);
         sealAlpha = (1 - Math.max(0, (cp - 0.72) / 0.28)) * 0.98;
       } else {
         sealAlpha = 0;
@@ -328,24 +330,24 @@ export function AtomicSwordSignVFX({
       }
     }
 
-    // 3. Dark Obsidian Void Compression Singularity on Blade Tip ("...Am...")
+    // 3. Dark Obsidian Void Compression Singularity on Blade Center ("...Am...")
     if (voidCoreRef.current) {
       const showCore = phase === 'charging' || showBurstFade;
       voidCoreRef.current.visible = showCore;
       if (showCore) {
-        voidCoreRef.current.position.copy(tip);
+        voidCoreRef.current.position.copy(base).lerp(tip, 0.58);
         voidCoreRef.current.lookAt(camera.position);
         if (phase === 'charging') {
           const cp = phaseProgress(cin);
           const pinch = cp > 0.72 ? (cp - 0.72) / 0.28 : 0;
-          const r = THREE.MathUtils.lerp(0.06, 0.34, Math.sin(Math.min(1, cp * 1.35) * Math.PI * 0.5)) *
+          const r = THREE.MathUtils.lerp(0.05, 0.24, Math.sin(Math.min(1, cp * 1.35) * Math.PI * 0.5)) *
             (1 - pinch * 0.55);
           voidCoreRef.current.scale.setScalar(r);
           voidRimMat.opacity = Math.min(1, cp * 1.8) * (1 - pinch * 0.2);
           voidRimMat.color.set(pinch > 0.15 ? '#67e8f9' : '#c084fc');
         } else {
           const boom = cin.phaseElapsed / 0.45;
-          voidCoreRef.current.scale.setScalar(0.18 + boom * 2.2);
+          voidCoreRef.current.scale.setScalar(0.16 + boom * 1.45);
           voidRimMat.opacity = Math.max(0, 1 - boom);
         }
       }

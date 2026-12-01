@@ -34,6 +34,7 @@ export interface CombatVFXProps {
   shieldActive?: boolean;
   windstepActive?: boolean;
   reducedEffects?: boolean;
+  getGroundHeightFn?: (x: number, z: number) => number;
   onDamageNumber?: (ev: FloatingDamageEvent) => void;
   onHitBossAt?: (
     pos: Vec3,
@@ -1183,6 +1184,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       shieldActive = false,
       windstepActive = false,
       reducedEffects,
+      getGroundHeightFn = getGroundHeight,
       onDamageNumber,
       onHitBossAt,
     },
@@ -1194,6 +1196,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
     const enemiesLatestRef = useRef(enemiesRef);
     enemiesLatestRef.current = enemiesRef;
+    const groundHeightRef = useRef(getGroundHeightFn);
+    groundHeightRef.current = getGroundHeightFn;
+    const resolveGroundY = (x: number, z: number) => groundHeightRef.current(x, z);
     const onDamageLatestRef = useRef(onDamageNumber);
     onDamageLatestRef.current = onDamageNumber;
     const onHitBossLatestRef = useRef(onHitBossAt);
@@ -1915,7 +1920,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         sw.active = true;
         sw.maxLife = 0.48;
         sw.life = sw.maxLife;
-        sw.pos.set(pos.x, getGroundHeight(pos.x, pos.z) + 0.09, pos.z);
+        sw.pos.set(pos.x, resolveGroundY(pos.x, pos.z) + 0.09, pos.z);
         sw.color.set(colorHex);
         sw.maxRadius = maxRadius;
         break;
@@ -2172,7 +2177,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           const target = findBestTargetInCone(origin, fwdX, fwdZ, 12, 0.45);
           const gx = target ? target.position.x : origin.x + fwdX * 5.2;
           const gz = target ? target.position.z : origin.z + fwdZ * 5.2;
-          const gy = getGroundHeight(gx, gz) + 0.12;
+          const gy = resolveGroundY(gx, gz) + 0.12;
           const gPos = { x: gx, y: gy, z: gz };
           emitShockwave(gPos, '#7c3aed', 5.5);
 
@@ -2217,7 +2222,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             const pullZ = origin.z + fwdZ * 1.9;
             target.position.x = THREE.MathUtils.lerp(target.position.x, pullX, 0.85);
             target.position.z = THREE.MathUtils.lerp(target.position.z, pullZ, 0.85);
-            target.position.y = getGroundHeight(target.position.x, target.position.z);
+            target.position.y = resolveGroundY(target.position.x, target.position.z);
             emitShockwave(target.position, '#38bdf8', 2.8);
             damageEnemy(target, power, -fwdX, -fwdZ, 1.0, '#38bdf8', false);
           } else {
@@ -2249,7 +2254,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
         castSanctuaryDome(origin, durationSec = 8) {
           playSpellCastSound('shield');
-          const gy = getGroundHeight(origin.x, origin.z) + 0.1;
+          const gy = resolveGroundY(origin.x, origin.z) + 0.1;
           emitShockwave(origin, '#6366f1', 5.8);
           for (const z of zonesRef.current) {
             if (z.active) continue;
@@ -2270,7 +2275,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           playSpellCastSound('dash');
           const fwdX = Math.sin(yaw);
           const fwdZ = Math.cos(yaw);
-          const gy = getGroundHeight(origin.x, origin.z) + 0.1;
+          const gy = resolveGroundY(origin.x, origin.z) + 0.1;
           emitShockwave(origin, '#d946ef', 2.8);
           for (const z of zonesRef.current) {
             if (z.active) continue;
@@ -2297,7 +2302,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         },
 
         castAtomicCharge(origin, chargeDuration = 4.0) {
-          const gy = getGroundHeight(origin.x, origin.z) + 0.16;
+          const gy = resolveGroundY(origin.x, origin.z) + 0.16;
           const at = atomicStateRef.current;
           at.phase = 'charging';
           at.origin.set(origin.x, gy, origin.z);
@@ -2320,7 +2325,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         detonateAtomicBoom(origin, power, searingMult = 1) {
           playAtomicExplosionSound();
           const finalPower = Math.round(power * searingMult);
-          const gy = getGroundHeight(origin.x, origin.z) + 0.16;
+          const gy = resolveGroundY(origin.x, origin.z) + 0.16;
           const at = atomicStateRef.current;
           at.phase = 'domain';
           at.origin.set(origin.x, gy, origin.z);
@@ -2419,7 +2424,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
         spawnGroundDust(pos, dirX, dirZ, count = 4) {
           let spawned = 0;
-          const gy = getGroundHeight(pos.x, pos.z);
+          const gy = resolveGroundY(pos.x, pos.z);
           for (const d of dustRef.current) {
             if (d.active) continue;
             d.active = true;
@@ -2587,7 +2592,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         }
 
         let detonated = slot.life <= 0;
-        const groundY = getGroundHeight(slot.pos.x, slot.pos.z);
+        const groundY = resolveGroundY(slot.pos.x, slot.pos.z);
         if (!detonated && slot.pos.y <= groundY + 0.18) {
           slot.pos.y = groundY + 0.2;
           detonated = true;
@@ -2660,7 +2665,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         }
 
         wave.pos.addScaledVector(wave.dir, 24 * dt);
-        wave.pos.y = getGroundHeight(wave.pos.x, wave.pos.z) + 1.05;
+        wave.pos.y = resolveGroundY(wave.pos.x, wave.pos.z) + 1.05;
 
         const p = 1 - wave.life / wave.maxLife;
         mesh.visible = true;
@@ -2726,7 +2731,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         if (z.kind === 'decoy') {
           z.pos.addScaledVector(z.vel, dt);
           z.vel.multiplyScalar(Math.exp(-1.1 * dt));
-          z.pos.y = getGroundHeight(z.pos.x, z.pos.z) + 0.1;
+          z.pos.y = resolveGroundY(z.pos.x, z.pos.z) + 0.1;
         }
 
         const fadeIn = Math.min(1, (z.maxLife - z.life) * 4);
@@ -2784,7 +2789,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
                   const pull = Math.min(dist - 0.5, 5.2 * dt);
                   enemy.position.x += (dx / dist) * pull;
                   enemy.position.z += (dz / dist) * pull;
-                  enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
+                  enemy.position.y = resolveGroundY(enemy.position.x, enemy.position.z);
                 }
                 if (doTick) {
                   damageEnemy(
@@ -2844,7 +2849,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               if (dist > 1.2 && dist < 11) {
                 enemy.position.x += (dx / dist) * 2.4 * dt;
                 enemy.position.z += (dz / dist) * 2.4 * dt;
-                enemy.position.y = getGroundHeight(enemy.position.x, enemy.position.z);
+                enemy.position.y = resolveGroundY(enemy.position.x, enemy.position.z);
               }
             }
           }
@@ -3194,7 +3199,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
                 atomicCircleMeshRef.current.visible = true;
                 atomicCircleMat.uniforms.uExpand.value = THREE.MathUtils.lerp(0.06, 1.0, easedBoom);
                 atomicCircleMat.uniforms.uOpacity.value =
-                  (0.32 * domainPulse + flashDecay * 0.44) * fadeTail;
+                  (0.18 * domainPulse + flashDecay * 0.44) * fadeTail;
               }
 
               // High-contrast Small-Magic-style dark obsidian explosion sphere + neon rim

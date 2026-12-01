@@ -23,8 +23,10 @@ describe('unified PC-to-mobile controls and device detection', () => {
     expect(actions.has('activateSlot2')).toBe(true);
     expect(actions.has('activateSlot3')).toBe(true);
     expect(actions.has('activateSlot4')).toBe(true);
+    expect(actions.has('atomicBurst')).toBe(true);
     expect(actions.has('revive')).toBe(true);
     expect(actions.has('closeOverlay')).toBe(true);
+    expect(resolveKeyboardGameAction('KeyV', false, false, false)).toBe('atomicBurst');
 
     for (const entry of PC_TO_MOBILE_CONTROLS) {
       expect(entry.pcInput.trim().length).toBeGreaterThan(0);

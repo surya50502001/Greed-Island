@@ -15,6 +15,7 @@ export type GameActionId =
   | 'activateSlot2'
   | 'activateSlot3'
   | 'activateSlot4'
+  | 'atomicBurst'
   | 'revive'
   | 'closeOverlay';
 
@@ -91,6 +92,12 @@ export const PC_TO_MOBILE_CONTROLS: readonly ControlMappingEntry[] = [
     pcInput: '1',
     description: 'Activate Active Card Slot 1 (e.g. Flight)',
     mobileEquivalent: 'Quick Card Slot 1 button',
+  },
+  {
+    action: 'atomicBurst',
+    pcInput: 'V',
+    description: 'Unleash Sword-Sign & I Am Atomic',
+    mobileEquivalent: 'Atomic card slot button',
   },
   {
     action: 'activateSlot2',
@@ -188,6 +195,8 @@ export function resolveKeyboardGameAction(
       return 'activateSlot3';
     case 'Digit4':
       return 'activateSlot4';
+    case 'KeyV':
+      return 'atomicBurst';
     default:
       return null;
   }

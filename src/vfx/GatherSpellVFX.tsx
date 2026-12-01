@@ -6,7 +6,6 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 
 interface GatherSpellVFXProps {
@@ -29,33 +28,32 @@ export function GatherSpellVFX({
   const rockInstRef = useRef<THREE.InstancedMesh>(null);
   const intensityRef = useRef(0);
 
-  const rockGltf = useGLTF('/models/nature/Rock_1.glb');
-
-  // Extract first mesh geometry & material from Rock_1.glb (no BoxGeometry/SphereGeometry!)
+  // Pure procedural faceted rock debris (zero external .glb fetch)
   const { rockGeo, rockMat } = useMemo(() => {
-    let foundGeo: THREE.BufferGeometry | null = null;
-    let foundMat: THREE.Material | null = null;
-    rockGltf.scene.traverse((obj) => {
-      if (!foundGeo && (obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        foundGeo = mesh.geometry;
-        foundMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-      }
+    const geo = new THREE.IcosahedronGeometry(1.0, 0).toNonIndexed();
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const n = 0.8 + 0.25 * Math.sin(vx * 4.2 + vy * 3.1 - vz * 2.7);
+      pos.setXYZ(i, vx * n, vy * n * 0.72, vz * n);
+    }
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({
+      color: '#78716c',
+      roughness: 0.9,
+      flatShading: true,
     });
-    const clonedMat: THREE.Material = foundMat
-      ? (foundMat as THREE.Material).clone()
-      : new THREE.MeshStandardMaterial({ color: '#78716c', roughness: 0.9 });
-    return {
-      rockGeo: foundGeo ?? new THREE.BufferGeometry(),
-      rockMat: clonedMat,
-    };
-  }, [rockGltf.scene]);
+    return { rockGeo: geo, rockMat: mat };
+  }, []);
 
   useEffect(() => {
     return () => {
+      rockGeo.dispose();
       rockMat.dispose();
     };
-  }, [rockMat]);
+  }, [rockGeo, rockMat]);
 
   // Particle vortex geometry
   const { particleGeo, particleSeeds } = useMemo(() => {

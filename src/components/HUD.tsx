@@ -17,6 +17,7 @@ import {
   WingIcon,
 } from './GameIcons';
 import { CardArtScene } from './ArcaneCardView';
+import type { ArenaWaveStatus } from '../domain/enemies/arenaWaves';
 import {
   AtomicPhase,
   DUR_DOMAIN,
@@ -63,6 +64,7 @@ interface HUDProps {
   onOpenSettings?: () => void;
   deckState?: PlayerDeckState;
   castBanner?: string | null;
+  waveStatus?: ArenaWaveStatus | null;
 }
 
 export const HUD: React.FC<HUDProps> = ({
@@ -100,6 +102,7 @@ export const HUD: React.FC<HUDProps> = ({
   onOpenSettings,
   deckState,
   castBanner = null,
+  waveStatus = null,
 }) => {
   const activeStyle = deckState ? COMBAT_STYLES[deckState.combatStyle] : null;
   void onOpenSettings;
@@ -134,10 +137,56 @@ export const HUD: React.FC<HUDProps> = ({
           width: '100%',
           display: 'flex',
           flexDirection: 'column',
-          alignItems: 'center',
-          gap: '10px',
+          alignItems: 'flex-start',
+          gap: '8px',
         }}
       >
+        {waveStatus && (
+          <div
+            style={{
+              position: 'fixed',
+              top: '14px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              padding: '6px 14px',
+              borderRadius: '999px',
+              background:
+                waveStatus.clearingCountdown > 0
+                  ? 'linear-gradient(135deg, rgba(16, 42, 34, 0.92), rgba(20, 83, 45, 0.88))'
+                  : 'rgba(15, 23, 42, 0.88)',
+              border:
+                waveStatus.clearingCountdown > 0
+                  ? '1px solid rgba(52, 211, 153, 0.82)'
+                  : '1px solid rgba(56, 189, 248, 0.52)',
+              color: waveStatus.clearingCountdown > 0 ? '#a7f3d0' : '#e0f2fe',
+              fontSize: '11px',
+              fontWeight: 800,
+              letterSpacing: '0.07em',
+              fontVariantNumeric: 'tabular-nums',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '10px',
+              boxShadow: '0 4px 16px rgba(0, 0, 0, 0.45)',
+              backdropFilter: 'blur(8px)',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span>WAVE {waveStatus.wave}</span>
+            <span style={{ opacity: 0.45 }}>•</span>
+            {waveStatus.clearingCountdown > 0 ? (
+              <span>
+                CLEARED · NEXT {waveStatus.clearingCountdown.toFixed(1)}s
+              </span>
+            ) : (
+              <span>
+                FOES {waveStatus.aliveCount}/{waveStatus.totalInWave}
+              </span>
+            )}
+            <span style={{ opacity: 0.45 }}>•</span>
+            <span style={{ color: '#fde047' }}>SCORE {waveStatus.score}</span>
+          </div>
+        )}
+
         {/* Player Health Plate */}
         <div
           style={{
@@ -145,8 +194,8 @@ export const HUD: React.FC<HUDProps> = ({
             top: hideKeyboardHints ? 'calc(12px + env(safe-area-inset-top, 0px))' : undefined,
             left: hideKeyboardHints ? 'calc(104px + env(safe-area-inset-left, 0px))' : undefined,
             alignSelf: 'flex-start',
-            marginTop: hideKeyboardHints ? undefined : '138px',
-            width: hideKeyboardHints ? '128px' : '160px',
+            marginTop: hideKeyboardHints ? undefined : '0px',
+            width: hideKeyboardHints ? '128px' : '168px',
             padding: hideKeyboardHints ? '5px 8px' : '6px 10px',
             borderRadius: '4px',
             background: 'rgba(20, 18, 16, 0.82)',
@@ -247,15 +296,19 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
 
         {/* Active ability tags (sleek dark-stone & brass, zero emoji clutter) */}
+        {/* Active ability tags (tucked neatly under HP bar so center hero remains clear) */}
         <div
           style={{
             display: 'flex',
             gap: '6px',
             flexWrap: 'wrap',
-            justifyContent: 'center',
+            justifyContent: 'flex-start',
+            alignSelf: 'flex-start',
+            maxWidth: '280px',
             marginTop: hideKeyboardHints ? '48px' : undefined,
           }}
         >
+
           {multiplayerStatus && multiplayerStatus !== 'connected' && (
             <div
               style={{
@@ -930,8 +983,8 @@ export const HUD: React.FC<HUDProps> = ({
             {isGrimoireOpen
               ? '1–4 Equip Slot  •  Enter Cast  •  G Close'
               : hasWeapon
-                ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [G] Grimoire  •  [M] Map'
-                : 'Press [1–4] Cast  •  [G] Grimoire  •  [M] Map'}
+                ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [V] Atomic  •  [G] Grimoire'
+                : 'Press [1–4] Cast  •  [V] Atomic  •  [G] Grimoire'}
           </div>
         )}
       </div>

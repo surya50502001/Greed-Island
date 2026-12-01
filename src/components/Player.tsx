@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { getGroundHeight } from '../world/terrain';
-import { clampCameraAgainstColliders } from '../systems/worldCollision';
+import {
+  ISLAND_WORLD_PHYSICS,
+  WorldPhysicsProvider,
+} from '../systems/worldPhysics';
 import { EnemyEntity } from './Enemies';
 import {
   ActiveComboStep,
@@ -134,6 +136,7 @@ interface PlayerProps {
   atomicCancelNonce?: number;
   onAtomicStateChange?: (snapshot: AtomicUiSnapshot) => void;
   reducedEffects?: boolean;
+  worldPhysics?: WorldPhysicsProvider;
   isCardCastingLocked?: boolean;
   initialSpawn?: { x: number; y: number; z: number; yaw: number } | null;
   characterName?: string | null;
@@ -191,6 +194,7 @@ export function Player({
   atomicCancelNonce = 0,
   onAtomicStateChange,
   reducedEffects,
+  worldPhysics = ISLAND_WORLD_PHYSICS,
   isCardCastingLocked = false,
   initialSpawn = null,
   characterName = null,
@@ -235,8 +239,14 @@ export function Player({
     return { generatedClips: clips, mixer: m, actions: act };
   }, [scene, animations, mixamoGltf]);
 
-  const controllerRef = useRef<CharacterController>(new CharacterController(0, 0));
+  const controllerRef = useRef<CharacterController>(
+    new CharacterController(0, 0, worldPhysics)
+  );
   const appliedSpawnKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    controllerRef.current.setWorldPhysics(worldPhysics);
+  }, [worldPhysics]);
 
   useEffect(() => {
     if (!initialSpawn) return;
@@ -1109,7 +1119,11 @@ export function Player({
         ctrl.position.y + camHeight,
         ctrl.position.z - Math.cos(sample.yaw) * flyDist + rightZ * latShift
       );
-      const safeGroundCam = getGroundHeight(travelCamDesiredRef.current.x, travelCamDesiredRef.current.z) + 0.7;
+      const safeGroundCam =
+        worldPhysics.getGroundHeight(
+          travelCamDesiredRef.current.x,
+          travelCamDesiredRef.current.z
+        ) + 0.7;
       if (travelCamDesiredRef.current.y < safeGroundCam) {
         travelCamDesiredRef.current.y = safeGroundCam;
       }
@@ -1853,11 +1867,11 @@ export function Player({
     let camY = lookAtY + camDist * Math.sin(pitch);
 
     const terrainClearance = useCinCam ? 0.32 : 0.6;
-    const terrainUnderCam = getGroundHeight(camX, camZ) + terrainClearance;
+    const terrainUnderCam = worldPhysics.getGroundHeight(camX, camZ) + terrainClearance;
     if (camY < terrainUnderCam) camY = terrainUnderCam;
 
     camPosRef.current.set(camX, camY, camZ);
-    clampCameraAgainstColliders(camTargetRef.current, camPosRef.current, 0.35);
+    worldPhysics.clampCameraAgainstColliders(camTargetRef.current, camPosRef.current, 0.35);
     const camLerpRate = useCinCam && cinCam ? cinCam.lerpRate : 15;
     camera.position.lerp(camPosRef.current, 1 - Math.exp(-camLerpRate * rawDt));
     if (shakeIntensityRef.current > 0.002) {
@@ -1884,7 +1898,7 @@ export function Player({
 
   return (
     <>
-      <group ref={groupRef} position={[0, getGroundHeight(0, 0), 0]}>
+      <group ref={groupRef} position={[0, worldPhysics.getGroundHeight(0, 0), 0]}>
       {characterName && <Nameplate name={characterName} accentColor={styleAccent} />}
       <group ref={tiltGroupRef}>
         <group

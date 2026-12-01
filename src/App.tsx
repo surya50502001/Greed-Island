@@ -33,10 +33,16 @@ import {
   computeStyledMaxHp,
 } from './core/combatStyles';
 import { usePlayerDeckStore } from './core/playerDeckStore';
-import { getGroundHeight, getTerrainHeight } from './world/terrain';
-import { World } from './components/World';
-import { MiniMap } from './components/MiniMap';
-import { createInitialEnemies, Enemies, EnemyEntity } from './components/Enemies';
+import { getTerrainHeight } from './world/terrain';
+import { getArenaGroundHeight } from './world/proceduralArena';
+import { ARENA_WORLD_PHYSICS } from './systems/worldPhysics';
+import { ProceduralArenaWorld } from './components/ProceduralArenaWorld';
+import { EnemyEntity } from './components/Enemies';
+import { ProceduralEnemies } from './components/ProceduralEnemies';
+import {
+  ArenaWaveStatus,
+  spawnArenaWaveEnemies,
+} from './domain/enemies/arenaWaves';
 import {
   FloatingDamageEvent,
   MeleeHitCheckParams,
@@ -95,11 +101,6 @@ import {
   getSlotIndexForAction,
   resolveKeyboardGameAction,
 } from './domain/input/controls';
-import { RaidBossActor } from './components/raids/RaidBossActor';
-import { RaidNotifications } from './components/raids/RaidNotifications';
-import { IslandMapModal } from './components/raids/IslandMapModal';
-import { RaidGatheringPanel } from './components/raids/RaidGatheringPanel';
-import { RaidEncounterHUD } from './components/raids/RaidEncounterHUD';
 import { RaidRewardModal } from './components/raids/RaidRewardModal';
 import {
   GreedSignalRClient,
@@ -282,9 +283,22 @@ export function App() {
   
 
 
-  const playerPosRef = useRef<THREE.Vector3>(new THREE.Vector3(0, getGroundHeight(0, 0), 0));
+  const playerPosRef = useRef<THREE.Vector3>(
+    new THREE.Vector3(0, getArenaGroundHeight(0, 0), 0)
+  );
   const playerYawRef = useRef<number>(0);
-  const enemiesRef = useRef<EnemyEntity[]>(createInitialEnemies());
+  const enemiesRef = useRef<EnemyEntity[]>(
+    spawnArenaWaveEnemies(1, getArenaGroundHeight)
+  );
+  const [waveStatus, setWaveStatus] = useState<ArenaWaveStatus>({
+    wave: 1,
+    totalInWave: enemiesRef.current.length,
+    aliveCount: enemiesRef.current.length,
+    kills: 0,
+    score: 0,
+    clearingCountdown: 0,
+  });
+  const [waveResetNonce, setWaveResetNonce] = useState(0);
   const combatBridgeRef = useRef<PlayerCombatBridge | null>(null);
   const touchBridgeRef = useRef<PlayerTouchBridge | null>(null);
   const vfxRef = useRef<CombatVFXHandle | null>(null);
@@ -800,7 +814,7 @@ export function App() {
 
   const handlePlayerHit = useCallback(
     (damage: number, sourceId: string) => {
-      if (playerHp <= 0) return;
+      if (playerHp <= 0 || isAtomicCinematicLocked) return;
       const now = performance.now();
       if (now - lastDamageTimeRef.current < PLAYER_DAMAGE_COOLDOWN * 1000) {
         return;
@@ -902,8 +916,40 @@ export function App() {
     setStoneBulwarkActive(false);
     cancelAtomicCinematic();
     lastDamageTimeRef.current = 0;
+    setWaveResetNonce((n) => n + 1);
     combatBridgeRef.current?.reviveAtStartingPlaza();
   }, [styledMaxHp, cancelAtomicCinematic]);
+
+  const handleWaveCleared = useCallback(
+    (completedWave: number, bonusScore: number) => {
+      const healAmt = Math.max(15, Math.round(styledMaxHp * 0.25));
+      setPlayerHp((prev) => Math.min(styledMaxHp, prev + healAmt));
+      showCastBanner(
+        `✦ WAVE ${completedWave} CLEARED! (+${bonusScore} PTS · +${healAmt} HP)`
+      );
+    },
+    [styledMaxHp, showCastBanner]
+  );
+
+  // Unused raid scaffolding kept cleanly disabled in Step-1 Procedural Arena loop
+  void raidSeqRef;
+  void nextAutoRaidAtRef;
+  void raidUiTick;
+  void setRaidUiTick;
+  void dismissedRaidIds;
+  void setDismissedRaidIds;
+  void selectedMapRaidId;
+  void setSelectedMapRaidId;
+  void trackedRaidId;
+  void setTrackedRaidId;
+  void createRaidEvent;
+  void forceStartGatheringRaid;
+  void joinRaid;
+  void leaveRaid;
+  void rollRaidTier;
+  void selectRaidSpawnLocation;
+  void allTravelLandmarks;
+  void handleSelectMapTravel;
 
   const spawnPrototypeRaid = useCallback((immediateGathering = false) => {
     const now = Date.now() / 1000;
@@ -1163,6 +1209,9 @@ export function App() {
           setIsGrimoireOpen(false);
           setIsMapOpen(false);
           break;
+        case 'atomicBurst':
+          handleActivateCard('i_am_atomic', true);
+          break;
         default: {
           const slotIdx = getSlotIndexForAction(action);
           if (slotIdx !== null) {
@@ -1206,6 +1255,12 @@ export function App() {
           r.location.z - playerPosRef.current.z
         ) <= 17
     ) ?? null;
+  void activeSceneRaid;
+  void nearbyGatheringRaid;
+  void handleJoinRaid;
+  void handleLeaveRaid;
+  void handleBeginEncounter;
+  void mapTravelMode;
 
   // Cleanup any active Atomic audio on unmount
   useEffect(() => {
@@ -1291,21 +1346,23 @@ export function App() {
 
         <SceneErrorBoundary label="World">
           <Suspense fallback={null}>
-            <World />
+            <ProceduralArenaWorld reducedEffects={reducedEffects} />
           </Suspense>
         </SceneErrorBoundary>
 
         <SceneErrorBoundary label="Enemies">
-          <Suspense fallback={null}>
-            <Enemies
-              enemiesRef={enemiesRef}
-              playerPosRef={playerPosRef}
-              isInvisible={isInvisible}
-              isFlying={isFlying}
-              isPlayerDead={isDead}
-              onPlayerHit={handlePlayerHit}
-            />
-          </Suspense>
+          <ProceduralEnemies
+            enemiesRef={enemiesRef}
+            playerPosRef={playerPosRef}
+            isInvisible={isInvisible}
+            isFlying={isFlying}
+            isPlayerDead={isDead}
+            keepClearRadius={isAtomicCinematicLocked ? 4.2 : 1.75}
+            waveResetNonce={waveResetNonce}
+            onPlayerHit={handlePlayerHit}
+            onWaveStatusChange={setWaveStatus}
+            onWaveCleared={handleWaveCleared}
+          />
         </SceneErrorBoundary>
 
         <CombatVFX
@@ -1315,22 +1372,10 @@ export function App() {
           shieldActive={shieldHp > 0 || ironResolveTimer > 0}
           windstepActive={windstepTimer > 0}
           reducedEffects={reducedEffects}
+          getGroundHeightFn={getArenaGroundHeight}
           onDamageNumber={handleDamageNumber}
           onHitBossAt={handleSpellBossCheck}
         />
-
-        <SceneErrorBoundary label="RaidBoss">
-          <Suspense fallback={null}>
-            <RaidBossActor
-              raid={activeSceneRaid}
-              bossRef={activeBossRef}
-              playerPosRef={playerPosRef}
-              isInvisible={isInvisible}
-              isPlayerDead={isDead}
-              onBossAttackHit={(dmg, abilityName) => handlePlayerHit(dmg, abilityName)}
-            />
-          </Suspense>
-        </SceneErrorBoundary>
 
         {resolvedPlayerModelUrl && (
           <SceneErrorBoundary
@@ -1377,6 +1422,7 @@ export function App() {
                   atomicCancelNonce={atomicCancelNonce}
                   onAtomicStateChange={handleAtomicStateChange}
                   reducedEffects={reducedEffects}
+                  worldPhysics={ARENA_WORLD_PHYSICS}
                   isCardCastingLocked={isAtomicCinematicLocked}
                   initialSpawn={mpLocalSpawn}
                   characterName={isMultiplayerActive ? mpCharacterName : null}
@@ -1434,6 +1480,7 @@ export function App() {
                 atomicCancelNonce={atomicCancelNonce}
                 onAtomicStateChange={handleAtomicStateChange}
                 reducedEffects={reducedEffects}
+                worldPhysics={ARENA_WORLD_PHYSICS}
                 isCardCastingLocked={isAtomicCinematicLocked}
                 initialSpawn={mpLocalSpawn}
                 characterName={isMultiplayerActive ? mpCharacterName : null}
@@ -1564,81 +1611,7 @@ export function App() {
         onRevive={handleRevive}
         deckState={deckState}
         castBanner={castBanner}
-      />
-      <RaidEncounterHUD
-        raid={activeSceneRaid}
-        boss={activeBossRef.current}
-        nowSec={raidUiTick}
-      />
-      <RaidNotifications
-        raids={raidsRef.current}
-        playerPos={{
-          x: playerPosRef.current.x,
-          y: playerPosRef.current.y,
-          z: playerPosRef.current.z,
-        }}
-        nowSec={raidUiTick}
-        hidden={isGrimoireOpen || isMapOpen}
-        dismissedIds={dismissedRaidIds}
-        trackedRaidId={trackedRaidId}
-        onDismiss={(id) =>
-          setDismissedRaidIds((prev) => new Set(prev).add(id))
-        }
-        onReopenAll={() => setDismissedRaidIds(new Set())}
-        onViewOnMap={(id) => {
-          setSelectedMapRaidId(id);
-          setIsGrimoireOpen(false);
-          setIsMapOpen(true);
-        }}
-        onClearTrack={() => setTrackedRaidId(null)}
-      />
-      {nearbyGatheringRaid && !isDead && (
-        <RaidGatheringPanel
-          raid={nearbyGatheringRaid}
-          localPlayerId={LOCAL_PLAYER_ID}
-          nowSec={raidUiTick}
-          onJoin={handleJoinRaid}
-          onLeave={handleLeaveRaid}
-          onBeginEncounter={handleBeginEncounter}
-        />
-      )}
-      <MiniMap
-        playerPosRef={playerPosRef}
-        playerYawRef={playerYawRef}
-        remoteSnapshotsRef={remoteSnapshotsRef}
-        raids={raidsRef.current}
-        trackedRaidId={trackedRaidId}
-        isCompact={isTouchVisible}
-        hidden={isMapOpen || isDead}
-        onOpenFullMap={() => {
-          setIsGrimoireOpen(false);
-          setIsMapOpen(true);
-        }}
-      />
-      <IslandMapModal
-        isOpen={isMapOpen && !isDead}
-        raids={raidsRef.current}
-        playerPos={{
-          x: playerPosRef.current.x,
-          y: playerPosRef.current.y,
-          z: playerPosRef.current.z,
-        }}
-        playerYaw={playerYawRef.current}
-        remotePlayers={Object.values(remoteSnapshotsRef.current)}
-        nowSec={raidUiTick}
-        selectedRaidId={selectedMapRaidId}
-        trackedRaidId={trackedRaidId}
-        travelMode={mapTravelMode}
-        travelLandmarks={allTravelLandmarks}
-        onSelectTravelDestination={handleSelectMapTravel}
-        onCancelTravelMode={() => setMapTravelMode(null)}
-        onSelectRaid={setSelectedMapRaidId}
-        onTrackRaid={setTrackedRaidId}
-        onSpawnPrototypeRaid={() => spawnPrototypeRaid(true)}
-        onClose={() => {
-          setMapTravelMode(null);
-          setIsMapOpen(false);
-        }}
+        waveStatus={waveStatus}
       />
       <RaidRewardModal
         grant={claimedRewardGrant}
