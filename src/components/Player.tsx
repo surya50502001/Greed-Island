@@ -1510,10 +1510,30 @@ export function Player({
 
     const animState =
       activeAtomicPhase === 'transformation' || activeAtomicPhase === 'charging'
-        ? 'AtomicSign'
+        ? isFlying
+          ? 'AtomicAirSign'
+          : 'AtomicSign'
         : activeAtomicPhase === 'detonation'
-          ? 'AtomicRelease'
+          ? isFlying
+            ? 'AtomicAirRelease'
+            : 'AtomicRelease'
           : archerAnimState ?? step.state;
+
+    // Dramatic wide wing-cloak flare during mid-air I Am Atomic levitation pose
+    if (cidCostume?.coatMeshes.length) {
+      const airAtomicPose =
+        isFlying &&
+        (activeAtomicPhase === 'transformation' ||
+          activeAtomicPhase === 'charging' ||
+          activeAtomicPhase === 'detonation');
+      const targetScaleX = airAtomicPose ? 1.72 : 1.0;
+      const targetScaleY = airAtomicPose ? 0.88 : 1.0;
+      const rate = Math.min(1, rawDt * 7.5);
+      for (const cm of cidCostume.coatMeshes) {
+        cm.scale.x += (targetScaleX - cm.scale.x) * rate;
+        cm.scale.y += (targetScaleY - cm.scale.y) * rate;
+      }
+    }
     const attackAnimDuration =
       step.comboStep > 0 && step.flashStage === 0
         ? COMBO_SPECS[step.comboStep as ActiveComboStep].duration
@@ -2494,6 +2514,8 @@ export function Player({
         weaponGroupRef={weaponGroupRef}
         playerPosRef={playerPosRef}
         playerYawRef={internalYawRef}
+        isFlying={isFlying}
+        headBone={boneSockets?.head ?? null}
         reducedEffects={reducedEffects ?? isMobileGpu}
       />
 

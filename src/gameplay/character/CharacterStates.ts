@@ -29,6 +29,8 @@ export type CharacterLocomotionState =
   | 'FlashThrust'
   | 'AtomicSign'
   | 'AtomicRelease'
+  | 'AtomicAirSign'
+  | 'AtomicAirRelease'
   | 'ArcherDraw'
   | 'ArcherAim'
   | 'ArcherRelease'
@@ -88,6 +90,8 @@ export const STATE_CLIP_CANDIDATES: Record<CharacterLocomotionState, string[]> =
   FlashThrust: ['FlashThrust', 'Attack5', 'Attack4', 'Attack3', 'SwordSlash'],
   AtomicSign: ['AtomicSign', 'CombatIdle', 'Idle'],
   AtomicRelease: ['AtomicRelease', 'Attack1', 'CombatIdle'],
+  AtomicAirSign: ['AtomicAirSign', 'AtomicSign', 'FlightHover', 'Idle'],
+  AtomicAirRelease: ['AtomicAirRelease', 'AtomicRelease', 'FlightHover', 'Idle'],
   ArcherDraw: ['ArcherDraw', 'ArcherAim', 'Idle'],
   ArcherAim: ['ArcherAim', 'ArcherDraw', 'Idle'],
   ArcherRelease: ['ArcherRelease', 'Attack1', 'Idle'],
@@ -125,6 +129,8 @@ const ONE_SHOT_STATES = new Set<CharacterLocomotionState>([
   'FlashThrust',
   'AtomicSign',
   'AtomicRelease',
+  'AtomicAirSign',
+  'AtomicAirRelease',
   'ArcherDraw',
   'ArcherRelease',
   'Dodge',

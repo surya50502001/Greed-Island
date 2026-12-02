@@ -24,6 +24,8 @@ export interface AtomicSwordSignVFXProps {
   playerYawRef?: React.MutableRefObject<number>;
   bladeBaseWorldRef?: React.MutableRefObject<THREE.Vector3>;
   bladeTipWorldRef?: React.MutableRefObject<THREE.Vector3>;
+  isFlying?: boolean;
+  headBone?: THREE.Object3D | null;
   reducedEffects?: boolean;
 }
 
@@ -34,6 +36,8 @@ export function AtomicSwordSignVFX({
   playerYawRef,
   bladeBaseWorldRef,
   bladeTipWorldRef,
+  isFlying = false,
+  headBone = null,
   reducedEffects = false,
 }: AtomicSwordSignVFXProps) {
   const rootRef = useRef<THREE.Group>(null);
@@ -45,6 +49,9 @@ export function AtomicSwordSignVFX({
   const orbitalARef = useRef<THREE.Mesh>(null);
   const orbitalBRef = useRef<THREE.Mesh>(null);
   const crossFlareRef = useRef<THREE.Mesh>(null);
+  const skyHaloRef = useRef<THREE.Mesh>(null);
+  const eyeGlintRef = useRef<THREE.Mesh>(null);
+  const eyeWorldVecRef = useRef(new THREE.Vector3());
   const lightRef = useRef<THREE.PointLight>(null);
 
   const trailTipHistRef = useRef<THREE.Vector3[]>(
@@ -75,6 +82,8 @@ export function AtomicSwordSignVFX({
     orbitalMatA,
     orbitalMatB,
     flareMat,
+    skyHaloMat,
+    eyeGlintMat,
   } = useMemo(() => {
     const tex = createCrispMagicSealTexture(1024);
     const sGeo = new THREE.PlaneGeometry(1, 1);
@@ -264,6 +273,66 @@ export function AtomicSwordSignVFX({
       orbitalMatA: orbMatA,
       orbitalMatB: orbMatB,
       flareMat: flMat,
+      skyHaloMat: new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: { uOpacity: { value: 0 } },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uOpacity;
+          varying vec2 vUv;
+          void main() {
+            vec2 p = vUv * 2.0 - 1.0;
+            float r = length(p);
+            float coreBand = exp(-pow((r - 0.84) * 34.0, 2.0));
+            float outerBloom = exp(-pow((r - 0.84) * 11.0, 2.0)) * 0.72;
+            vec3 col = mix(vec3(0.72, 0.24, 1.48), vec3(1.65, 1.25, 1.95), coreBand);
+            float alpha = (coreBand * 1.15 + outerBloom) * uOpacity;
+            if (alpha < 0.01) discard;
+            gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+          }
+        `,
+      }),
+      eyeGlintMat: new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        toneMapped: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: { uOpacity: { value: 0 } },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uOpacity;
+          varying vec2 vUv;
+          void main() {
+            vec2 p = vUv * 2.0 - 1.0;
+            float d = length(p);
+            float hStreak = exp(-abs(p.y) * 34.0) * exp(-abs(p.x) * 3.0);
+            float vStreak = exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 6.0);
+            float core = exp(-d * d * 36.0);
+            float val = (core * 1.5 + hStreak * 1.25 + vStreak * 0.65) * uOpacity;
+            if (val < 0.01) discard;
+            vec3 col = mix(vec3(1.45, 0.22, 0.12), vec3(2.0, 1.45, 1.05), clamp(core, 0.0, 1.0));
+            gl_FragColor = vec4(col, clamp(val, 0.0, 1.0));
+          }
+        `,
+      }),
     };
   }, []);
 
@@ -283,6 +352,8 @@ export function AtomicSwordSignVFX({
       orbitalMatA.dispose();
       orbitalMatB.dispose();
       flareMat.dispose();
+      skyHaloMat.dispose();
+      eyeGlintMat.dispose();
     };
   }, [
     sealTex,
@@ -299,6 +370,8 @@ export function AtomicSwordSignVFX({
     orbitalMatA,
     orbitalMatB,
     flareMat,
+    skyHaloMat,
+    eyeGlintMat,
   ]);
 
   useFrame(({ clock, camera }) => {
@@ -385,28 +458,28 @@ export function AtomicSwordSignVFX({
     posAttr.needsUpdate = true;
     trailGeo.setDrawRange(0, count >= 2 ? (count - 1) * 6 : 0);
 
-    // 2. Floating Crisp Inked Magic Seal positioned cleanly in front of Cid's blade
+    // 2. Overhead Glowing Magic Circle inscribed directly ABOVE Cid's head as his blade circles overhead!
     if (sealGroupRef.current && mainSealRef.current && innerSealRef.current) {
-      const frontAnchor = sealPosRef.current.set(
-        pos.x + fwdX * 0.92,
-        pos.y + 1.24,
-        pos.z + fwdZ * 0.92
+      const overheadAnchor = sealPosRef.current.set(
+        pos.x + fwdX * 0.08,
+        pos.y + 2.38,
+        pos.z + fwdZ * 0.08
       );
 
       let sealScale = 0.01;
       let sealAlpha = 0;
       if (phase === 'transformation') {
         const sp = subInfo.signProgress;
-        sealScale = 0.25 + sp * 1.15;
-        sealAlpha = Math.min(1, sp * 1.45) * 0.94;
-        sealGroupRef.current.position.copy(frontAnchor);
+        sealScale = 0.35 + sp * 1.45;
+        sealAlpha = Math.min(1, sp * 1.55) * 0.96;
+        sealGroupRef.current.position.copy(overheadAnchor);
       } else if (phase === 'charging') {
         const cp = phaseProgress(cin);
         const snapT = THREE.MathUtils.clamp(cp / 0.72, 0, 1);
         const easedSnap = snapT * snapT * snapT;
         const focusPt = focusPosRef.current.copy(base).lerp(tip, 0.58);
-        sealGroupRef.current.position.copy(frontAnchor).lerp(focusPt, easedSnap);
-        sealScale = THREE.MathUtils.lerp(1.35, 0.14, easedSnap);
+        sealGroupRef.current.position.copy(overheadAnchor).lerp(focusPt, easedSnap);
+        sealScale = THREE.MathUtils.lerp(1.8, 0.16, easedSnap);
         sealAlpha = (1 - Math.max(0, (cp - 0.72) / 0.28)) * 0.98;
       } else {
         sealAlpha = 0;
@@ -414,15 +487,16 @@ export function AtomicSwordSignVFX({
 
       sealGroupRef.current.visible = sealAlpha > 0.02;
       if (sealGroupRef.current.visible) {
-        sealGroupRef.current.rotation.set(0, yaw, 0);
+        // Horizontal halo plane above Cid's head!
+        sealGroupRef.current.rotation.set(Math.PI * 0.5, 0, yaw);
         mainSealRef.current.scale.setScalar(sealScale);
-        mainSealRef.current.rotation.z = tNow * 0.75;
+        mainSealRef.current.rotation.z = tNow * 1.15;
         mainSealMat.opacity = sealAlpha;
 
-        innerSealRef.current.position.z = 0.14;
-        innerSealRef.current.scale.setScalar(sealScale * 0.56);
-        innerSealRef.current.rotation.z = -tNow * 1.35;
-        innerSealMat.opacity = sealAlpha * 0.85;
+        innerSealRef.current.position.z = 0.06;
+        innerSealRef.current.scale.setScalar(sealScale * 0.62);
+        innerSealRef.current.rotation.z = -tNow * 1.85;
+        innerSealMat.opacity = sealAlpha * 0.9;
       }
     }
 
@@ -485,7 +559,53 @@ export function AtomicSwordSignVFX({
       }
     }
 
-    // 5. Crisp Sword-Blade Rim Light keeping face/hair/stance clear against eclipse sky
+    // 5. Blood-Moon Poster Airborne Halo Ring & Crimson Eye Glint when casting Atomic while flying
+    if (skyHaloRef.current) {
+      const showHalo = isFlying && (phase === 'transformation' || phase === 'charging' || showBurstFade);
+      skyHaloRef.current.visible = showHalo;
+      if (showHalo) {
+        skyHaloRef.current.position.set(pos.x, pos.y + 3.05, pos.z);
+        skyHaloRef.current.rotation.set(Math.PI * 0.5, 0, 0);
+        const haloGrow =
+          phase === 'transformation'
+            ? THREE.MathUtils.lerp(1.8, 4.8, Math.min(1, cin.phaseElapsed / 0.55))
+            : phase === 'charging'
+              ? 4.8 + Math.sin(tNow * 3.2) * 0.12
+              : 4.8 + (cin.phaseElapsed / 0.45) * 3.5;
+        skyHaloRef.current.scale.setScalar(haloGrow);
+        skyHaloMat.uniforms.uOpacity.value =
+          phase === 'detonation'
+            ? Math.max(0, 1 - cin.phaseElapsed / 0.45) * 0.95
+            : Math.min(1, cin.totalElapsed * 3.2) * 0.95;
+      }
+    }
+
+    if (eyeGlintRef.current) {
+      const showEye = isFlying && (phase === 'transformation' || phase === 'charging');
+      eyeGlintRef.current.visible = showEye;
+      if (showEye) {
+        const eyePos = eyeWorldVecRef.current;
+        if (headBone) {
+          headBone.updateMatrixWorld(true);
+          headBone.getWorldPosition(eyePos);
+          // Offset slightly forward & right to sit cleanly over right eye under hood shadow
+          const rgtX = Math.cos(yaw);
+          const rgtZ = -Math.sin(yaw);
+          eyePos.x += fwdX * 0.13 + rgtX * 0.036;
+          eyePos.y += 0.055;
+          eyePos.z += fwdZ * 0.13 + rgtZ * 0.036;
+        } else {
+          eyePos.set(pos.x + fwdX * 0.13, pos.y + 1.68, pos.z + fwdZ * 0.13);
+        }
+        eyeGlintRef.current.position.copy(eyePos);
+        eyeGlintRef.current.lookAt(camera.position);
+        const pulse = 0.28 + 0.05 * Math.sin(tNow * 9.0);
+        eyeGlintRef.current.scale.set(pulse * 1.45, pulse * 0.85, 1);
+        eyeGlintMat.uniforms.uOpacity.value = Math.min(1, cin.totalElapsed * 4.0) * 0.96;
+      }
+    }
+
+    // 6. Crisp Sword-Blade Rim Light keeping face/hair/stance clear against eclipse sky
     if (lightRef.current) {
       lightRef.current.position.set(
         tip.x + fwdX * 0.35,
@@ -533,6 +653,8 @@ export function AtomicSwordSignVFX({
       </group>
 
       <mesh ref={crossFlareRef} geometry={orbitalGeo} material={flareMat} visible={false} frustumCulled={false} />
+      <mesh ref={skyHaloRef} geometry={orbitalGeo} material={skyHaloMat} visible={false} frustumCulled={false} />
+      <mesh ref={eyeGlintRef} geometry={orbitalGeo} material={eyeGlintMat} visible={false} frustumCulled={false} />
     </group>
   );
 }

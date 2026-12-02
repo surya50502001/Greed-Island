@@ -5,6 +5,8 @@ import { CanonicalBoneKey, resolveCanonicalBoneKey } from './ShadowOutfitBinder'
 export interface CidCostumeAttachmentSet {
   /** Root group placed directly under `modelRef` (character local space at (0,0,0)), holding SkinnedMeshes bound to targetSkeleton. */
   group: THREE.Group;
+  /** Longcoat SkinnedMeshes so mid-air Atomic pose can flare the cloak wide horizontally. */
+  coatMeshes: THREE.Mesh[];
   dispose: () => void;
 }
 
@@ -197,6 +199,7 @@ export function buildCidCostumeAttachments(
 
   const group = new THREE.Group();
   group.name = 'CidCostumeSkinnedRoot';
+  const coatMeshes: THREE.Mesh[] = [];
   const geometriesToDispose: THREE.BufferGeometry[] = [];
   const materialsToDispose: THREE.Material[] = [];
 
@@ -216,7 +219,7 @@ export function buildCidCostumeAttachments(
   });
 
   if (!primarySkinned || !(primarySkinned as THREE.SkinnedMesh).skeleton) {
-    return { group, dispose: () => {} };
+    return { group, coatMeshes, dispose: () => {} };
   }
 
   const targetSkinned = primarySkinned as THREE.SkinnedMesh;
@@ -544,6 +547,7 @@ export function buildCidCostumeAttachments(
     skinned.frustumCulled = false;
     skinned.bind(targetSkeleton, targetSkinned.bindMatrix.clone());
     group.add(skinned);
+    return skinned;
   };
 
   // Detect whether cid_shadow_costume.glb is natively authored in hunter.glb's VRM0 T-pose (1.60m, no Wolf3D Hips)
@@ -586,7 +590,10 @@ export function buildCidCostumeAttachments(
         return;
       }
       if (/Cid_(Sim_Longcoat(_Inner)?|Waist_Sash|Waist_GoldStripe|Hip_XStrap)/i.test(mesh.name)) {
-        addSkinnedGarment(localBaked, mesh.material, 'longcoat', isTwoShellPart);
+        const sm = addSkinnedGarment(localBaked, mesh.material, 'longcoat', isTwoShellPart);
+        if (/Cid_Sim_Longcoat/i.test(mesh.name)) {
+          coatMeshes.push(sm);
+        }
         return;
       }
       if (/Cid_(Short_CoatSleeve_L|Slime_Arm_L|Purple_Gauntlet_L|Arm_GoldBand_L)/i.test(mesh.name)) {
@@ -698,6 +705,7 @@ export function buildCidCostumeAttachments(
 
   return {
     group,
+    coatMeshes,
     dispose: () => {
       for (const g of geometriesToDispose) g.dispose();
       for (const m of materialsToDispose) m.dispose();
