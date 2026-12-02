@@ -90,6 +90,25 @@ const NaNSanitizeShader = {
         col = vec3(rCh, col.g, bCh);
       }
 
+      // Ultra-brief Anime Impact Frame + Whiteout Radial Burst on detonation peak
+      if (uDistortEnabled > 0.5 && uAtomicShock.y > 0.85) {
+        vec2 d = vUv - uDistortCenter;
+        float ang = atan(d.y, d.x);
+        float rad = length(d);
+        float rays = pow(abs(sin(ang * 24.0 + sin(ang * 7.0) * 1.4)), 8.0);
+        if (uAtomicShock.y > 0.935) {
+          // 2-4 frame high-contrast B&W jagged slash impact frame (S1E5)
+          float lum = dot(col, vec3(0.299, 0.587, 0.114));
+          float bw = step(0.22, lum + rays * 0.42 * smoothstep(0.05, 0.45, rad));
+          col = mix(vec3(0.02, 0.01, 0.05), vec3(1.15, 1.05, 1.35), bw);
+        } else {
+          // Brief whiteout speed-line burst transitioning cleanly back into scene (S1E20)
+          float flashT = (uAtomicShock.y - 0.85) / 0.085;
+          float speedLines = 0.5 + 0.5 * rays * smoothstep(0.08, 0.6, rad);
+          col = mix(col, vec3(1.25, 1.18, 1.40), flashT * 0.72 * speedLines);
+        }
+      }
+
       gl_FragColor = vec4(col, clamp(centerPx.a, 0.0, 1.0));
     }
   `,

@@ -878,18 +878,30 @@ function createAtomicDomeMaterial(): THREE.ShaderMaterial {
         vec3 n = normalize(vNormalView);
         vec3 v = normalize(vViewPos);
         float ndv = abs(dot(n, v));
-        // Sharp Fresnel edge + clear center window so character remains unobscured inside barrier
-        float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.75);
-        float horizonBand = smoothstep(0.24, 0.0, vUv.y);
-        float ribs = 0.5 + 0.5 * sin(vUv.x * 36.0 + vUv.y * 14.0 - uTime * 3.0);
-        float meridian = pow(clamp(sin(vUv.x * 18.84955 + uTime * 1.4), 0.0, 1.0), 10.0) * 0.45;
-        vec3 violet = vec3(0.54, 0.24, 1.05);
-        vec3 cyan = vec3(0.24, 0.84, 1.15);
-        vec3 baseCol = mix(violet, cyan, ribs * 0.55 + rim * 0.38);
-        // Chromatic detonation edge boost without solid white washout
-        vec3 blastCol = mix(baseCol, vec3(0.88, 0.84, 1.65), clamp(uFlash * 0.72, 0.0, 0.78));
-        float energy = rim * 0.92 + horizonBand * 0.52 + meridian * (0.35 + uFlash * 0.65);
-        float alpha = clamp(energy * (0.65 + 0.35 * ribs) * uOpacity, 0.0, 0.82);
+        // Electric cobalt-blue Fresnel outer rim + clear center window so caster silhouette reads crisply
+        float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.55);
+        float horizonBand = smoothstep(0.22, 0.0, vUv.y);
+
+        // 45-degree stepped circuit-board trace lattice etched across the dome (Eminence in Shadow S1E20)
+        vec2 gridUv = vec2(vUv.x * 32.0, vUv.y * 14.0 - uTime * 0.45);
+        float colCell = floor(gridUv.x);
+        float diagShift = step(0.38, fract(gridUv.y * 0.5 + sin(colCell * 12.9898) * 0.35)) * 0.5;
+        float traceX = abs(fract(gridUv.x + diagShift * 0.85) - 0.5);
+        float traceLine = smoothstep(0.055, 0.012, traceX);
+        float traceMask = step(0.45, fract(sin(colCell * 78.233) * 43758.5453));
+        float diagJog = smoothstep(0.055, 0.012, abs(fract(gridUv.y) - 0.5)) * step(0.72, fract(sin(colCell * 19.17) * 913.7));
+        float circuits = clamp(traceLine * traceMask + diagJog, 0.0, 1.0) * smoothstep(0.02, 0.14, vUv.y) * smoothstep(0.98, 0.72, vUv.y);
+
+        vec3 magenta = vec3(0.62, 0.18, 0.96);
+        vec3 electricBlue = vec3(0.14, 0.30, 1.25);
+        vec3 circuitWhitePink = vec3(1.15, 0.72, 1.45);
+
+        vec3 baseCol = mix(magenta, electricBlue, rim * 0.82);
+        baseCol = mix(baseCol, circuitWhitePink, circuits * (0.72 + uFlash * 0.28));
+        vec3 blastCol = mix(baseCol, vec3(1.05, 0.86, 1.65), clamp(uFlash * 0.55, 0.0, 0.65));
+
+        float energy = rim * 0.88 + horizonBand * 0.46 + circuits * (0.48 + uFlash * 0.42);
+        float alpha = clamp(energy * uOpacity, 0.0, 0.84);
         if (alpha < 0.01) discard;
         gl_FragColor = vec4(blastCol, alpha);
       }
@@ -1006,16 +1018,17 @@ function createAtomicVolumetricColumnMaterial(isOuterMantle = false): THREE.Shad
         ${
           isOuterMantle
             ? `
-        float spiralA = 0.5 + 0.5 * sin(vUv.x * 18.84955 + vUv.y * 16.0 - uTime * 9.5);
-        float spiralB = 0.5 + 0.5 * sin(vUv.x * 31.4159 - vUv.y * 12.0 + uTime * 7.2);
-        float streak = pow(spiralA * 0.7 + spiralB * 0.3, 1.4);
-        vec3 col = mix(vec3(0.55, 0.24, 1.35), vec3(0.32, 0.85, 1.45), streak);
-        float alpha = clamp(volumeCore * (0.28 + 0.72 * streak) * vertFade * uOpacity, 0.0, 0.78);
+        // Vertical aurora curtain ribbons rippling upward along the blast cylinder
+        float curtainA = 0.5 + 0.5 * sin(vUv.x * 25.13274 + sin(vUv.y * 4.5 - uTime * 4.2) * 1.1);
+        float curtainB = 0.5 + 0.5 * sin(vUv.x * 43.98229 - uTime * 2.8 + vUv.y * 3.0);
+        float aurora = pow(curtainA * 0.65 + curtainB * 0.35, 1.6);
+        vec3 col = mix(vec3(0.56, 0.20, 1.38), vec3(0.92, 0.78, 1.65), aurora);
+        float alpha = clamp(volumeCore * (0.24 + 0.76 * aurora) * vertFade * uOpacity, 0.0, 0.82);
         `
             : `
-        float streak = 0.75 + 0.25 * sin(vUv.y * 28.0 - uTime * 19.0 + sin(vUv.x * 12.566) * 1.4);
-        vec3 col = mix(vec3(0.54, 0.28, 1.42), vec3(1.15, 1.35, 1.85), pow(viewFacing, 2.0));
-        float alpha = clamp(volumeCore * streak * vertFade * uOpacity, 0.0, 0.92);
+        float verticalStreaks = 0.70 + 0.30 * sin(vUv.x * 37.6991 + sin(vUv.y * 12.0 - uTime * 15.0) * 0.8);
+        vec3 col = mix(vec3(0.68, 0.32, 1.48), vec3(1.35, 1.25, 1.85), pow(viewFacing, 1.8) * verticalStreaks);
+        float alpha = clamp(volumeCore * verticalStreaks * vertFade * uOpacity, 0.0, 0.95);
         `
         }
         if (alpha < 0.01) discard;

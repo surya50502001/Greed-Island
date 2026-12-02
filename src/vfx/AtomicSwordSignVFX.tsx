@@ -41,6 +41,10 @@ export function AtomicSwordSignVFX({
   const mainSealRef = useRef<THREE.Mesh>(null);
   const innerSealRef = useRef<THREE.Mesh>(null);
   const voidCoreRef = useRef<THREE.Group>(null);
+  const orbitalsGroupRef = useRef<THREE.Group>(null);
+  const orbitalARef = useRef<THREE.Mesh>(null);
+  const orbitalBRef = useRef<THREE.Mesh>(null);
+  const crossFlareRef = useRef<THREE.Mesh>(null);
   const lightRef = useRef<THREE.PointLight>(null);
 
   const trailTipHistRef = useRef<THREE.Vector3[]>(
@@ -67,6 +71,10 @@ export function AtomicSwordSignVFX({
     voidCoreMat,
     voidRimGeo,
     voidRimMat,
+    orbitalGeo,
+    orbitalMatA,
+    orbitalMatB,
+    flareMat,
   } = useMemo(() => {
     const tex = createCrispMagicSealTexture(1024);
     const sGeo = new THREE.PlaneGeometry(1, 1);
@@ -165,6 +173,82 @@ export function AtomicSwordSignVFX({
       toneMapped: false,
     });
 
+    const createOrbitalRingMat = (phaseShift: number) =>
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uTime: { value: 0 },
+          uOpacity: { value: 0 },
+          uShift: { value: phaseShift },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform float uOpacity;
+          uniform float uShift;
+          varying vec2 vUv;
+          void main() {
+            vec2 p = vUv * 2.0 - 1.0;
+            float r = length(p);
+            float ang = atan(p.y, p.x);
+            float ringCore = exp(-pow((r - 0.86) * 64.0, 2.0));
+            float ringBloom = exp(-pow((r - 0.86) * 20.0, 2.0)) * 0.65;
+            float comet = 0.55 + 0.45 * sin(ang * 2.0 - uTime * 7.5 + uShift);
+            vec3 col = mix(vec3(0.90, 0.34, 1.45), vec3(1.55, 1.42, 1.85), ringCore);
+            float alpha = (ringCore + ringBloom) * comet * uOpacity;
+            if (alpha < 0.01) discard;
+            gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+          }
+        `,
+      });
+
+    const orbGeo = new THREE.PlaneGeometry(1, 1);
+    const orbMatA = createOrbitalRingMat(0.0);
+    const orbMatB = createOrbitalRingMat(2.2);
+
+    const flMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uOpacity: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float d = length(p);
+          float hRay = exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 2.4);
+          float vRay = exp(-abs(p.x) * 24.0) * exp(-abs(p.y) * 3.2);
+          float core = exp(-d * d * 24.0);
+          float val = (core * 1.4 + hRay * 1.15 + vRay * 0.85) * uOpacity;
+          if (val < 0.01) discard;
+          vec3 col = mix(vec3(0.95, 0.42, 1.45), vec3(1.8, 1.65, 2.0), clamp(core + hRay * 0.5, 0.0, 1.0));
+          gl_FragColor = vec4(col, clamp(val, 0.0, 1.0));
+        }
+      `,
+    });
+
     return {
       sealTex: tex,
       sealGeo: sGeo,
@@ -176,6 +260,10 @@ export function AtomicSwordSignVFX({
       voidCoreMat: vcMat,
       voidRimGeo: vrGeo,
       voidRimMat: vrMat,
+      orbitalGeo: orbGeo,
+      orbitalMatA: orbMatA,
+      orbitalMatB: orbMatB,
+      flareMat: flMat,
     };
   }, []);
 
@@ -191,6 +279,10 @@ export function AtomicSwordSignVFX({
       voidCoreMat.dispose();
       voidRimGeo.dispose();
       voidRimMat.dispose();
+      orbitalGeo.dispose();
+      orbitalMatA.dispose();
+      orbitalMatB.dispose();
+      flareMat.dispose();
     };
   }, [
     sealTex,
@@ -203,6 +295,10 @@ export function AtomicSwordSignVFX({
     voidCoreMat,
     voidRimGeo,
     voidRimMat,
+    orbitalGeo,
+    orbitalMatA,
+    orbitalMatB,
+    flareMat,
   ]);
 
   useFrame(({ clock, camera }) => {
@@ -353,7 +449,43 @@ export function AtomicSwordSignVFX({
       }
     }
 
-    // 4. Crisp Sword-Blade Rim Light keeping face/hair/stance clear against eclipse sky
+    // 4. Tilted Glowing Electron Orbital Rings & Crossguard Star Flare (Anime S1E5 / S1E20)
+    if (orbitalsGroupRef.current && orbitalARef.current && orbitalBRef.current) {
+      const showOrbitals = !reducedEffects && (phase === 'transformation' || phase === 'charging');
+      orbitalsGroupRef.current.visible = showOrbitals;
+      if (showOrbitals) {
+        const op =
+          phase === 'transformation'
+            ? Math.min(1, subInfo.signProgress * 1.4) * 0.85
+            : 0.92 * (1 - Math.max(0, (phaseProgress(cin) - 0.82) / 0.18));
+        orbitalsGroupRef.current.position.set(pos.x, pos.y + 1.18, pos.z);
+        const s = phase === 'charging' ? THREE.MathUtils.lerp(2.4, 1.35, phaseProgress(cin)) : 2.1 + subInfo.signProgress * 0.4;
+        orbitalARef.current.scale.set(s, s * 0.72, 1);
+        orbitalARef.current.rotation.set(0.95 + Math.sin(tNow * 0.8) * 0.12, tNow * 1.45, 0.55);
+        orbitalMatA.uniforms.uTime.value = tNow;
+        orbitalMatA.uniforms.uOpacity.value = op;
+
+        orbitalBRef.current.scale.set(s * 0.92, s * 0.68, 1);
+        orbitalBRef.current.rotation.set(-0.85, -tNow * 1.25, -0.62);
+        orbitalMatB.uniforms.uTime.value = tNow;
+        orbitalMatB.uniforms.uOpacity.value = op * 0.9;
+      }
+    }
+
+    if (crossFlareRef.current) {
+      const showFlare = phase === 'charging' || showBurstFade;
+      crossFlareRef.current.visible = showFlare;
+      if (showFlare) {
+        crossFlareRef.current.position.copy(base).lerp(tip, 0.15);
+        crossFlareRef.current.lookAt(camera.position);
+        const cp = phase === 'charging' ? phaseProgress(cin) : 1 - cin.phaseElapsed / 0.45;
+        const fScale = 0.55 + Math.sin(Math.min(1, cp) * Math.PI) * 1.45;
+        crossFlareRef.current.scale.setScalar(Math.max(0.1, fScale));
+        flareMat.uniforms.uOpacity.value = THREE.MathUtils.clamp(cp * 1.35, 0, 1);
+      }
+    }
+
+    // 5. Crisp Sword-Blade Rim Light keeping face/hair/stance clear against eclipse sky
     if (lightRef.current) {
       lightRef.current.position.set(
         tip.x + fwdX * 0.35,
@@ -394,6 +526,13 @@ export function AtomicSwordSignVFX({
         <mesh geometry={voidCoreGeo} material={voidCoreMat} frustumCulled={false} />
         <mesh geometry={voidRimGeo} material={voidRimMat} frustumCulled={false} />
       </group>
+
+      <group ref={orbitalsGroupRef} visible={false}>
+        <mesh ref={orbitalARef} geometry={orbitalGeo} material={orbitalMatA} frustumCulled={false} />
+        <mesh ref={orbitalBRef} geometry={orbitalGeo} material={orbitalMatB} frustumCulled={false} />
+      </group>
+
+      <mesh ref={crossFlareRef} geometry={orbitalGeo} material={flareMat} visible={false} frustumCulled={false} />
     </group>
   );
 }
