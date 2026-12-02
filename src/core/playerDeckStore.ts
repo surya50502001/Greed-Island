@@ -88,7 +88,7 @@ const STARTER_CARD_IDS: string[] = [
   'magnetic_force', // Sky travel to met hunter
   'summon_weapon',  // Conjure random arcane weapon
   ...MASTER_CARD_CATALOG.map((c) => c.id),
-  ...(HEROIC_TRUMP_UNLOCKED_BY_DEFAULT ? ['i_am_atomic'] : []),
+  ...(HEROIC_TRUMP_UNLOCKED_BY_DEFAULT ? ['i_am_atomic', 'igris_wrath'] : []),
 ];
 
 /** Default 4-slot active deck for new players. */

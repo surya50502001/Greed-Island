@@ -136,6 +136,8 @@ export class CharacterAnimationController {
       const isFastOneShot =
         state === 'JumpStart' ||
         state === 'HitReaction' ||
+        state === 'ArcherDraw' ||
+        state === 'ArcherRelease' ||
         state === 'Attack1' ||
         state === 'Attack2' ||
         state === 'Attack3' ||

@@ -487,6 +487,30 @@ export const ABILITY_LOGO_REGISTRY: Readonly<Record<string, AbilityLogoDefinitio
     ),
   },
 
+  igris_wrath: {
+    id: 'igris_wrath',
+    symbolName: 'Crimson Furnace Greatbow',
+    renderGeometry: () => (
+      <g>
+        {/* Recurve warbow limbs */}
+        <path d="M22 10 C12 18, 12 46, 22 54" strokeWidth="2.6" />
+        {/* Bowstring drawn back */}
+        <polyline points="22,10 12,32 22,54" opacity="0.7" />
+        {/* Blazing furnace arrow shaft */}
+        <line x1="12" y1="32" x2="52" y2="32" strokeWidth="2.6" />
+        {/* Barbed molten spearhead */}
+        <polygon
+          points="56,32 43,25 46,32 43,39"
+          fill="currentColor"
+          fillOpacity="0.4"
+        />
+        {/* Flame crown aura around arrow */}
+        <path d="M30 22 C36 16, 44 18, 48 24" opacity="0.75" />
+        <path d="M30 42 C36 48, 44 46, 48 40" opacity="0.75" />
+      </g>
+    ),
+  },
+
   // ─── CORE / TRANSPORT / CONJURATION CARDS (8) ──────────────────────────────
 
   weapon: {

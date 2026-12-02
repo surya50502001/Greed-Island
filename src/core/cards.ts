@@ -526,6 +526,25 @@ export const HEROIC_TRUMP_CARDS: MasterCardDefinition[] = [
     chargesPerCopy: null,
     initialCharges: null,
   },
+  {
+    id: 'igris_wrath',
+    name: 'Igris Wrath',
+    category: 'Vanguard',
+    rarity: 'Mythic',
+    typeLabel: 'Heroic Trump · Flame Arrow',
+    description:
+      'Conjures the Crimson Warbow and charges a Sukuna-style thermobaric Flame Arrow. Hold to overcharge, then release to unleash a towering crimson furnace pillar.',
+    accentColor: '#ef4444',
+    glowColor: '#fbbf24',
+    basePower: 240,
+    powerPerLevel: 30,
+    baseCooldown: 24,
+    cooldownReductionPerLevel: 1.2,
+    minCooldown: 12,
+    copiesRequired: MYTHIC_COSTS,
+    chargesPerCopy: null,
+    initialCharges: null,
+  },
 ];
 
 export const HEROIC_CARD_IDS: ReadonlySet<string> = new Set(

@@ -29,6 +29,13 @@ export type CharacterLocomotionState =
   | 'FlashThrust'
   | 'AtomicSign'
   | 'AtomicRelease'
+  | 'ArcherDraw'
+  | 'ArcherAim'
+  | 'ArcherRelease'
+  | 'ArcherWalkForward'
+  | 'ArcherWalkBack'
+  | 'ArcherWalkLeft'
+  | 'ArcherWalkRight'
   | 'Block'
   | 'Dodge'
   | 'HitReaction'
@@ -81,6 +88,13 @@ export const STATE_CLIP_CANDIDATES: Record<CharacterLocomotionState, string[]> =
   FlashThrust: ['FlashThrust', 'Attack5', 'Attack4', 'Attack3', 'SwordSlash'],
   AtomicSign: ['AtomicSign', 'CombatIdle', 'Idle'],
   AtomicRelease: ['AtomicRelease', 'Attack1', 'CombatIdle'],
+  ArcherDraw: ['ArcherDraw', 'ArcherAim', 'Idle'],
+  ArcherAim: ['ArcherAim', 'ArcherDraw', 'Idle'],
+  ArcherRelease: ['ArcherRelease', 'Attack1', 'Idle'],
+  ArcherWalkForward: ['ArcherWalkForward', 'ArcherAim', 'Walk'],
+  ArcherWalkBack: ['ArcherWalkBack', 'ArcherAim', 'WalkBackward'],
+  ArcherWalkLeft: ['ArcherWalkLeft', 'ArcherAim', 'StrafeLeft'],
+  ArcherWalkRight: ['ArcherWalkRight', 'ArcherAim', 'StrafeRight'],
   Block: ['Block', 'SwordBlock', 'Guard'],
   Dodge: ['Dodge', 'Roll', 'Evade'],
   HitReaction: ['HitReaction', 'Hit', 'Damage'],
@@ -111,6 +125,8 @@ const ONE_SHOT_STATES = new Set<CharacterLocomotionState>([
   'FlashThrust',
   'AtomicSign',
   'AtomicRelease',
+  'ArcherDraw',
+  'ArcherRelease',
   'Dodge',
   'HitReaction',
   'Death',

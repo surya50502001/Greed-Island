@@ -67,6 +67,7 @@ interface HUDProps {
   onOpenSettings?: () => void;
   deckState?: PlayerDeckState;
   castBanner?: string | null;
+  igrisCharge?: { charging: boolean; charge01: number };
   waveStatus?: ArenaWaveStatus | null;
 }
 
@@ -107,6 +108,7 @@ export const HUD: React.FC<HUDProps> = ({
   onOpenSettings,
   deckState,
   castBanner = null,
+  igrisCharge,
   waveStatus = null,
 }) => {
   const activeStyle = deckState ? COMBAT_STYLES[deckState.combatStyle] : null;
@@ -822,6 +824,71 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
         )}
 
+        {!isDead && igrisCharge?.charging && (
+          <div
+            style={{
+              position: 'fixed',
+              left: '50%',
+              top: '50%',
+              transform: 'translate(-50%, -50%)',
+              pointerEvents: 'none',
+              width: `${Math.round(34 - igrisCharge.charge01 * 14)}px`,
+              height: `${Math.round(34 - igrisCharge.charge01 * 14)}px`,
+              borderRadius: '50%',
+              border: `2px solid ${igrisCharge.charge01 >= 0.98 ? '#fde047' : '#ef4444'}`,
+              boxShadow: '0 0 12px rgba(239, 68, 68, 0.7)',
+            }}
+          />
+        )}
+
+        {!isDead && igrisCharge?.charging && (
+          <div
+            style={{
+              width: '230px',
+              padding: '6px 10px',
+              borderRadius: '10px',
+              background: 'rgba(18, 8, 8, 0.88)',
+              border: `1px solid ${igrisCharge.charge01 >= 0.98 ? 'rgba(253, 224, 71, 0.85)' : 'rgba(239, 68, 68, 0.7)'}`,
+              boxShadow: '0 4px 18px rgba(239, 68, 68, 0.35)',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: '10px',
+                fontWeight: 800,
+                letterSpacing: '0.06em',
+                color: igrisCharge.charge01 >= 0.98 ? '#fef08a' : '#fca5a5',
+                marginBottom: '4px',
+              }}
+            >
+              <span>
+                {igrisCharge.charge01 >= 0.98 ? '✦ FURNACE MAX' : 'IGRIS WRATH · CHARGING'}
+              </span>
+              <span>{Math.round(igrisCharge.charge01 * 100)}%</span>
+            </div>
+            <div
+              style={{
+                height: '6px',
+                borderRadius: '999px',
+                background: 'rgba(255,255,255,0.12)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${Math.round(igrisCharge.charge01 * 100)}%`,
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #dc2626 0%, #f97316 55%, #fef08a 100%)',
+                  transition: 'width 40ms linear',
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {!isDead && castBanner && (
           <div
             style={{
@@ -1082,8 +1149,8 @@ export const HUD: React.FC<HUDProps> = ({
                   ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [B] Open Book  •  [G] Dismiss'
                   : 'Press [1–4] Cast  •  [B] Open Book  •  [V] Atomic  •  [G] Dismiss'
                 : hasWeapon
-                  ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [V] Atomic  •  [G] Summon Grimoire'
-                  : 'Press [1–4] Cast  •  [V] Atomic  •  [G] Summon Grimoire'}
+                  ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [V] Atomic  •  [X] Igris Wrath  •  [G] Grimoire'
+                  : 'Press [1–4] Cast  •  [V] Atomic  •  [X] Igris Wrath  •  [G] Summon Grimoire'}
           </div>
         )}
       </div>

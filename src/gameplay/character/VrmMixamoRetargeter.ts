@@ -44,6 +44,23 @@ const CLIP_NAME_MAP: Record<string, string> = {
   flash_thrust: 'FlashThrust',
   flashthrust: 'FlashThrust',
   FlashThrust: 'FlashThrust',
+  // Mixamo Longbow Aiming Pack (`public/models/archer_combat_pack.glb`)
+  archer_draw: 'ArcherDraw',
+  Archer_Draw: 'ArcherDraw',
+  archer_aim: 'ArcherAim',
+  Archer_Aim: 'ArcherAim',
+  archer_release: 'ArcherRelease',
+  Archer_Release: 'ArcherRelease',
+  archer_idle: 'ArcherIdle',
+  Archer_Idle: 'ArcherIdle',
+  archer_walk_forward: 'ArcherWalkForward',
+  Archer_Walk_Forward: 'ArcherWalkForward',
+  archer_walk_back: 'ArcherWalkBack',
+  Archer_Walk_Back: 'ArcherWalkBack',
+  archer_walk_left: 'ArcherWalkLeft',
+  Archer_Walk_Left: 'ArcherWalkLeft',
+  archer_walk_right: 'ArcherWalkRight',
+  Archer_Walk_Right: 'ArcherWalkRight',
 };
 
 const COMBAT_WEIGHT_SHIFT_CLIPS = new Set<string>([

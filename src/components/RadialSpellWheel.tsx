@@ -21,6 +21,7 @@ interface RadialSpellWheelProps {
 }
 
 const PRIORITY_WHEEL_CARDS: AnyCardId[] = [
+  'igris_wrath',
   'flame_spiral',
   'i_am_atomic',
   'weapon',
@@ -28,7 +29,6 @@ const PRIORITY_WHEEL_CARDS: AnyCardId[] = [
   'blaze_nova',
   'ignis_bolt',
   'mend_pulse',
-  'phantom_cloak',
 ];
 
 export const RadialSpellWheel: React.FC<RadialSpellWheelProps> = ({

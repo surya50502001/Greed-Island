@@ -116,7 +116,7 @@ export function renderHotbarSvgIcon(cardId: string | null, size = 16, color = 'c
   if (cardId === 'invisibility' || cardId === 'phantom_cloak' || cardId === 'binder_insight' || cardId === 'mirage_decoy') {
     return <EyeIcon size={size} color={color} />;
   }
-  if (cardId === 'ignis_bolt' || cardId === 'blaze_nova' || cardId === 'searing_brand') {
+  if (cardId === 'ignis_bolt' || cardId === 'blaze_nova' || cardId === 'searing_brand' || cardId === 'igris_wrath') {
     return <FlameIcon size={size} color={color} />;
   }
   if (cardId === 'aegis_barrier' || cardId === 'veil_sanctuary' || cardId === 'iron_resolve' || cardId === 'stone_bulwark') {

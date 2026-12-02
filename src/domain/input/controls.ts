@@ -17,6 +17,7 @@ export type GameActionId =
   | 'activateSlot3'
   | 'activateSlot4'
   | 'atomicBurst'
+  | 'igrisWrath'
   | 'revive'
   | 'closeOverlay';
 
@@ -105,6 +106,12 @@ export const PC_TO_MOBILE_CONTROLS: readonly ControlMappingEntry[] = [
     pcInput: 'V',
     description: 'Unleash Sword-Sign & I Am Atomic',
     mobileEquivalent: 'Atomic card slot button',
+  },
+  {
+    action: 'igrisWrath',
+    pcInput: 'X (Hold)',
+    description: 'Charge & fire Igris Wrath Flame Arrow',
+    mobileEquivalent: 'Igris Wrath card slot button',
   },
   {
     action: 'activateSlot2',
@@ -205,6 +212,8 @@ export function resolveKeyboardGameAction(
       return 'activateSlot4';
     case 'KeyV':
       return 'atomicBurst';
+    case 'KeyX':
+      return 'igrisWrath';
     default:
       return null;
   }

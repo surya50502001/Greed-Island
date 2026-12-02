@@ -198,6 +198,12 @@ export function App() {
   } | null>(null);
   const [atomicCancelNonce, setAtomicCancelNonce] = useState(0);
   const atomicTriggerSeqRef = useRef(0);
+  const [igrisChargeUi, setIgrisChargeUi] = useState<{ charging: boolean; charge01: number }>({
+    charging: false,
+    charge01: 0,
+  });
+  const igrisHoldKeyRef = useRef<string | null>(null);
+  const igrisPendingCooldownRef = useRef<number>(0);
   const lastAtomicBannerPhaseRef = useRef<AtomicPhase>('idle');
   const isAtomicCinematicLocked =
     atomicPhase === 'transformation' ||
@@ -280,6 +286,20 @@ export function App() {
       castBannerTimerRef.current = null;
     }, 2500);
   }, []);
+
+  const handleIgrisChargeChange = useCallback((charging: boolean, charge01: number) => {
+    setIgrisChargeUi({ charging, charge01 });
+  }, []);
+
+  const handleIgrisArrowFired = useCallback(() => {
+    igrisHoldKeyRef.current = null;
+    const cd = igrisPendingCooldownRef.current;
+    igrisPendingCooldownRef.current = 0;
+    if (cd > 0) {
+      setCardCooldowns((prev) => ({ ...prev, igris_wrath: cd }));
+    }
+    showCastBanner('✦ IGRIS WRATH — FURNACE UNLEASHED!');
+  }, [showCastBanner]);
 
   useEffect(() => {
     return () => {
@@ -709,6 +729,19 @@ export function App() {
             showCastBanner('✦ "I... Am... Atomic..."');
             recordUsage(id);
             if (cd > 0) setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
+            return true;
+          }
+          case 'igris_wrath': {
+            if (combatBridgeRef.current?.isIgrisCharging?.()) {
+              combatBridgeRef.current?.releaseIgrisArrow?.();
+              return true;
+            }
+            forceDismissGrimoire();
+            const started = combatBridgeRef.current?.startIgrisCharge?.(power, searingMult);
+            if (!started) return false;
+            igrisPendingCooldownRef.current = cd;
+            showCastBanner('✦ IGRIS WRATH · OPEN FURNACE — HOLD TO CHARGE, RELEASE / LMB TO FIRE');
+            recordUsage(id);
             return true;
           }
           default:
@@ -1288,6 +1321,9 @@ export function App() {
         case 'atomicBurst':
           handleActivateCard('i_am_atomic', true);
           break;
+        case 'igrisWrath':
+          handleActivateCard('igris_wrath', true);
+          break;
         default: {
           const slotIdx = getSlotIndexForAction(action);
           if (slotIdx !== null) {
@@ -1329,9 +1365,29 @@ export function App() {
         isGrimoireOpen,
         isMapOpen
       );
-      if (action) dispatchGameAction(action);
+      if (action) {
+        if (action === 'igrisWrath') {
+          if (!combatBridgeRef.current?.isIgrisCharging?.()) {
+            igrisHoldKeyRef.current = e.code;
+          }
+        } else {
+          const slotIdx = getSlotIndexForAction(action);
+          if (slotIdx !== null && activeLoadout.slots[slotIdx] === 'igris_wrath') {
+            if (!combatBridgeRef.current?.isIgrisCharging?.()) {
+              igrisHoldKeyRef.current = e.code;
+            }
+          }
+        }
+        dispatchGameAction(action);
+      }
     };
     const onKeyUp = (e: KeyboardEvent) => {
+      if (igrisHoldKeyRef.current === e.code) {
+        igrisHoldKeyRef.current = null;
+        if (combatBridgeRef.current?.isIgrisCharging?.()) {
+          combatBridgeRef.current?.releaseIgrisArrow?.();
+        }
+      }
       if (e.code === 'Tab') {
         e.preventDefault();
         const hoveredCard = radialHighlightedRef.current;
@@ -1354,7 +1410,7 @@ export function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [isDead, isGrimoireOpen, isMapOpen, isAtomicCinematicLocked, dispatchGameAction, handleActivateCard]);
+  }, [isDead, isGrimoireOpen, isMapOpen, isAtomicCinematicLocked, activeLoadout, dispatchGameAction, handleActivateCard]);
 
   const activeSceneRaid =
     raidsRef.current.find((r) => r.status === 'InProgress') ??
@@ -1544,6 +1600,8 @@ export function App() {
                   atomicTrigger={atomicTrigger}
                   atomicCancelNonce={atomicCancelNonce}
                   onAtomicStateChange={handleAtomicStateChange}
+                  onIgrisChargeChange={handleIgrisChargeChange}
+                  onIgrisArrowFired={handleIgrisArrowFired}
                   reducedEffects={reducedEffects}
                   worldPhysics={PHOTOREAL_WORLD_PHYSICS}
                   isCardCastingLocked={isAtomicCinematicLocked}
@@ -1605,6 +1663,8 @@ export function App() {
                 atomicTrigger={atomicTrigger}
                 atomicCancelNonce={atomicCancelNonce}
                 onAtomicStateChange={handleAtomicStateChange}
+                onIgrisChargeChange={handleIgrisChargeChange}
+                onIgrisArrowFired={handleIgrisArrowFired}
                 reducedEffects={reducedEffects}
                 worldPhysics={PHOTOREAL_WORLD_PHYSICS}
                 isCardCastingLocked={isAtomicCinematicLocked}
@@ -1759,6 +1819,7 @@ export function App() {
         onRevive={handleRevive}
         deckState={deckState}
         castBanner={castBanner}
+        igrisCharge={igrisChargeUi}
         waveStatus={waveStatus}
       />
       <IslandMapModal

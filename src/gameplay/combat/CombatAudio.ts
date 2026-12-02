@@ -638,3 +638,127 @@ export function playFlashAssaultSound(stage: 1 | 2 | 3 | 4): void {
     // Ignore audio errors
   }
 }
+
+/**
+ * Igris Wrath ("Open / Furnace") charge audio: deep crimson-furnace rumble + rising bowstring tension.
+ */
+export function playIgrisChargeAudio(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(180, now);
+    lp.frequency.exponentialRampToValueAtTime(920, now + 2.0);
+    osc.frequency.setValueAtTime(64, now);
+    osc.frequency.exponentialRampToValueAtTime(148, now + 2.0);
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.35);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 2.25);
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 2.3);
+
+    const shimmer = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    shimmer.type = 'triangle';
+    shimmer.frequency.setValueAtTime(310, now);
+    shimmer.frequency.exponentialRampToValueAtTime(880, now + 2.1);
+    sGain.gain.setValueAtTime(0.005, now);
+    sGain.gain.linearRampToValueAtTime(0.09, now + 0.6);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 2.2);
+    shimmer.connect(sGain);
+    sGain.connect(ctx.destination);
+    shimmer.start(now);
+    shimmer.stop(now + 2.25);
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+/**
+ * Igris Wrath release: crisp bowstring snap + supersonic flame-lance whoosh.
+ */
+export function playIgrisReleaseSound(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const twang = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    twang.type = 'triangle';
+    twang.frequency.setValueAtTime(520, now);
+    twang.frequency.exponentialRampToValueAtTime(130, now + 0.24);
+    tGain.gain.setValueAtTime(0.24, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    twang.connect(tGain);
+    tGain.connect(ctx.destination);
+    twang.start(now);
+    twang.stop(now + 0.28);
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(1.4, now);
+    bp.frequency.setValueAtTime(950, now);
+    bp.frequency.exponentialRampToValueAtTime(280, now + 0.38);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.22, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.42);
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+/**
+ * Sukuna-style Furnace thermobaric detonation audio: sub-bass shock + roaring crimson pillar.
+ */
+export function playIgrisFurnaceExplosionSound(charge01 = 1): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const scale = 0.65 + 0.55 * Math.max(0, Math.min(1, charge01));
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(135, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.85 * scale);
+    subGain.gain.setValueAtTime(0.38 * scale, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.92 * scale);
+    sub.connect(subGain);
+    subGain.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.95 * scale);
+
+    const roar = ctx.createBufferSource();
+    roar.buffer = getNoiseBuffer(ctx);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1600, now);
+    lp.frequency.exponentialRampToValueAtTime(180, now + 1.35 * scale);
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.32 * scale, now);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + 1.4 * scale);
+    roar.connect(lp);
+    lp.connect(rGain);
+    rGain.connect(ctx.destination);
+    roar.start(now);
+    roar.stop(now + 1.45 * scale);
+  } catch {
+    // Ignore audio errors
+  }
+}

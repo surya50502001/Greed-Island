@@ -54,6 +54,7 @@ import {
   playAtomicRevertSound,
   playAtomicTransformAudio,
   playFlashAssaultSound,
+  playIgrisChargeAudio,
   playSwordHitSound,
   playSwordSwingSound,
   stopAtomicAudio,
@@ -71,6 +72,7 @@ import {
   CidCostumeAttachmentSet,
 } from '../entities/CidCostumeBinder';
 import { AtomicSwordSignVFX } from '../vfx/AtomicSwordSignVFX';
+import { IgrisBowChargeVFX } from '../vfx/IgrisBowChargeVFX';
 import {
   AtomicCinState,
   AtomicPhase,
@@ -120,6 +122,9 @@ export interface PlayerCombatBridge {
   isBlocking: () => boolean;
   triggerSpellDash?: (speed?: number) => void;
   blinkForward?: (distance?: number) => void;
+  startIgrisCharge?: (power: number, searingMult?: number) => boolean;
+  releaseIgrisArrow?: () => boolean;
+  isIgrisCharging?: () => boolean;
 }
 
 interface PlayerProps {
@@ -151,6 +156,8 @@ interface PlayerProps {
   atomicTrigger?: { id: number; power: number; searingMult: number } | null;
   atomicCancelNonce?: number;
   onAtomicStateChange?: (snapshot: AtomicUiSnapshot) => void;
+  onIgrisChargeChange?: (charging: boolean, charge01: number) => void;
+  onIgrisArrowFired?: () => void;
   reducedEffects?: boolean;
   worldPhysics?: WorldPhysicsProvider;
   isCardCastingLocked?: boolean;
@@ -212,6 +219,8 @@ export function Player({
   atomicTrigger = null,
   atomicCancelNonce = 0,
   onAtomicStateChange,
+  onIgrisChargeChange,
+  onIgrisArrowFired,
   reducedEffects,
   worldPhysics = ISLAND_WORLD_PHYSICS,
   isCardCastingLocked = false,
@@ -233,6 +242,7 @@ export function Player({
   const mixamoGltf = useGLTF('/models/animations_mixamo.glb');
   const swordMocapGltf = useGLTF('/models/sword_mocap.glb');
   const swordCombatPackGltf = useGLTF('/models/sword_combat_pack.glb');
+  const archerCombatPackGltf = useGLTF('/models/archer_combat_pack.glb');
   const scene = baseGltf.scene;
   const animations = baseGltf.animations;
   void spellCastCounter;
@@ -258,6 +268,11 @@ export function Player({
       swordCombatPackGltf.scene,
       swordCombatPackGltf.animations
     );
+    const archerPackClips = retargetMixamoToVrm(
+      scene,
+      archerCombatPackGltf.scene,
+      archerCombatPackGltf.animations
+    );
     const mergedMap = new Map<string, THREE.AnimationClip>();
     for (const c of baseClips) mergedMap.set(c.name, c);
     for (const mc of mocapClips) {
@@ -269,6 +284,9 @@ export function Player({
     for (const pc of swordPackClips) {
       if (pc.tracks.length > 0) mergedMap.set(pc.name, pc);
     }
+    for (const ac of archerPackClips) {
+      if (ac.tracks.length > 0) mergedMap.set(ac.name, ac);
+    }
     const clips = Array.from(mergedMap.values());
 
     const m = new THREE.AnimationMixer(scene);
@@ -277,7 +295,7 @@ export function Player({
       act[clip.name] = m.clipAction(clip);
     }
     return { generatedClips: clips, mixer: m, actions: act };
-  }, [scene, animations, mixamoGltf, swordMocapGltf, swordCombatPackGltf]);
+  }, [scene, animations, mixamoGltf, swordMocapGltf, swordCombatPackGltf, archerCombatPackGltf]);
 
   const controllerRef = useRef<CharacterController>(
     new CharacterController(0, 0, worldPhysics)
@@ -329,7 +347,7 @@ export function Player({
   const inspectCamTgtScratch = useRef(new THREE.Vector3());
 
   const [rightHandBone, setRightHandBone] = useState<THREE.Object3D | null>(null);
-  const [, setLeftHandBone] = useState<THREE.Object3D | null>(null);
+  const [leftHandBone, setLeftHandBone] = useState<THREE.Object3D | null>(null);
   const [boneSockets, setBoneSockets] = useState<CharacterBoneSockets | null>(null);
   const [cidCostume, setCidCostume] = useState<CidCostumeAttachmentSet | null>(null);
   const [handInvScale, setHandInvScale] = useState<number>(1);
@@ -388,6 +406,27 @@ export function Player({
   const lastAtomicCancelNonceRef = useRef<number>(0);
   const lastAtomicUiReportRef = useRef<number>(0);
   const lastReportedPhaseRef = useRef<AtomicPhase>('idle');
+
+  const igrisStateRef = useRef<{
+    phase: 'idle' | 'drawing' | 'aiming' | 'releasing';
+    elapsed: number;
+    chargeElapsed: number;
+    charge01: number;
+    power: number;
+    searingMult: number;
+  }>({
+    phase: 'idle',
+    elapsed: 0,
+    chargeElapsed: 0,
+    charge01: 0,
+    power: 240,
+    searingMult: 1,
+  });
+  const igrisCharge01Ref = useRef(0);
+  const [igrisBowMode, setIgrisBowMode] = useState<'idle' | 'charging' | 'releasing'>('idle');
+  const lastIgrisUiReportRef = useRef(0);
+  const prevPlayerPosForArcherRef = useRef(new THREE.Vector3());
+  const aimDirVecRef = useRef(new THREE.Vector3());
   const isMobileGpu = useMemo(
     () =>
       typeof window !== 'undefined' &&
@@ -556,6 +595,43 @@ export function Player({
   const camTargetRef = useRef(new THREE.Vector3());
   const camPosRef = useRef(new THREE.Vector3());
 
+  const releaseIgrisArrowNow = useCallback((): boolean => {
+    const ig = igrisStateRef.current;
+    if (ig.phase !== 'drawing' && ig.phase !== 'aiming') return false;
+
+    const ctrl = controllerRef.current;
+    const camYaw = camYawRef.current;
+    const camPitch = camPitchRef.current;
+    const cosP = Math.cos(camPitch);
+    const dir = aimDirVecRef.current.set(
+      -Math.sin(camYaw) * cosP,
+      -Math.sin(camPitch),
+      -Math.cos(camYaw) * cosP
+    );
+    if (dir.lengthSq() < 1e-5) dir.set(0, 0, -1);
+    dir.normalize();
+
+    ctrl.yaw = camYaw + Math.PI;
+    vfxRef?.current?.castIgrisWrathArrow(
+      ctrl.position,
+      dir,
+      ig.power,
+      ig.charge01,
+      ig.searingMult
+    );
+
+    shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.14 + ig.charge01 * 0.22);
+    fovImpulseRef.current = 5.5 + ig.charge01 * 4.5;
+
+    ig.phase = 'releasing';
+    ig.elapsed = 0;
+    igrisCharge01Ref.current = 0;
+    setIgrisBowMode('releasing');
+    onIgrisChargeChange?.(false, 0);
+    onIgrisArrowFired?.();
+    return true;
+  }, [vfxRef, onIgrisChargeChange, onIgrisArrowFired]);
+
   // Expose combat & touch bridges to parent
   useEffect(() => {
     if (combatBridgeRef) {
@@ -575,6 +651,27 @@ export function Player({
         },
         blinkForward: (distance = 13) => {
           controllerRef.current.blinkForward(distance);
+        },
+        startIgrisCharge: (power, searingMult = 1) => {
+          if (isDead || isCinematicLocked(atomicCinRef.current)) return false;
+          const ig = igrisStateRef.current;
+          if (ig.phase === 'drawing' || ig.phase === 'aiming') return false;
+          ig.phase = 'drawing';
+          ig.elapsed = 0;
+          ig.chargeElapsed = 0;
+          ig.charge01 = 0;
+          ig.power = power;
+          ig.searingMult = searingMult;
+          igrisCharge01Ref.current = 0;
+          setIgrisBowMode('charging');
+          playIgrisChargeAudio();
+          onIgrisChargeChange?.(true, 0);
+          return true;
+        },
+        releaseIgrisArrow: () => releaseIgrisArrowNow(),
+        isIgrisCharging: () => {
+          const p = igrisStateRef.current.phase;
+          return p === 'drawing' || p === 'aiming';
         },
       };
     }
@@ -951,6 +1048,11 @@ export function Player({
           dom.requestPointerLock?.();
           isDraggingRef.current = true;
         }
+        const igPhase = igrisStateRef.current.phase;
+        if (igPhase === 'drawing' || igPhase === 'aiming') {
+          releaseIgrisArrowNow();
+          return;
+        }
         if (
           ctrl.triggerAttack(
             hasWeapon,
@@ -1287,18 +1389,52 @@ export function Player({
       modelRef.current.visible = true;
     }
 
+    const ig = igrisStateRef.current;
+    const isIgrisAiming = ig.phase === 'drawing' || ig.phase === 'aiming';
+    if (isIgrisAiming) {
+      ig.elapsed += rawDt;
+      ig.chargeElapsed += rawDt;
+      ig.charge01 = Math.min(1, ig.chargeElapsed / 2.2);
+      igrisCharge01Ref.current = ig.charge01;
+      if (ig.phase === 'drawing' && ig.elapsed >= 0.55) {
+        ig.phase = 'aiming';
+        ig.elapsed = 0;
+      }
+      lastIgrisUiReportRef.current += rawDt;
+      if (lastIgrisUiReportRef.current >= 0.05) {
+        lastIgrisUiReportRef.current = 0;
+        onIgrisChargeChange?.(true, ig.charge01);
+      }
+      if (ig.chargeElapsed >= 5.2) {
+        releaseIgrisArrowNow();
+      }
+    } else if (ig.phase === 'releasing') {
+      ig.elapsed += rawDt;
+      if (ig.elapsed >= 0.55) {
+        ig.phase = 'idle';
+        ig.elapsed = 0;
+        setIgrisBowMode('idle');
+      }
+    }
+
     const cinLockedBeforeStep = isCinematicLocked(atomicCinRef.current);
+    prevPlayerPosForArcherRef.current.copy(ctrl.position);
+    const effectiveMoveMult = isIgrisAiming ? moveSpeedMultiplier * 0.42 : moveSpeedMultiplier;
     const step = ctrl.update(
       dt,
       camYawRef.current,
       camPitchRef.current,
       isFlying,
-      hasWeapon,
+      hasWeapon && !isIgrisAiming && ig.phase !== 'releasing',
       isGrimoireOpen || cinLockedBeforeStep,
       flightSpeedMultiplier,
-      moveSpeedMultiplier,
+      effectiveMoveMult,
       cinLockedBeforeStep
     );
+
+    if (isIgrisAiming) {
+      ctrl.yaw = camYawRef.current + Math.PI;
+    }
 
     // Sync shared player position ref for Enemies & World
     playerPosRef.current.copy(ctrl.position);
@@ -1347,12 +1483,37 @@ export function Player({
 
     // Update animation state machine & speed-matched AnimationMixer blending
     const activeAtomicPhase = atomicCinRef.current?.phase;
+    let archerAnimState: typeof step.state | null = null;
+    if (ig.phase === 'drawing') {
+      archerAnimState = 'ArcherDraw';
+    } else if (ig.phase === 'aiming') {
+      if (step.horizSpeed > 0.35) {
+        const moveDx = ctrl.position.x - prevPlayerPosForArcherRef.current.x;
+        const moveDz = ctrl.position.z - prevPlayerPosForArcherRef.current.z;
+        const fwdX = Math.sin(ctrl.yaw);
+        const fwdZ = Math.cos(ctrl.yaw);
+        const rgtX = Math.cos(ctrl.yaw);
+        const rgtZ = -Math.sin(ctrl.yaw);
+        const fwdDot = moveDx * fwdX + moveDz * fwdZ;
+        const rgtDot = moveDx * rgtX + moveDz * rgtZ;
+        if (Math.abs(fwdDot) >= Math.abs(rgtDot)) {
+          archerAnimState = fwdDot >= 0 ? 'ArcherWalkForward' : 'ArcherWalkBack';
+        } else {
+          archerAnimState = rgtDot >= 0 ? 'ArcherWalkRight' : 'ArcherWalkLeft';
+        }
+      } else {
+        archerAnimState = 'ArcherAim';
+      }
+    } else if (ig.phase === 'releasing') {
+      archerAnimState = 'ArcherRelease';
+    }
+
     const animState =
       activeAtomicPhase === 'transformation' || activeAtomicPhase === 'charging'
         ? 'AtomicSign'
         : activeAtomicPhase === 'detonation'
           ? 'AtomicRelease'
-          : step.state;
+          : archerAnimState ?? step.state;
     const attackAnimDuration =
       step.comboStep > 0 && step.flashStage === 0
         ? COMBO_SPECS[step.comboStep as ActiveComboStep].duration
@@ -2114,6 +2275,7 @@ export function Player({
     const isSprintingNow = step.state === 'Sprint' && step.horizSpeed > 8.0;
     const isDashingNow = step.state === 'Dodge' || step.flashStage === 1;
     const isAttackingNow = step.comboStep > 0 || step.flashStage > 1;
+    const isAimingBowNow = ig.phase === 'drawing' || ig.phase === 'aiming';
     fovImpulseRef.current *= Math.exp(-8.5 * rawDt);
     if (Math.abs(fovImpulseRef.current) < 0.05) fovImpulseRef.current = 0;
 
@@ -2128,30 +2290,34 @@ export function Player({
     } else {
       yaw = camYawRef.current;
       pitch = camPitchRef.current;
-      camDist = isFlying && step.horizSpeed > 18
-        ? 4.7
-        : isDashingNow
-          ? 4.35
-          : isSprintingNow
-            ? 4.15
-            : isAttackingNow
-              ? 3.34
-              : 3.7;
+      camDist = isAimingBowNow
+        ? 2.75
+        : isFlying && step.horizSpeed > 18
+          ? 4.7
+          : isDashingNow
+            ? 4.35
+            : isSprintingNow
+              ? 4.15
+              : isAttackingNow
+                ? 3.34
+                : 3.7;
     }
 
     if (camera instanceof THREE.PerspectiveCamera) {
       const baseFov =
         useCinCam && cinCam
           ? cinCam.fov
-          : isFlying && step.horizSpeed > 18
-            ? 72
-            : isDashingNow
-              ? 71
-              : isSprintingNow
-                ? 68
-                : isAttackingNow
-                  ? 64.5
-                  : 60;
+          : isAimingBowNow
+            ? 52 - ig.charge01 * 5
+            : isFlying && step.horizSpeed > 18
+              ? 72
+              : isDashingNow
+                ? 71
+                : isSprintingNow
+                  ? 68
+                  : isAttackingNow
+                    ? 64.5
+                    : 60;
       const targetFov = THREE.MathUtils.clamp(baseFov + fovImpulseRef.current, 44, 84);
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8.5 * rawDt));
@@ -2331,6 +2497,19 @@ export function Player({
         reducedEffects={reducedEffects ?? isMobileGpu}
       />
 
+      {/* Igris Wrath Crimson Warbow & Flame Arrow Charge VFX */}
+      <IgrisBowChargeVFX
+        isCharging={igrisBowMode === 'charging'}
+        isReleasing={igrisBowMode === 'releasing'}
+        charge01Ref={igrisCharge01Ref}
+        leftHandBone={leftHandBone}
+        rightHandBone={rightHandBone}
+        handInvScale={handInvScale}
+        playerPosRef={playerPosRef}
+        playerYawRef={internalYawRef}
+        aimPitchRef={camPitchRef}
+      />
+
       {/* World-Space Living Grimoire Companion (materializes beside shoulder, never held in hand) */}
       <FloatingGrimoireBook
         grimoireStateRef={grimoireStateRef}
@@ -2364,3 +2543,4 @@ useGLTF.preload('/models/cid_shadow_costume.glb');
 useGLTF.preload('/models/animations_mixamo.glb');
 useGLTF.preload('/models/sword_mocap.glb');
 useGLTF.preload('/models/sword_combat_pack.glb');
+useGLTF.preload('/models/archer_combat_pack.glb');

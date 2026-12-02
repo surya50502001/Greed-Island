@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getGroundHeight } from '../world/terrain';
 import { Vec3 } from '../domain/math/vec3';
@@ -12,6 +13,8 @@ function getEnemyHitboxRadius(species: EnemyDomainState['species']): number {
 }
 import {
   playAtomicExplosionSound,
+  playIgrisFurnaceExplosionSound,
+  playIgrisReleaseSound,
   playSpellCastSound,
   playSpellExplosionSound,
 } from '../gameplay/combat/CombatAudio';
@@ -69,6 +72,13 @@ export interface CombatVFXHandle {
   castCrimsonCleave: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
   castBlazeNova: (origin: Vec3, power: number, searingMult?: number) => void;
   castFlameSpiral: (origin: Vec3, yaw: number, hpFraction?: number) => void;
+  castIgrisWrathArrow: (
+    origin: Vec3,
+    dir: Vec3,
+    power: number,
+    charge01: number,
+    searingMult?: number
+  ) => void;
   castTitanSurge: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
   castSearingBrand: (origin: Vec3, yaw: number, power: number) => void;
   castGravitySnare: (origin: Vec3, yaw: number, power: number) => void;
@@ -217,12 +227,35 @@ interface FlameSpiralSlot {
   hitEnemyIds: Set<string>;
 }
 
+interface IgrisArrowSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  power: number;
+  charge01: number;
+  trailAccum: number;
+}
+
+interface IgrisFurnaceSlot {
+  active: boolean;
+  life: number;
+  maxLife: number;
+  pos: THREE.Vector3;
+  radius: number;
+  charge01: number;
+  sparkAccum: number;
+}
+
 const SPARK_POOL_SIZE = 128;
 const BURST_POOL_SIZE = 12;
 const SHOCKWAVE_POOL_SIZE = 8;
 const FIRE_LANCE_POOL_SIZE = 6;
 const CLEAVE_WAVE_POOL_SIZE = 4;
 const FLAME_SPIRAL_POOL_SIZE = 4;
+const IGRIS_ARROW_POOL_SIZE = 4;
+const IGRIS_FURNACE_POOL_SIZE = 3;
 const ZONE_POOL_SIZE = 4;
 const TETHER_POOL_SIZE = 4;
 const SLAM_POOL_SIZE = 4;
@@ -503,6 +536,73 @@ function createFlameSpiralMaterial(): THREE.ShaderMaterial {
 
         float alpha = clamp(ribbonEdge * lengthMask * licks * uOpacity * 1.45, 0.0, 1.0);
         gl_FragColor = vec4(col * 1.85, alpha);
+      }
+    `,
+  });
+}
+
+/** Sukuna-style Furnace thermobaric crimson-gold firestorm pillar shader. */
+function createIgrisFurnaceMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float twist = sin(vUv.y * 10.0 - uTime * 14.0) * 0.14 * (0.25 + vUv.y);
+        p.x += twist;
+        p.z += cos(vUv.y * 9.0 - uTime * 12.0) * 0.14 * (0.25 + vUv.y);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.5);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        float yFade = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.48, vUv.y);
+        float n1 = vnoise(vec2(vUv.x * 10.0 - uTime * 4.5, vUv.y * 7.0 - uTime * 13.0));
+        float n2 = vnoise(vec2(vUv.x * 22.0 + uTime * 6.0, vUv.y * 14.0 - uTime * 20.0));
+        float fire = smoothstep(0.18, 0.85, n1 * 0.65 + n2 * 0.45);
+        vec3 deepRed = vec3(1.15, 0.12, 0.04);
+        vec3 moltenOrange = vec3(1.65, 0.55, 0.08);
+        vec3 coreWhite = vec3(1.85, 1.55, 1.15);
+        vec3 col = mix(deepRed, moltenOrange, fire);
+        col = mix(col, coreWhite, pow(fire * (1.0 - vUv.y * 0.65), 1.8));
+        float alpha = clamp(yFade * (0.45 + fire * 0.65) * uOpacity, 0.0, 0.96);
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
@@ -841,7 +941,7 @@ function createAtomicMagicCircleMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Clear-center volumetric hemispherical Atomic Barrier shader keeping caster readable during charging. */
+/** Hexagonal Honeycomb ("Honey Bee") Atomic Containment Barrier Dome shader. */
 function createAtomicDomeMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -853,13 +953,16 @@ function createAtomicDomeMaterial(): THREE.ShaderMaterial {
       uTime: { value: 0 },
       uFlash: { value: 0 },
       uOpacity: { value: 0 },
+      uBuild: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vNormalView;
       varying vec3 vViewPos;
+      varying vec3 vLocalDir;
       void main() {
         vUv = uv;
+        vLocalDir = normalize(position);
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
         vViewPos = -mvPos.xyz;
         vNormalView = normalize(normalMatrix * normal);
@@ -870,40 +973,71 @@ function createAtomicDomeMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       uniform float uFlash;
       uniform float uOpacity;
+      uniform float uBuild;
       varying vec2 vUv;
       varying vec3 vNormalView;
       varying vec3 vViewPos;
+      varying vec3 vLocalDir;
+
+      // Exact 2D hexagonal honeycomb distance & cell ID
+      vec4 hexGrid(vec2 p) {
+        const vec2 s = vec2(1.0, 1.7320508);
+        vec4 hC = floor(vec4(p, p - vec2(0.5, 1.0)) / s.xyxy) + 0.5;
+        vec4 h = vec4(p - hC.xy * s, p - (hC.zw + 0.5) * s);
+        return dot(h.xy, h.xy) < dot(h.zw, h.zw)
+          ? vec4(h.xy, hC.xy)
+          : vec4(h.zw, hC.zw + 0.5);
+      }
+
+      float hexEdgeDist(vec2 p) {
+        p = abs(p);
+        return 0.5 - max(dot(p, normalize(vec2(1.0, 1.7320508))), p.x);
+      }
 
       void main() {
+        // Reveal dome from apex downward (or ground upward) as honeycomb barrier forms
+        float buildMask = smoothstep(uBuild + 0.08, max(0.0, uBuild - 0.14), 1.0 - vUv.y);
+        if (buildMask < 0.01) discard;
+
         vec3 n = normalize(vNormalView);
         vec3 v = normalize(vViewPos);
         float ndv = abs(dot(n, v));
-        // Electric cobalt-blue Fresnel outer rim + clear center window so caster silhouette reads crisply
-        float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.55);
-        float horizonBand = smoothstep(0.22, 0.0, vUv.y);
+        float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.15);
+        float horizonBand = smoothstep(0.18, 0.0, vUv.y);
 
-        // 45-degree stepped circuit-board trace lattice etched across the dome (Eminence in Shadow S1E20)
-        vec2 gridUv = vec2(vUv.x * 32.0, vUv.y * 14.0 - uTime * 0.45);
-        float colCell = floor(gridUv.x);
-        float diagShift = step(0.38, fract(gridUv.y * 0.5 + sin(colCell * 12.9898) * 0.35)) * 0.5;
-        float traceX = abs(fract(gridUv.x + diagShift * 0.85) - 0.5);
-        float traceLine = smoothstep(0.055, 0.012, traceX);
-        float traceMask = step(0.45, fract(sin(colCell * 78.233) * 43758.5453));
-        float diagJog = smoothstep(0.055, 0.012, abs(fract(gridUv.y) - 0.5)) * step(0.72, fract(sin(colCell * 19.17) * 913.7));
-        float circuits = clamp(traceLine * traceMask + diagJog, 0.0, 1.0) * smoothstep(0.02, 0.14, vUv.y) * smoothstep(0.98, 0.72, vUv.y);
+        // Equirectangular / spherical honeycomb mapping with uniform aspect correction
+        float lat = asin(clamp(vLocalDir.y, -1.0, 1.0));
+        float lon = atan(vLocalDir.z, vLocalDir.x);
+        vec2 hexUv = vec2(lon * cos(lat * 0.68), lat) * 11.5;
+        vec4 hx = hexGrid(hexUv);
+        float edgeD = hexEdgeDist(hx.xy);
 
-        vec3 magenta = vec3(0.62, 0.18, 0.96);
-        vec3 electricBlue = vec3(0.14, 0.30, 1.25);
-        vec3 circuitWhitePink = vec3(1.15, 0.72, 1.45);
+        // Crisp glowing honeycomb cell borders + pulsing cell energy tiles
+        float hexLine = smoothstep(0.065, 0.014, edgeD);
+        float hexGlow = smoothstep(0.18, 0.0, edgeD) * 0.42;
+        float cellHash = fract(sin(dot(hx.zw, vec2(127.1, 311.7))) * 43758.5453);
+        float cellPulse = 0.5 + 0.5 * sin(uTime * 3.8 + cellHash * 6.2831 + vUv.y * 8.0);
+        float activeTile = step(0.68, cellPulse * (0.6 + 0.4 * cellHash)) * 0.34;
+        float buildWave = exp(-pow((1.0 - vUv.y - uBuild) * 10.0, 2.0)) * step(uBuild, 0.99);
 
-        vec3 baseCol = mix(magenta, electricBlue, rim * 0.82);
-        baseCol = mix(baseCol, circuitWhitePink, circuits * (0.72 + uFlash * 0.28));
-        vec3 blastCol = mix(baseCol, vec3(1.05, 0.86, 1.65), clamp(uFlash * 0.55, 0.0, 0.65));
+        vec3 deepViolet = vec3(0.52, 0.14, 0.98);
+        vec3 honeyMagenta = vec3(1.12, 0.36, 1.48);
+        vec3 rimCobalt = vec3(0.24, 0.52, 1.42);
+        vec3 coreWhite = vec3(1.45, 1.15, 1.75);
 
-        float energy = rim * 0.88 + horizonBand * 0.46 + circuits * (0.48 + uFlash * 0.42);
-        float alpha = clamp(energy * uOpacity, 0.0, 0.84);
+        vec3 col = mix(deepViolet, rimCobalt, rim * 0.65);
+        col = mix(col, honeyMagenta, clamp(hexLine * 0.85 + activeTile, 0.0, 1.0));
+        col = mix(col, coreWhite, clamp(hexLine * 0.45 + buildWave * 0.8 + uFlash * 0.65, 0.0, 0.92));
+
+        // Readable honeycomb across entire dome + stronger Fresnel rim
+        float energy =
+          (hexLine * 0.82 + hexGlow + activeTile * 0.65) * (0.42 + rim * 0.72) +
+          rim * 0.78 +
+          horizonBand * 0.42 +
+          buildWave * 0.95;
+        float alpha = clamp(energy * buildMask * uOpacity, 0.0, 0.90);
         if (alpha < 0.01) discard;
-        gl_FragColor = vec4(blastCol, alpha);
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
@@ -1362,6 +1496,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const lanceGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const cleaveMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const flameSpiralMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const igrisArrowGroupRefs = useRef<Array<THREE.Group | null>>([]);
+    const igrisFurnaceMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const igrisArrowGltf = useGLTF('/models/weapons/igris_flame_arrow.glb');
+    const igrisArrowClones = useMemo(
+      () => Array.from({ length: IGRIS_ARROW_POOL_SIZE }, () => igrisArrowGltf.scene.clone(true)),
+      [igrisArrowGltf.scene]
+    );
     const zoneGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const tetherMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const auraGroupRef = useRef<THREE.Group | null>(null);
@@ -1574,6 +1715,31 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       }))
     );
 
+    const igrisArrowsRef = useRef<IgrisArrowSlot[]>(
+      Array.from({ length: IGRIS_ARROW_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 2.2,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        power: 240,
+        charge01: 1,
+        trailAccum: 0,
+      }))
+    );
+
+    const igrisFurnacesRef = useRef<IgrisFurnaceSlot[]>(
+      Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () => ({
+        active: false,
+        life: 0,
+        maxLife: 1.65,
+        pos: new THREE.Vector3(),
+        radius: 10,
+        charge01: 1,
+        sparkAccum: 0,
+      }))
+    );
+
     const zonesRef = useRef<ZoneSlot[]>(
       Array.from({ length: ZONE_POOL_SIZE }, () => ({
         active: false,
@@ -1619,6 +1785,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       cleaveMaterials,
       flameSpiralGeo,
       flameSpiralMaterials,
+      igrisFurnaceGeo,
+      igrisFurnaceMaterials,
       zoneGeo,
       zoneMaterials,
       decoyHologramGeo,
@@ -1688,6 +1856,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       const fsg = createFlameSpiralGeometry(3, 64, 0.55, 2.65, 4.1, 2.5);
       const fsmats = Array.from({ length: FLAME_SPIRAL_POOL_SIZE }, () =>
         createFlameSpiralMaterial()
+      );
+      const ifg = createAtomicColumnGeometry(1.0, 0.72, 1.45, 22, 24);
+      const ifmats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
+        createIgrisFurnaceMaterial()
       );
 
       const zg = new THREE.PlaneGeometry(12, 12);
@@ -1802,6 +1974,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         cleaveMaterials: cmats,
         flameSpiralGeo: fsg,
         flameSpiralMaterials: fsmats,
+        igrisFurnaceGeo: ifg,
+        igrisFurnaceMaterials: ifmats,
         zoneGeo: zg,
         zoneMaterials: zmats,
         decoyHologramGeo: dhg,
@@ -1865,6 +2039,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         for (const m of cleaveMaterials) m.dispose();
         flameSpiralGeo.dispose();
         for (const m of flameSpiralMaterials) m.dispose();
+        igrisFurnaceGeo.dispose();
+        for (const m of igrisFurnaceMaterials) m.dispose();
         zoneGeo.dispose();
         for (const m of zoneMaterials) m.dispose();
         decoyHologramGeo.dispose();
@@ -1926,6 +2102,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       cleaveMaterials,
       flameSpiralGeo,
       flameSpiralMaterials,
+      igrisFurnaceGeo,
+      igrisFurnaceMaterials,
       zoneGeo,
       zoneMaterials,
       decoyHologramGeo,
@@ -2339,6 +2517,43 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             spiral.sparkAccum = 0;
             spiral.hitBoss = false;
             spiral.hitEnemyIds.clear();
+            break;
+          }
+        },
+
+        castIgrisWrathArrow(origin, dir, power, charge01, searingMult = 1) {
+          const c = Math.max(0, Math.min(1, charge01));
+          playIgrisReleaseSound();
+          const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+          const dx = dir.x / len;
+          const dy = dir.y / len;
+          const dz = dir.z / len;
+          const speed = 50 + c * 28;
+          const finalPower = Math.round(power * (0.45 + c * 1.15) * searingMult);
+
+          emitShockwave(origin, '#ef4444', 3.4 + c * 2.2);
+          for (let k = 0; k < 12; k++) {
+            const a = (k / 12) * Math.PI * 2;
+            emitSlashSpark(
+              { x: origin.x + dx * 0.8, y: origin.y + 1.35 + dy * 0.8, z: origin.z + dz * 0.8 },
+              Math.cos(a) * 3.5 - dx * 4.0,
+              1.0 + Math.random() * 2.2,
+              Math.sin(a) * 3.5 - dz * 4.0,
+              k % 2 === 0 ? '#ef4444' : '#fde047',
+              1
+            );
+          }
+
+          for (const slot of igrisArrowsRef.current) {
+            if (slot.active) continue;
+            slot.active = true;
+            slot.maxLife = 2.0;
+            slot.life = slot.maxLife;
+            slot.pos.set(origin.x + dx * 1.15, origin.y + 1.4 + dy * 1.15, origin.z + dz * 1.15);
+            slot.vel.set(dx * speed, dy * speed, dz * speed);
+            slot.power = finalPower;
+            slot.charge01 = c;
+            slot.trailAccum = 0;
             break;
           }
         },
@@ -3033,6 +3248,167 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         }
       }
 
+      // Update pooled Igris Wrath Flame Arrows
+      const fwdZAxis = tempUp.current.set(0, 0, 1);
+      for (let i = 0; i < IGRIS_ARROW_POOL_SIZE; i++) {
+        const slot = igrisArrowsRef.current[i];
+        const grp = igrisArrowGroupRefs.current[i];
+        if (!grp) continue;
+        if (!slot.active) {
+          grp.visible = false;
+          continue;
+        }
+
+        slot.life -= dt;
+        slot.pos.addScaledVector(slot.vel, dt);
+        slot.trailAccum += dt;
+        if (slot.trailAccum >= 0.016) {
+          slot.trailAccum = 0;
+          emitSlashSpark(
+            slot.pos,
+            -slot.vel.x * 0.06,
+            0.8 + Math.random() * 1.4,
+            -slot.vel.z * 0.06,
+            Math.random() > 0.35 ? '#ef4444' : '#fde047',
+            2
+          );
+        }
+
+        let detonated = slot.life <= 0;
+        const groundY = resolveGroundY(slot.pos.x, slot.pos.z);
+        if (!detonated && slot.pos.y <= groundY + 0.25) {
+          slot.pos.y = groundY + 0.1;
+          detonated = true;
+        }
+
+        if (!detonated && enemies) {
+          for (const enemy of enemies) {
+            if (!enemy.alive || enemy.hp <= 0) continue;
+            const hitbox = getEnemyHitboxRadius(enemy.species);
+            const dx = enemy.position.x - slot.pos.x;
+            const dy = enemy.position.y + 1.0 - slot.pos.y;
+            const dz = enemy.position.z - slot.pos.z;
+            if (dx * dx + dz * dz <= (1.45 + hitbox) * (1.45 + hitbox) && Math.abs(dy) < 2.6) {
+              detonated = true;
+              break;
+            }
+          }
+        }
+
+        if (
+          !detonated &&
+          onHitBossLatestRef.current?.(slot.pos, 2.8, slot.power, 'Igris Wrath', true)
+        ) {
+          detonated = true;
+        }
+
+        if (detonated) {
+          slot.active = false;
+          grp.visible = false;
+          const blastY = resolveGroundY(slot.pos.x, slot.pos.z) + 0.08;
+          const blastRadius = 5.5 + slot.charge01 * 8.5;
+          playIgrisFurnaceExplosionSound(slot.charge01);
+          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#ef4444', blastRadius * 1.15);
+          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#fde047', blastRadius * 0.72);
+          emitHitImpact({ x: slot.pos.x, y: blastY + 1.0, z: slot.pos.z }, 0, 1, '#ef4444', true);
+
+          for (let k = 0; k < 26; k++) {
+            const a = (k / 26) * Math.PI * 2;
+            const spd = 4.2 + Math.random() * 6.5 * (0.5 + slot.charge01);
+            emitSlashSpark(
+              { x: slot.pos.x, y: blastY + 0.5, z: slot.pos.z },
+              Math.cos(a) * spd,
+              4.5 + Math.random() * 8.0,
+              Math.sin(a) * spd,
+              k % 3 === 0 ? '#fef08a' : k % 2 === 0 ? '#f97316' : '#ef4444',
+              1
+            );
+          }
+
+          damageRadiusAt(
+            { x: slot.pos.x, y: blastY, z: slot.pos.z },
+            blastRadius,
+            slot.power,
+            13.5,
+            '#ef4444',
+            'Igris Wrath',
+            true
+          );
+
+          for (const furnace of igrisFurnacesRef.current) {
+            if (furnace.active) continue;
+            furnace.active = true;
+            furnace.maxLife = 1.35 + slot.charge01 * 0.55;
+            furnace.life = furnace.maxLife;
+            furnace.pos.set(slot.pos.x, blastY, slot.pos.z);
+            furnace.radius = blastRadius * 0.45;
+            furnace.charge01 = slot.charge01;
+            furnace.sparkAccum = 0;
+            break;
+          }
+          continue;
+        }
+
+        grp.visible = true;
+        grp.position.copy(slot.pos);
+        tempDir.current.copy(slot.vel).normalize();
+        tempQuat.current.setFromUnitVectors(fwdZAxis, tempDir.current);
+        grp.quaternion.copy(tempQuat.current);
+        const arrowScale = 1.45 + slot.charge01 * 0.85;
+        grp.scale.setScalar(arrowScale);
+      }
+      tempUp.current.set(0, 1, 0);
+
+      // Update pooled Sukuna-style Furnace Thermobaric Pillars
+      for (let i = 0; i < IGRIS_FURNACE_POOL_SIZE; i++) {
+        const furnace = igrisFurnacesRef.current[i];
+        const mesh = igrisFurnaceMeshRefs.current[i];
+        if (!mesh) continue;
+        if (!furnace.active) {
+          mesh.visible = false;
+          continue;
+        }
+        furnace.life -= dt;
+        if (furnace.life <= 0) {
+          furnace.active = false;
+          mesh.visible = false;
+          continue;
+        }
+        const p = 1 - furnace.life / furnace.maxLife;
+        const rise = Math.min(1, p * 4.5);
+        const fadeOut = Math.pow(Math.max(0, 1 - Math.max(0, p - 0.35) / 0.65), 1.35);
+        mesh.visible = true;
+        mesh.position.copy(furnace.pos);
+        mesh.rotation.y += dt * 4.5;
+        const radScale = furnace.radius * (0.45 + rise * 0.65);
+        const heightScale = (0.55 + furnace.charge01 * 0.95) * (0.35 + rise * 0.65);
+        mesh.scale.set(radScale, heightScale, radScale);
+
+        const mat = igrisFurnaceMaterials[i];
+        mat.uniforms.uTime.value = tNow;
+        mat.uniforms.uProgress.value = p;
+        mat.uniforms.uOpacity.value = Math.min(1, p * 8) * fadeOut;
+
+        furnace.sparkAccum += dt;
+        if (furnace.sparkAccum >= 0.045) {
+          furnace.sparkAccum -= 0.045;
+          const ang = Math.random() * Math.PI * 2;
+          const rr = Math.random() * furnace.radius;
+          emitSlashSpark(
+            {
+              x: furnace.pos.x + Math.cos(ang) * rr,
+              y: furnace.pos.y + 0.6 + Math.random() * 5.0,
+              z: furnace.pos.z + Math.sin(ang) * rr,
+            },
+            Math.cos(ang) * 2.2,
+            6.5 + Math.random() * 5.5,
+            Math.sin(ang) * 2.2,
+            Math.random() > 0.4 ? '#fb923c' : '#fde047',
+            1
+          );
+        }
+      }
+
       // Update pooled Zone effects (Gravity Snare, Veil Sanctuary, Mirage Decoy)
       for (let i = 0; i < ZONE_POOL_SIZE; i++) {
         const z = zonesRef.current[i];
@@ -3330,7 +3706,15 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               atomicLightRef.current.intensity = 1.8 + cp * 2.4 - silenceT * 0.85;
             }
 
-            if (atomicDomeMeshRef.current) atomicDomeMeshRef.current.visible = false;
+            // Form the glowing Hexagonal Honeycomb ("Honey Bee") Containment Dome BEFORE detonation!
+            if (atomicDomeMeshRef.current) {
+              atomicDomeMeshRef.current.visible = true;
+              const chargeDomeR = THREE.MathUtils.lerp(6.5, 28.0, easeOut);
+              atomicDomeMeshRef.current.scale.setScalar(chargeDomeR);
+              atomicDomeMat.uniforms.uBuild.value = Math.min(1.0, cp * 1.25);
+              atomicDomeMat.uniforms.uFlash.value = silenceT * 0.35;
+              atomicDomeMat.uniforms.uOpacity.value = Math.min(1, cp * 2.0) * 0.88;
+            }
             if (atomicRippleDomeMeshRef.current) atomicRippleDomeMeshRef.current.visible = false;
             if (atomicShockTorusMeshRef.current) atomicShockTorusMeshRef.current.visible = false;
             if (atomicShockRing2MeshRef.current) atomicShockRing2MeshRef.current.visible = false;
@@ -3673,15 +4057,16 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
               }
 
               // Brief expanding shockwave rim shell during 1.35s detonation ONLY (zero persistent haze bubble!)
-              const domeR = THREE.MathUtils.lerp(16, ATOMIC_DOMAIN_RADIUS, easedBoom);
+              const domeR = THREE.MathUtils.lerp(28, ATOMIC_DOMAIN_RADIUS, easedBoom);
               if (atomicDomeMeshRef.current) {
-                const showShockDome = !isReverting && at.detonateAge < 1.35;
+                const showShockDome = !isReverting && at.detonateAge < 1.65;
                 atomicDomeMeshRef.current.visible = showShockDome;
                 if (showShockDome) {
-                  const shockDecay = Math.max(0, 1 - at.detonateAge / 1.35);
+                  const shockDecay = Math.max(0, 1 - at.detonateAge / 1.65);
                   atomicDomeMeshRef.current.scale.setScalar(domeR);
-                  atomicDomeMat.uniforms.uFlash.value = shockDecay * shockDecay * 0.65;
-                  atomicDomeMat.uniforms.uOpacity.value = shockDecay * 0.28 * fadeTail;
+                  atomicDomeMat.uniforms.uBuild.value = 1.0;
+                  atomicDomeMat.uniforms.uFlash.value = shockDecay * shockDecay * 0.72;
+                  atomicDomeMat.uniforms.uOpacity.value = shockDecay * 0.85 * fadeTail;
                 }
               }
               if (atomicRippleDomeMeshRef.current) {
@@ -4008,6 +4393,33 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           />
         ))}
 
+        {/* Pooled Igris Wrath Flame Arrows */}
+        {igrisArrowClones.map((cloneObj, i) => (
+          <group
+            key={`igris-arrow-${i}`}
+            ref={(el) => {
+              igrisArrowGroupRefs.current[i] = el;
+            }}
+            visible={false}
+          >
+            <primitive object={cloneObj} />
+          </group>
+        ))}
+
+        {/* Pooled Sukuna-style Furnace Thermobaric Pillars */}
+        {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`igris-furnace-${i}`}
+            ref={(el) => {
+              igrisFurnaceMeshRefs.current[i] = el;
+            }}
+            geometry={igrisFurnaceGeo}
+            material={igrisFurnaceMaterials[i]}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+
         {/* Pooled Zone Spells (Gravity Snare, Veil Sanctuary, Mirage Decoy) */}
         {Array.from({ length: ZONE_POOL_SIZE }).map((_, i) => (
           <group
@@ -4329,3 +4741,5 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 );
 
 CombatVFX.displayName = 'CombatVFX';
+
+useGLTF.preload('/models/weapons/igris_flame_arrow.glb');
