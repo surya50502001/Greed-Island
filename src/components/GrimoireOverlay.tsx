@@ -700,12 +700,18 @@ export function GrimoireOverlay({
           </header>
 
           {/* ── TWO PARCHMENT ALBUM PAGES SPREAD ── */}
-          <div
-            key={`${categoryFilter}-${safeSpread}-${pageAnimNonce}`}
-            className={`grimoire-parchment-spread ${
-              pageAnimDir === 'prev' ? 'page-turn-prev' : 'page-turn-next'
-            }`}
-          >
+          <div className="grimoire-parchment-spread">
+            {/* Real 3D flipping parchment leaf overlay on page turn */}
+            {pageAnimNonce > 0 && (
+              <div
+                key={`flip-${pageAnimNonce}`}
+                className={`grimoire-flip-leaf ${
+                  pageAnimDir === 'prev' ? 'is-prev' : 'is-next'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+
             {/* LEFT PARCHMENT PAGE */}
             <div className="grimoire-parchment-page is-left-page">
               <div className="grimoire-page-running-head">

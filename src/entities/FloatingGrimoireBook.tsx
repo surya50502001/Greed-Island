@@ -136,6 +136,27 @@ function createParchmentEdgeTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createCurvedPageLeafGeometry(
+  width: number,
+  height: number,
+  side: 'L' | 'R',
+  archHeight = 0.016
+): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(width, height, 14, 4);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    // Normalized distance from spine (0 at spine, 1 at outer fore-edge)
+    const u = (x + width * 0.5) / width;
+    const distFromSpine = side === 'R' ? u : 1 - u;
+    // Gull-wing arch: rises smoothly from spine, crests mid-page, settles toward fore-edge
+    const zLift = Math.sin(distFromSpine * Math.PI) * archHeight;
+    pos.setZ(i, zLift);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function createSpatialDistortionMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -244,9 +265,13 @@ export const FloatingGrimoireBook: React.FC<FloatingGrimoireBookProps> = ({
     distortionMat,
     leatherTex,
     edgeTex,
+    curvedLeafLGeo,
+    curvedLeafRGeo,
   } = useMemo(() => {
     const lTex = createLeatherCoverTexture();
     const eTex = createParchmentEdgeTexture();
+    const cLeafL = createCurvedPageLeafGeometry(0.220, 0.318, 'L', 0.018);
+    const cLeafR = createCurvedPageLeafGeometry(0.220, 0.318, 'R', 0.018);
 
     const lMat = new THREE.MeshStandardMaterial({
       map: lTex,
@@ -291,6 +316,8 @@ export const FloatingGrimoireBook: React.FC<FloatingGrimoireBookProps> = ({
       distortionMat: dMat,
       leatherTex: lTex,
       edgeTex: eTex,
+      curvedLeafLGeo: cLeafL,
+      curvedLeafRGeo: cLeafR,
     };
   }, []);
 
@@ -305,6 +332,8 @@ export const FloatingGrimoireBook: React.FC<FloatingGrimoireBookProps> = ({
       distortionMat.dispose();
       leatherTex.dispose();
       edgeTex.dispose();
+      curvedLeafLGeo.dispose();
+      curvedLeafRGeo.dispose();
     };
   }, [
     leatherMat,
@@ -605,14 +634,14 @@ export const FloatingGrimoireBook: React.FC<FloatingGrimoireBookProps> = ({
       >
         {/* ── BOUND LEATHER SPINE & RAISED RIBS ── */}
         <group position={[0, 0, -0.008]}>
-          {/* Curved leather spine back */}
-          <mesh material={leatherMat} castShadow receiveShadow>
-            <boxGeometry args={[spineHalfW * 2 + 0.006, coverH, coverThick * 1.15]} />
+          {/* Rounded leather spine cylinder */}
+          <mesh material={leatherMat} castShadow receiveShadow scale={[1, 1, 0.42]}>
+            <cylinderGeometry args={[spineHalfW + 0.004, spineHalfW + 0.004, coverH, 14]} />
           </mesh>
           {/* 5 raised classical spine ribs */}
           {[-0.125, -0.062, 0, 0.062, 0.125].map((ry, i) => (
-            <mesh key={i} position={[0, ry, -0.006]} material={leatherMat} castShadow>
-              <boxGeometry args={[spineHalfW * 2 + 0.012, 0.011, 0.008]} />
+            <mesh key={i} position={[0, ry, -0.004]} material={leatherMat} castShadow scale={[1.08, 1, 0.48]}>
+              <cylinderGeometry args={[spineHalfW + 0.006, spineHalfW + 0.006, 0.012, 12]} />
             </mesh>
           ))}
           {/* Top & bottom antique brass spine caps */}
@@ -707,11 +736,15 @@ export const FloatingGrimoireBook: React.FC<FloatingGrimoireBookProps> = ({
             <boxGeometry args={[pageW, pageH, pageThick]} />
           </mesh>
 
-          {/* Fluttering Top Left Parchment Leaf */}
+          {/* Fluttering Top Left Curved Parchment Leaf */}
           <group ref={flutterLeafLRef} position={[-0.004, 0, pageThick + 0.0015]}>
-            <mesh position={[-pageW * 0.49, 0, 0]} material={parchmentFaceMat} castShadow>
-              <boxGeometry args={[pageW * 0.98, pageH * 0.985, 0.0018]} />
-            </mesh>
+            <mesh
+              position={[-pageW * 0.49, 0, 0]}
+              geometry={curvedLeafLGeo}
+              material={parchmentFaceMat}
+              castShadow
+              receiveShadow
+            />
           </group>
         </group>
 
@@ -764,11 +797,15 @@ export const FloatingGrimoireBook: React.FC<FloatingGrimoireBookProps> = ({
             <boxGeometry args={[pageW, pageH, pageThick]} />
           </mesh>
 
-          {/* Fluttering Top Right Parchment Leaf */}
+          {/* Fluttering Top Right Curved Parchment Leaf */}
           <group ref={flutterLeafRRef} position={[0.004, 0, pageThick + 0.0015]}>
-            <mesh position={[pageW * 0.49, 0, 0]} material={parchmentFaceMat} castShadow>
-              <boxGeometry args={[pageW * 0.98, pageH * 0.985, 0.0018]} />
-            </mesh>
+            <mesh
+              position={[pageW * 0.49, 0, 0]}
+              geometry={curvedLeafRGeo}
+              material={parchmentFaceMat}
+              castShadow
+              receiveShadow
+            />
           </group>
         </group>
       </group>

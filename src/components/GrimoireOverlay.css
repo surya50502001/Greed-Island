@@ -58,17 +58,19 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 12px 16px 10px;
+  padding: 12px 18px 11px;
   border-radius: 10px;
   background:
     radial-gradient(circle at 50% 0%, rgba(197, 160, 89, 0.12), transparent 55%),
     linear-gradient(180deg, #2d1a12 0%, #1d100b 100%);
   border: 2.5px solid #8c6d3f;
   box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.82),
+    0 28px 70px rgba(0, 0, 0, 0.85),
     inset 0 0 0 2px #140b07,
     inset 0 0 24px rgba(0, 0, 0, 0.65);
   color: #f5efe2;
+  transform: perspective(1500px) rotateX(2.2deg);
+  transform-origin: center bottom;
 }
 
 .grimoire-brass-corner {
@@ -292,44 +294,78 @@
 /* ── SYMMETRICAL TWO-PAGE PARCHMENT SPREAD ── */
 
 .grimoire-parchment-spread {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: 1fr 22px 1fr;
   border-radius: 6px;
   overflow: hidden;
+  padding: 0 7px 6px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      #c9b58e 0px,
+      #c9b58e 1px,
+      #9a825c 1px,
+      #9a825c 2px
+    );
   box-shadow:
-    0 6px 20px rgba(0, 0, 0, 0.55),
-    inset 0 0 0 1px rgba(92, 62, 30, 0.45);
+    0 8px 24px rgba(0, 0, 0, 0.62),
+    inset 0 0 0 1px rgba(92, 62, 30, 0.55);
+  perspective: 1400px;
 }
 
-.grimoire-parchment-spread.page-turn-next {
-  animation: grimoire-page-turn-next 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+.grimoire-flip-leaf {
+  position: absolute;
+  top: 0;
+  bottom: 6px;
+  left: 50%;
+  width: calc(50% - 14px);
+  pointer-events: none;
+  z-index: 12;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #cbb58c 0%, #e7d9ba 22%, #dccaa4 85%, #bfa77d 100%);
+  border-left: 1px solid rgba(92, 62, 30, 0.4);
+  box-shadow: -8px 0 22px rgba(42, 24, 10, 0.38);
+  backface-visibility: hidden;
 }
 
-.grimoire-parchment-spread.page-turn-prev {
-  animation: grimoire-page-turn-prev 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+.grimoire-flip-leaf.is-next {
+  animation: grimoire-leaf-flip-next 0.42s cubic-bezier(0.28, 0.84, 0.36, 1) forwards;
 }
 
-@keyframes grimoire-page-turn-next {
+.grimoire-flip-leaf.is-prev {
+  animation: grimoire-leaf-flip-prev 0.42s cubic-bezier(0.28, 0.84, 0.36, 1) forwards;
+}
+
+@keyframes grimoire-leaf-flip-next {
   0% {
-    opacity: 0.45;
-    transform: perspective(1100px) rotateY(-8deg);
+    opacity: 0.96;
+    transform: rotateY(0deg);
+  }
+  50% {
+    opacity: 0.94;
+    transform: rotateY(-92deg);
   }
   100% {
-    opacity: 1;
-    transform: perspective(1100px) rotateY(0deg);
+    opacity: 0;
+    transform: rotateY(-178deg);
   }
 }
 
-@keyframes grimoire-page-turn-prev {
+@keyframes grimoire-leaf-flip-prev {
   0% {
-    opacity: 0.45;
-    transform: perspective(1100px) rotateY(8deg);
+    opacity: 0.96;
+    transform: rotateY(-178deg);
+  }
+  50% {
+    opacity: 0.94;
+    transform: rotateY(-88deg);
   }
   100% {
-    opacity: 1;
-    transform: perspective(1100px) rotateY(0deg);
+    opacity: 0;
+    transform: rotateY(0deg);
   }
 }
 
