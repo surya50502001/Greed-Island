@@ -1401,3 +1401,221 @@ export function solveLeftArmBookHold(
     scene.updateMatrixWorld(true);
   }
 }
+
+export interface ArmFlickKeyPose {
+  shoulderQuat?: THREE.Quaternion;
+  upperQuat: THREE.Quaternion;
+  lowerQuat: THREE.Quaternion;
+  handQuat: THREE.Quaternion;
+}
+
+export interface SingleSideFlickPoseSet {
+  shoulderBone?: THREE.Bone;
+  upperArmBone: THREE.Bone;
+  lowerArmBone: THREE.Bone;
+  handBone: THREE.Bone;
+  chestBone?: THREE.Bone;
+  chestGlanceQuat?: THREE.Quaternion;
+  headBone?: THREE.Bone;
+  headGlanceQuat?: THREE.Quaternion;
+  primed: ArmFlickKeyPose;
+  flicked: ArmFlickKeyPose;
+}
+
+export interface CharacterFingerFlickPoses {
+  R: SingleSideFlickPoseSet | null;
+  L: SingleSideFlickPoseSet | null;
+}
+
+/**
+ * Precomputes anatomical 2-bone IK + palm twist + subtle upper-body glance quaternions
+ * for the stylish Grimoire finger-flick summon ('R' when empty-handed, 'L' when sword is held).
+ */
+export function solveFingerFlickPoses(
+  scene: THREE.Object3D,
+  bindMap: Map<string, BoneBindInfo>
+): CharacterFingerFlickPoses {
+  const saved = new Map<THREE.Bone, { pos: THREE.Vector3; quat: THREE.Quaternion }>();
+  for (const info of bindMap.values()) {
+    if (!saved.has(info.bone)) {
+      saved.set(info.bone, {
+        pos: info.bone.position.clone(),
+        quat: info.bone.quaternion.clone(),
+      });
+    }
+  }
+
+  const origParent = scene.parent;
+  const origPos = scene.position.clone();
+  const origQuat = scene.quaternion.clone();
+  const origScale = scene.scale.clone();
+
+  try {
+    scene.parent = null;
+    scene.position.set(0, 0, 0);
+    scene.quaternion.identity();
+    scene.scale.set(1, 1, 1);
+
+    const resetBind = () => {
+      for (const info of bindMap.values()) {
+        info.bone.quaternion.copy(info.bindLocalQuat);
+      }
+    };
+    resetBind();
+
+    const sampleArm = bindMap.get('UpperArm.R') ?? bindMap.get('UpperArm.L');
+    const isVrm0 = Boolean(sampleArm?.isVrm0);
+    const hipsInfo = bindMap.get('Hips');
+    let hipWorldBaseY = 0.98;
+    let rigUnitScale = 1;
+    if (hipsInfo) {
+      hipsInfo.bone.position.copy(hipsInfo.hipsRestPos);
+      scene.updateMatrixWorld(true);
+      const hipWPos = new THREE.Vector3();
+      hipsInfo.bone.getWorldPosition(hipWPos);
+      const footBone = bindMap.get('Foot.L')?.bone ?? bindMap.get('Foot.R')?.bone;
+      if (footBone) {
+        const footWPos = new THREE.Vector3();
+        footBone.getWorldPosition(footWPos);
+        rigUnitScale = Math.max(0.1, hipWPos.y - footWPos.y) / 0.88;
+        hipWorldBaseY = footWPos.y;
+      } else {
+        rigUnitScale = 1 / hipsInfo.hipsUnitScale;
+        hipWorldBaseY = 0;
+      }
+    } else {
+      scene.updateMatrixWorld(true);
+    }
+
+    const chestInfo = bindMap.get('Chest') ?? bindMap.get('MidTorso');
+    const headInfo = bindMap.get('Head');
+
+    const solveSide = (side: 'R' | 'L'): SingleSideFlickPoseSet | null => {
+      const cInfo = bindMap.get(`Clavicle.${side}`);
+      const uInfo = bindMap.get(`UpperArm.${side}`);
+      const lInfo = bindMap.get(`LowerArm.${side}`);
+      const hInfo = bindMap.get(`Hand.${side}`);
+      if (!uInfo || !lInfo || !hInfo) return null;
+
+      const s = side === 'R' ? 1 : -1;
+
+      const solveKey = (
+        shoulderEuler: [number, number, number],
+        wristChar: Vec3Tuple,
+        elbowChar: Vec3Tuple,
+        palmNormalChar: Vec3Tuple,
+        wristCockZ: number
+      ): ArmFlickKeyPose | null => {
+        resetBind();
+        if (hipsInfo) hipsInfo.bone.position.copy(hipsInfo.hipsRestPos);
+        const shoulderQuat = cInfo
+          ? charDeltaQuaternion(cInfo, shoulderEuler[0], shoulderEuler[1], shoulderEuler[2])
+          : undefined;
+        if (cInfo && shoulderQuat) {
+          cInfo.bone.quaternion.copy(shoulderQuat);
+        }
+        scene.updateMatrixWorld(true);
+
+        const ik = solveArmFrame(
+          side,
+          scene,
+          bindMap,
+          isVrm0,
+          hipWorldBaseY,
+          rigUnitScale,
+          wristChar,
+          elbowChar,
+          null,
+          null
+        );
+        if (!ik) return null;
+
+        const upperQuat = new THREE.Quaternion(...ik.upperArmQ);
+        const lowerQuat = new THREE.Quaternion(...ik.lowerArmQ);
+        uInfo.bone.quaternion.copy(upperQuat);
+        lInfo.bone.quaternion.copy(lowerQuat);
+        hInfo.bone.quaternion.copy(hInfo.bindLocalQuat);
+        scene.updateMatrixWorld(true);
+
+        const lowerWorldQ = new THREE.Quaternion();
+        lInfo.bone.getWorldQuaternion(lowerWorldQ).normalize();
+        const handWorldQ = new THREE.Quaternion();
+        hInfo.bone.getWorldQuaternion(handWorldQ).normalize();
+
+        const curPalmWorld = new THREE.Vector3(0, -1, 0).applyQuaternion(handWorldQ).normalize();
+        const tgtPalmWorld = charVecToScene(palmNormalChar, isVrm0, new THREE.Vector3()).normalize();
+        const qAlign = new THREE.Quaternion().setFromUnitVectors(curPalmWorld, tgtPalmWorld);
+        const desiredHandWorldQ = qAlign.multiply(handWorldQ).normalize();
+        const handQuat = lowerWorldQ.clone().invert().multiply(desiredHandWorldQ).normalize();
+
+        // Crisp wrist cock / pronation-supination snap so the hand whip is visibly sharp
+        const cockQ = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(wristCockZ * 0.55, 0, wristCockZ, 'XYZ')
+        );
+        handQuat.multiply(cockQ).normalize();
+
+        return {
+          shoulderQuat,
+          upperQuat,
+          lowerQuat,
+          handQuat,
+        };
+      };
+
+      // 1. Primed Pinch Pose: hand raised near upper chest/collarbone, wrist cocked inward
+      const primed = solveKey(
+        [0, -s * 0.08, -s * 0.08],
+        [s * 0.24, 1.35, 0.34],
+        [s * 0.3, 0.98, 0.08],
+        [-s * 0.52, 0.62, 0.58],
+        s * 0.34
+      );
+
+      // 2. Snapped Flick Pose: sharp outward-upward wrist whip toward spatial distortion point
+      const flicked = solveKey(
+        [0, s * 0.06, -s * 0.03],
+        [s * 0.39, 1.44, 0.43],
+        [s * 0.34, 1.03, 0.14],
+        [s * 0.34, 0.54, 0.77],
+        -s * 0.38
+      );
+
+      if (!primed || !flicked) return null;
+
+      const chestGlanceQuat = chestInfo
+        ? charDeltaQuaternion(chestInfo, -0.04, -s * 0.11, 0)
+        : undefined;
+      const headGlanceQuat = headInfo
+        ? charDeltaQuaternion(headInfo, 0.03, -s * 0.16, 0)
+        : undefined;
+
+      return {
+        shoulderBone: cInfo?.bone,
+        upperArmBone: uInfo.bone,
+        lowerArmBone: lInfo.bone,
+        handBone: hInfo.bone,
+        chestBone: chestInfo?.bone,
+        chestGlanceQuat,
+        headBone: headInfo?.bone,
+        headGlanceQuat,
+        primed,
+        flicked,
+      };
+    };
+
+    return {
+      R: solveSide('R'),
+      L: solveSide('L'),
+    };
+  } finally {
+    for (const [bone, orig] of saved.entries()) {
+      bone.position.copy(orig.pos);
+      bone.quaternion.copy(orig.quat);
+    }
+    scene.parent = origParent;
+    scene.position.copy(origPos);
+    scene.quaternion.copy(origQuat);
+    scene.scale.copy(origScale);
+    scene.updateMatrixWorld(true);
+  }
+}

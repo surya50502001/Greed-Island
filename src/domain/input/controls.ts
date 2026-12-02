@@ -10,6 +10,7 @@ export type GameActionId =
   | 'block'
   | 'dodge'
   | 'toggleGrimoire'
+  | 'interactGrimoire'
   | 'toggleMap'
   | 'activateSlot1'
   | 'activateSlot2'
@@ -78,8 +79,14 @@ export const PC_TO_MOBILE_CONTROLS: readonly ControlMappingEntry[] = [
   {
     action: 'toggleGrimoire',
     pcInput: 'G',
-    description: 'Open or close Grimoire card book',
+    description: 'Summon or dismiss floating Grimoire companion',
     mobileEquivalent: 'Book (Grimoire) button',
+  },
+  {
+    action: 'interactGrimoire',
+    pcInput: 'B / Click Floating Book',
+    description: 'Open or close ancient Grimoire card album pages',
+    mobileEquivalent: 'Tap floating Grimoire / Inspect Book button',
   },
   {
     action: 'toggleMap',
@@ -182,6 +189,7 @@ export function resolveKeyboardGameAction(
     return code === 'KeyR' ? 'revive' : null;
   }
   if (code === 'KeyG') return 'toggleGrimoire';
+  if (code === 'KeyB') return 'interactGrimoire';
   if (code === 'KeyM') return 'toggleMap';
   if (code === 'Escape') return 'closeOverlay';
   if (isGrimoireOpen || isMapOpen) return null;

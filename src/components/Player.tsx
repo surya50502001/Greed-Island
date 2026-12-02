@@ -18,10 +18,18 @@ import {
 import { CharacterAnimationController } from '../gameplay/character/CharacterAnimationController';
 import {
   buildAdventurerAnimationClips,
-  computeLeftArmBookHoldPose,
-  LeftArmBookHoldPose,
+  CharacterFingerFlickPoses,
+  computeFingerFlickPoses,
 } from '../gameplay/character/HumanAnimationClips';
-import { HeldGrimoireBook } from '../entities/HeldGrimoireBook';
+import { FloatingGrimoireBook } from '../entities/FloatingGrimoireBook';
+import {
+  createInitialGrimoireState,
+  GrimoireCompanionState,
+  GrimoireMode,
+  playGrimoireFlickSound,
+  sampleFingerFlickAnimation,
+  stepGrimoireCompanionState,
+} from '../systems/grimoireCompanion';
 import { retargetMixamoToVrm } from '../gameplay/character/VrmMixamoRetargeter';
 import {
   DEFAULT_CHARACTER_MODEL_URL,
@@ -126,6 +134,9 @@ interface PlayerProps {
   isInvisible: boolean;
   isGrimoireOpen: boolean;
   isRadialOpen?: boolean;
+  grimoireStateRef?: React.MutableRefObject<GrimoireCompanionState>;
+  onGrimoireModeChange?: (mode: GrimoireMode) => void;
+  onInteractGrimoire?: () => void;
   isDead: boolean;
   spellCastCounter?: number;
   weaponType?: SpellWeaponType;
@@ -184,6 +195,9 @@ export function Player({
   isInvisible,
   isGrimoireOpen,
   isRadialOpen = false,
+  grimoireStateRef: externalGrimoireStateRef,
+  onGrimoireModeChange,
+  onInteractGrimoire,
   isDead,
   spellCastCounter = 0,
   weaponType = 'Sword',
@@ -294,13 +308,28 @@ export function Player({
   const footBonesRef = useRef<THREE.Object3D[]>([]);
   const footPosRef = useRef(new THREE.Vector3());
   const footClearanceRef = useRef<number>(0.06);
-  const rightFingersRef = useRef<Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }>>([]);
-  const leftFingersRef = useRef<Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }>>([]);
-  const leftArmBookPoseRef = useRef<LeftArmBookHoldPose | null>(null);
-  const bookHoldBlendRef = useRef(0);
+  type FingerKind = 'thumb' | 'index' | 'middle' | 'ring' | 'little';
+  interface FingerBoneEntry {
+    bone: THREE.Object3D;
+    restQuat: THREE.Quaternion;
+    kind: FingerKind;
+  }
+
+  const rightFingersRef = useRef<FingerBoneEntry[]>([]);
+  const leftFingersRef = useRef<FingerBoneEntry[]>([]);
+  const fingerFlickPosesRef = useRef<CharacterFingerFlickPoses | null>(null);
+  const fallbackGrimoireStateRef = useRef<GrimoireCompanionState>(createInitialGrimoireState());
+  const grimoireStateRef = externalGrimoireStateRef ?? fallbackGrimoireStateRef;
+  const bookWorldPosRef = useRef(new THREE.Vector3());
+  const bookHoveredRef = useRef(false);
+  const inspectCamBlendRef = useRef(0);
+  const flickQuatScratchA = useRef(new THREE.Quaternion());
+  const flickQuatScratchB = useRef(new THREE.Quaternion());
+  const inspectCamPosScratch = useRef(new THREE.Vector3());
+  const inspectCamTgtScratch = useRef(new THREE.Vector3());
 
   const [rightHandBone, setRightHandBone] = useState<THREE.Object3D | null>(null);
-  const [leftHandBone, setLeftHandBone] = useState<THREE.Object3D | null>(null);
+  const [, setLeftHandBone] = useState<THREE.Object3D | null>(null);
   const [boneSockets, setBoneSockets] = useState<CharacterBoneSockets | null>(null);
   const [cidCostume, setCidCostume] = useState<CidCostumeAttachmentSet | null>(null);
   const [handInvScale, setHandInvScale] = useState<number>(1);
@@ -727,17 +756,27 @@ export function Player({
         return cidSet;
       });
 
-      const fingers: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }> = [];
+      const classifyFinger = (name: string): FingerKind => {
+        if (/Thumb|Finger0/i.test(name)) return 'thumb';
+        if (/Index|Finger1/i.test(name)) return 'index';
+        if (/Middle|Finger2/i.test(name)) return 'middle';
+        if (/Ring|Finger3/i.test(name)) return 'ring';
+        return 'little';
+      };
+
+      const fingers: FingerBoneEntry[] = [];
       (hand as THREE.Object3D).traverse((child) => {
         if (child === hand) return;
         if (
-          /^(J_Bip_R_(Thumb|Index|Middle|Ring|Little)\d+|.*R[\s_]*Finger\d+)$/i.test(child.name) &&
+          /^(J_Bip_R_(Thumb|Index|Middle|Ring|Little)\d+|(mixamorig:)?RightHand(Thumb|Index|Middle|Ring|Pinky)\d+|.*R[\s_]*Finger\d+)$/i.test(
+            child.name
+          ) &&
           !/_end_/i.test(child.name)
         ) {
           fingers.push({
             bone: child,
             restQuat: child.quaternion.clone(),
-            isThumb: /Thumb|Finger0/i.test(child.name),
+            kind: classifyFinger(child.name),
           });
         }
       });
@@ -746,23 +785,33 @@ export function Player({
 
     if (leftHand) {
       setLeftHandBone(leftHand);
-      leftArmBookPoseRef.current = computeLeftArmBookHoldPose(scene);
-      const fingersL: Array<{ bone: THREE.Object3D; restQuat: THREE.Quaternion; isThumb: boolean }> = [];
+      const classifyFingerL = (name: string): FingerKind => {
+        if (/Thumb|Finger0/i.test(name)) return 'thumb';
+        if (/Index|Finger1/i.test(name)) return 'index';
+        if (/Middle|Finger2/i.test(name)) return 'middle';
+        if (/Ring|Finger3/i.test(name)) return 'ring';
+        return 'little';
+      };
+      const fingersL: FingerBoneEntry[] = [];
       (leftHand as THREE.Object3D).traverse((child) => {
         if (child === leftHand) return;
         if (
-          /^(J_Bip_L_(Thumb|Index|Middle|Ring|Little)\d+|.*L[\s_]*Finger\d+)$/i.test(child.name) &&
+          /^(J_Bip_L_(Thumb|Index|Middle|Ring|Little)\d+|(mixamorig:)?LeftHand(Thumb|Index|Middle|Ring|Pinky)\d+|.*L[\s_]*Finger\d+)$/i.test(
+            child.name
+          ) &&
           !/_end_/i.test(child.name)
         ) {
           fingersL.push({
             bone: child,
             restQuat: child.quaternion.clone(),
-            isThumb: /Thumb|Finger0/i.test(child.name),
+            kind: classifyFingerL(child.name),
           });
         }
       });
       leftFingersRef.current = fingersL;
     }
+
+    fingerFlickPosesRef.current = computeFingerFlickPoses(scene);
   }, [scene, generatedClips, modelUrl, cidCostumeGltf.scene]);
 
   useEffect(() => {
@@ -887,6 +936,16 @@ export function Player({
 
     const handleMouseDown = (e: MouseEvent) => {
       if (isGrimoireOpen || isRadialOpen || isCinematicLocked(atomicCinRef.current)) return;
+      if (
+        e.button === 0 &&
+        document.pointerLockElement !== dom &&
+        bookHoveredRef.current &&
+        grimoireStateRef.current.mode === 'floating'
+      ) {
+        bookHoveredRef.current = false;
+        onInteractGrimoire?.();
+        return;
+      }
       if (e.button === 0) {
         if (document.pointerLockElement !== dom) {
           dom.requestPointerLock?.();
@@ -1017,6 +1076,8 @@ export function Player({
     isCardCastingLocked,
     activeTravel,
     onPointerLockChange,
+    onInteractGrimoire,
+    grimoireStateRef,
     findNearestEnemyTarget,
     tryStartFlashAssault,
   ]);
@@ -1305,63 +1366,125 @@ export function Player({
     );
     mixer.update(dt);
 
-    // Smoothly raise left hand holding open 3D Grimoire whenever [G] dock/book is open
-    const wantsBookHold = (isRadialOpen || isGrimoireOpen) && step.comboStep === 0;
-    const bookTarget = wantsBookHold ? 1 : 0;
-    bookHoldBlendRef.current = THREE.MathUtils.lerp(
-      bookHoldBlendRef.current,
-      bookTarget,
-      1 - Math.exp(-14 * rawDt)
-    );
-    const bookPose = leftArmBookPoseRef.current;
-    if (bookPose && bookHoldBlendRef.current > 0.01) {
-      const b = bookHoldBlendRef.current;
-      if (bookPose.shoulderBone && bookPose.shoulderQuat) {
-        bookPose.shoulderBone.quaternion.slerp(bookPose.shoulderQuat, b);
-      }
-      bookPose.upperArmBone.quaternion.slerp(bookPose.upperQuat, b);
-      bookPose.lowerArmBone.quaternion.slerp(bookPose.lowerQuat, b);
-      bookPose.handBone.quaternion.slerp(bookPose.handQuat, b);
+    // Advance Living Grimoire state machine & evaluate stylish finger-flick summon pose
+    const prevGrimMode = grimoireStateRef.current.mode;
+    const grimStep = stepGrimoireCompanionState(grimoireStateRef.current, rawDt);
+    grimoireStateRef.current = grimStep.state;
+    if (grimStep.justSnapped) {
+      playGrimoireFlickSound();
+    }
+    if (grimStep.state.mode !== prevGrimMode) {
+      onGrimoireModeChange?.(grimStep.state.mode);
     }
 
-    // Natural finger curl: relaxed open curve when empty-handed, firm grip around sword when summoned
-    if (rightFingersRef.current.length > 0) {
-      for (const f of rightFingersRef.current) {
-        f.bone.quaternion.copy(f.restQuat);
-        if (hasWeapon) {
-          if (f.isThumb) {
-            f.bone.rotateX(-0.42);
-            f.bone.rotateZ(-0.24);
-          } else {
-            f.bone.rotateZ(-0.78);
-          }
-        } else {
-          if (f.isThumb) {
-            f.bone.rotateX(-0.18);
-            f.bone.rotateZ(-0.12);
-          } else {
-            f.bone.rotateZ(-0.34);
-          }
+    const activeGrim = grimoireStateRef.current;
+    const flickSample =
+      activeGrim.mode === 'summoning' && step.comboStep === 0 && step.flashStage === 0
+        ? sampleFingerFlickAnimation(activeGrim.elapsed)
+        : null;
+
+    if (flickSample && flickSample.armBlend > 0.005) {
+      const sidePoses = fingerFlickPosesRef.current?.[activeGrim.flickHand];
+      if (sidePoses) {
+        const snapT = THREE.MathUtils.clamp(flickSample.flickSnap, 0, 1);
+        const w = flickSample.armBlend;
+
+        if (sidePoses.chestBone && sidePoses.chestGlanceQuat && flickSample.upperBodyGlance > 0.005) {
+          sidePoses.chestBone.quaternion.slerp(
+            sidePoses.chestGlanceQuat,
+            flickSample.upperBodyGlance
+          );
         }
+        if (sidePoses.headBone && sidePoses.headGlanceQuat && flickSample.upperBodyGlance > 0.005) {
+          sidePoses.headBone.quaternion.slerp(
+            sidePoses.headGlanceQuat,
+            flickSample.upperBodyGlance
+          );
+        }
+        if (
+          sidePoses.shoulderBone &&
+          sidePoses.primed.shoulderQuat &&
+          sidePoses.flicked.shoulderQuat
+        ) {
+          flickQuatScratchA.current
+            .copy(sidePoses.primed.shoulderQuat)
+            .slerp(sidePoses.flicked.shoulderQuat, snapT);
+          sidePoses.shoulderBone.quaternion.slerp(flickQuatScratchA.current, w);
+        }
+
+        flickQuatScratchA.current
+          .copy(sidePoses.primed.upperQuat)
+          .slerp(sidePoses.flicked.upperQuat, snapT);
+        sidePoses.upperArmBone.quaternion.slerp(flickQuatScratchA.current, w);
+
+        flickQuatScratchA.current
+          .copy(sidePoses.primed.lowerQuat)
+          .slerp(sidePoses.flicked.lowerQuat, snapT);
+        sidePoses.lowerArmBone.quaternion.slerp(flickQuatScratchA.current, w);
+
+        flickQuatScratchB.current
+          .copy(sidePoses.primed.handQuat)
+          .slerp(sidePoses.flicked.handQuat, snapT);
+        sidePoses.handBone.quaternion.slerp(flickQuatScratchB.current, w);
       }
     }
-    if (leftFingersRef.current.length > 0) {
-      const isTwoHandSlash =
-        hasWeapon && (animState === 'Attack1' || animState === 'Attack');
-      const b = bookHoldBlendRef.current;
-      const thumbRx = isTwoHandSlash ? 0.42 : THREE.MathUtils.lerp(-0.18, -0.08, b);
-      const thumbRz = isTwoHandSlash ? 0.24 : THREE.MathUtils.lerp(0.14, 0.06, b);
-      const fingerRz = isTwoHandSlash ? 0.78 : THREE.MathUtils.lerp(0.36, 0.12, b);
-      for (const f of leftFingersRef.current) {
+
+    // Individual 5-finger articulation:
+    // - During Grimoire summon: coiled thumb+middle pinch snapping cleanly into extended index+middle flick!
+    // - Otherwise: relaxed natural curve when empty-handed, firm sword grip when weapon is drawn.
+    const applyHandFingers = (
+      entries: FingerBoneEntry[],
+      side: 'R' | 'L',
+      grippingSword: boolean
+    ) => {
+      if (entries.length === 0) return;
+      // Right-hand VRM fingers flex inward with negative Z; left-hand fingers flex inward with positive Z
+      const cSign = side === 'R' ? -1 : 1;
+      const isFlickingHand =
+        Boolean(flickSample && flickSample.armBlend > 0.01) && activeGrim.flickHand === side;
+      const fw = isFlickingHand && flickSample ? flickSample.armBlend : 0;
+
+      const baseCurl = grippingSword ? 0.78 : 0.34;
+      const baseThumbRx = grippingSword ? -0.42 : -0.18;
+      const baseThumbRz = grippingSword ? 0.24 : 0.12;
+
+      for (const f of entries) {
         f.bone.quaternion.copy(f.restQuat);
-        if (f.isThumb) {
-          f.bone.rotateX(thumbRx);
-          f.bone.rotateZ(thumbRz);
+        if (f.kind === 'thumb') {
+          if (fw > 0 && flickSample) {
+            const pinch = flickSample.thumbPinch;
+            const flickRx = pinch * -0.52 + (1 - pinch) * -0.10;
+            const flickRy = (pinch * 0.54 + (1 - pinch) * -0.22) * -cSign;
+            const flickRz = pinch * 0.38 + (1 - pinch) * 0.04;
+            f.bone.rotateX(THREE.MathUtils.lerp(baseThumbRx, flickRx, fw));
+            f.bone.rotateY(THREE.MathUtils.lerp(0, flickRy, fw));
+            f.bone.rotateZ(cSign * THREE.MathUtils.lerp(baseThumbRz, flickRz, fw));
+          } else {
+            f.bone.rotateX(baseThumbRx);
+            f.bone.rotateZ(cSign * baseThumbRz);
+          }
         } else {
-          f.bone.rotateZ(fingerRz);
+          let targetCurl = baseCurl;
+          if (fw > 0 && flickSample) {
+            const flickCurl =
+              f.kind === 'index'
+                ? flickSample.indexCurl
+                : f.kind === 'middle'
+                  ? flickSample.middleCurl
+                  : f.kind === 'ring'
+                    ? flickSample.ringCurl
+                    : flickSample.littleCurl;
+            targetCurl = THREE.MathUtils.lerp(baseCurl, flickCurl, fw);
+          }
+          f.bone.rotateZ(cSign * targetCurl);
         }
       }
-    }
+    };
+
+    const isTwoHandSlash =
+      hasWeapon && (animState === 'Attack1' || animState === 'Attack');
+    applyHandFingers(rightFingersRef.current, 'R', hasWeapon);
+    applyHandFingers(leftFingersRef.current, 'L', isTwoHandSlash);
 
     // Keep feet grounded on terrain/platforms during grounded animation states
     if (modelRef.current && groupRef.current && step.grounded && step.state !== 'Death') {
@@ -2066,6 +2189,30 @@ export function Player({
 
     camPosRef.current.set(camX, camY, camZ);
     worldPhysics.clampCameraAgainstColliders(camTargetRef.current, camPosRef.current, 0.35);
+
+    // Smooth close-up camera glide when interacting with the floating Ancient Grimoire (`inspecting` mode)
+    const wantsInspectCam =
+      !useCinCam && grimoireStateRef.current.mode === 'inspecting' ? 1 : 0;
+    inspectCamBlendRef.current = THREE.MathUtils.lerp(
+      inspectCamBlendRef.current,
+      wantsInspectCam,
+      1 - Math.exp(-6.8 * rawDt)
+    );
+    if (inspectCamBlendRef.current > 0.002) {
+      const ib = inspectCamBlendRef.current;
+      const pFwdX = Math.sin(ctrl.yaw);
+      const pFwdZ = Math.cos(ctrl.yaw);
+      const bPos = bookWorldPosRef.current;
+      inspectCamPosScratch.current.set(
+        bPos.x - pFwdX * 0.64,
+        bPos.y + 0.12,
+        bPos.z - pFwdZ * 0.64
+      );
+      inspectCamTgtScratch.current.set(bPos.x, bPos.y - 0.01, bPos.z);
+      camPosRef.current.lerp(inspectCamPosScratch.current, ib);
+      camTargetRef.current.lerp(inspectCamTgtScratch.current, ib);
+    }
+
     const camLerpRate = useCinCam && cinCam ? cinCam.lerpRate : 15;
     camera.position.lerp(camPosRef.current, 1 - Math.exp(-camLerpRate * rawDt));
     if (shakeIntensityRef.current > 0.002) {
@@ -2124,15 +2271,6 @@ export function Player({
       </group>
 
       {rightHandBone && weaponElement && createPortal(weaponElement, rightHandBone)}
-      {leftHandBone && (isRadialOpen || isGrimoireOpen) &&
-        createPortal(
-          <HeldGrimoireBook
-            scale={handInvScale * 0.78}
-            position={[-0.048 * handInvScale, -0.024 * handInvScale, 0]}
-            rotation={[Math.PI, Math.PI / 2 - 0.12, 0]}
-          />,
-          leftHandBone
-        )}
       {boneSockets && appearanceConfig && !isShadowSovereign && (
         <ModularCharacterAttachments
           sockets={boneSockets}
@@ -2171,6 +2309,18 @@ export function Player({
         playerPosRef={playerPosRef}
         playerYawRef={internalYawRef}
         reducedEffects={reducedEffects ?? isMobileGpu}
+      />
+
+      {/* World-Space Living Grimoire Companion (materializes beside shoulder, never held in hand) */}
+      <FloatingGrimoireBook
+        grimoireStateRef={grimoireStateRef}
+        playerPosRef={playerPosRef}
+        playerYawRef={internalYawRef}
+        bookWorldPosRef={bookWorldPosRef}
+        onInteractBook={onInteractGrimoire}
+        onBookHoverChange={(h) => {
+          bookHoveredRef.current = h;
+        }}
       />
 
       {/* Pooled World-Space Flash Assault Dash Afterimages */}

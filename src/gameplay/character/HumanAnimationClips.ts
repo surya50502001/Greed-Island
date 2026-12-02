@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { BoneBindInfo, PoseSpec, charDeltaQuat } from './poseMath';
 import {
   buildSwordComboClips,
+  CharacterFingerFlickPoses,
   LeftArmBookHoldPose,
+  solveFingerFlickPoses,
   solveLeftArmBookHold,
 } from './SwordComboClips';
 
-export type { LeftArmBookHoldPose };
+export type { CharacterFingerFlickPoses, LeftArmBookHoldPose };
 
 function makePoseClip(
   name: string,
@@ -156,6 +158,14 @@ export function computeLeftArmBookHoldPose(
   const bindMap = collectBoneBindMap(scene);
   if (bindMap.size === 0) return null;
   return solveLeftArmBookHold(scene, bindMap);
+}
+
+export function computeFingerFlickPoses(
+  scene: THREE.Object3D
+): CharacterFingerFlickPoses | null {
+  const bindMap = collectBoneBindMap(scene);
+  if (bindMap.size === 0) return null;
+  return solveFingerFlickPoses(scene, bindMap);
 }
 
 /**

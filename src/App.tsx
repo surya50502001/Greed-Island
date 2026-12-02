@@ -76,6 +76,16 @@ import {
 import { CinematicPostProcessing } from './systems/CinematicPostProcessing';
 import { WorldAtmosphere } from './systems/WorldAtmosphere';
 import { GatherSpellVFX } from './vfx/GatherSpellVFX';
+import {
+  createInitialGrimoireState,
+  exitGrimoireInspection,
+  forceHideGrimoire,
+  GrimoireCompanionState,
+  GrimoireMode,
+  playGrimoireBookCoverSound,
+  toggleGrimoireInspection,
+  toggleGrimoireSummon,
+} from './systems/grimoireCompanion';
 import { SceneErrorBoundary } from './components/SceneErrorBoundary';
 import { useResolvedCharacterModelUrl } from './utils/resolveCharacterModelUrl';
 import {
@@ -195,7 +205,54 @@ export function App() {
     atomicPhase === 'detonation';
   const isAtomicActive = atomicPhase !== 'idle';
   const isAtomicDomainBuffed = atomicPhase === 'domain';
-  const [isGrimoireOpen, setIsGrimoireOpen] = useState(false);
+  const grimoireStateRef = useRef<GrimoireCompanionState>(createInitialGrimoireState());
+  const [grimoireMode, setGrimoireMode] = useState<GrimoireMode>('hidden');
+  const isGrimoireOpen = grimoireMode === 'inspecting';
+
+  const forceDismissGrimoire = useCallback(() => {
+    const next = forceHideGrimoire(grimoireStateRef.current);
+    grimoireStateRef.current = next;
+    setGrimoireMode(next.mode);
+  }, []);
+
+  const handleToggleGrimoire = useCallback(() => {
+    const next = toggleGrimoireSummon(grimoireStateRef.current, hasWeapon);
+    grimoireStateRef.current = next;
+    setGrimoireMode(next.mode);
+    if (next.mode === 'dismissing') {
+      playGrimoireBookCoverSound(false);
+    }
+  }, [hasWeapon]);
+
+  const handleInteractGrimoire = useCallback(() => {
+    const prev = grimoireStateRef.current;
+    const next = toggleGrimoireInspection(prev);
+    if (next === prev) return;
+    grimoireStateRef.current = next;
+    setGrimoireMode(next.mode);
+    playGrimoireBookCoverSound(next.mode === 'inspecting');
+  }, []);
+
+  const handleReturnGrimoireToCompanion = useCallback(() => {
+    const prev = grimoireStateRef.current;
+    const next = exitGrimoireInspection(prev);
+    if (next === prev) return;
+    grimoireStateRef.current = next;
+    setGrimoireMode(next.mode);
+    playGrimoireBookCoverSound(false);
+  }, []);
+
+  const handleOpenGrimoireInspectionDirect = useCallback(() => {
+    const next: GrimoireCompanionState = {
+      ...grimoireStateRef.current,
+      mode: 'inspecting',
+      elapsed: 0,
+      flickCueFired: true,
+    };
+    grimoireStateRef.current = next;
+    setGrimoireMode('inspecting');
+    playGrimoireBookCoverSound(true);
+  }, []);
   const [isRadialOpen, setIsRadialOpen] = useState(false);
   const radialHighlightedRef = useRef<AnyCardId | null>(null);
   const [spellCastCounter, setSpellCastCounter] = useState(0);
@@ -384,7 +441,7 @@ export function App() {
       const cd = getEffectiveCardCooldown(def, entry?.level ?? 1);
       setMapTravelMode(null);
       setIsMapOpen(false);
-      setIsGrimoireOpen(false);
+      forceDismissGrimoire();
 
       if (isMultiplayerActive && signalRRef.current) {
         void signalRRef.current
@@ -642,7 +699,7 @@ export function App() {
             break;
           case 'i_am_atomic': {
             if (isAtomicActive) return false;
-            setIsGrimoireOpen(false);
+            forceDismissGrimoire();
             setHasWeapon(true);
             const nextId = ++atomicTriggerSeqRef.current;
             lastAtomicBannerPhaseRef.current = 'transformation';
@@ -669,7 +726,7 @@ export function App() {
           );
         }
       } else if (id === 'accompany' || id === 'return') {
-        setIsGrimoireOpen(false);
+        handleReturnGrimoireToCompanion();
         setMapTravelMode(id === 'accompany' ? 'accompany' : 'return');
         setIsMapOpen(true);
         recordUsage(id);
@@ -886,7 +943,7 @@ export function App() {
       setPlayerHp(result.nextHp);
 
       if (result.isFatal) {
-        setIsGrimoireOpen(false);
+        forceDismissGrimoire();
         setIsFlying(false);
         shieldHpRef.current = 0;
         setShieldHp(0);
@@ -917,7 +974,7 @@ export function App() {
   const handleRevive = useCallback(() => {
     setPlayerHp(styledMaxHp);
     setIsFlying(false);
-    setIsGrimoireOpen(false);
+    forceDismissGrimoire();
     shieldHpRef.current = 0;
     setShieldHp(0);
     setWindstepTimer(0);
@@ -1213,14 +1270,19 @@ export function App() {
       switch (action) {
         case 'toggleGrimoire':
           setIsMapOpen(false);
-          setIsGrimoireOpen((prev) => !prev);
+          handleToggleGrimoire();
+          break;
+        case 'interactGrimoire':
+          if (!isMapOpen) {
+            handleInteractGrimoire();
+          }
           break;
         case 'toggleMap':
-          setIsGrimoireOpen(false);
+          handleReturnGrimoireToCompanion();
           setIsMapOpen((prev) => !prev);
           break;
         case 'closeOverlay':
-          setIsGrimoireOpen(false);
+          handleReturnGrimoireToCompanion();
           setIsMapOpen(false);
           break;
         case 'atomicBurst':
@@ -1236,7 +1298,17 @@ export function App() {
         }
       }
     },
-    [isDead, isAtomicCinematicLocked, handleRevive, activeLoadout, handleActivateCard]
+    [
+      isDead,
+      isAtomicCinematicLocked,
+      isMapOpen,
+      handleRevive,
+      handleToggleGrimoire,
+      handleInteractGrimoire,
+      handleReturnGrimoireToCompanion,
+      activeLoadout,
+      handleActivateCard,
+    ]
   );
 
   // Grimoire, Radial Spell Wheel (Hold Tab) & Island Map keybindings + Revival
@@ -1442,6 +1514,9 @@ export function App() {
                   isInvisible={isInvisible}
                   isGrimoireOpen={isGrimoireOpen || isMapOpen}
                   isRadialOpen={isRadialOpen}
+                  grimoireStateRef={grimoireStateRef}
+                  onGrimoireModeChange={setGrimoireMode}
+                  onInteractGrimoire={handleInteractGrimoire}
                   isDead={isDead}
                   spellCastCounter={spellCastCounter}
                   weaponType={equippedWeaponType}
@@ -1500,6 +1575,9 @@ export function App() {
                 isInvisible={isInvisible}
                 isGrimoireOpen={isGrimoireOpen || isMapOpen}
                 isRadialOpen={isRadialOpen}
+                grimoireStateRef={grimoireStateRef}
+                onGrimoireModeChange={setGrimoireMode}
+                onInteractGrimoire={handleInteractGrimoire}
                 isDead={isDead}
                 spellCastCounter={spellCastCounter}
                 weaponType={equippedWeaponType}
@@ -1587,7 +1665,7 @@ export function App() {
         <SceneErrorBoundary label="GatherVFX">
           <Suspense fallback={null}>
             <GatherSpellVFX
-              active={isGrimoireOpen && !isDead}
+              active={false}
               originRef={playerPosRef}
               accentColor={characterConfig.colors.staffOrb}
             />
@@ -1622,7 +1700,8 @@ export function App() {
           onActivateCard={(cardId) => handleActivateCard(cardId, true)}
           onEquipCard={handleEquipCard}
           onUnequipSlot={handleUnequipSlot}
-          onClose={() => setIsGrimoireOpen(false)}
+          onClose={handleReturnGrimoireToCompanion}
+          onDismissBook={handleToggleGrimoire}
         />
       )}
       <RadialSpellWheel
@@ -1637,7 +1716,7 @@ export function App() {
         onOpenFullGrimoire={() => {
           radialHighlightedRef.current = null;
           setIsRadialOpen(false);
-          setIsGrimoireOpen(true);
+          handleOpenGrimoireInspectionDirect();
         }}
         onClose={() => {
           radialHighlightedRef.current = null;
@@ -1665,6 +1744,8 @@ export function App() {
         hasWeapon={hasWeapon}
         invisTimer={invisTimer}
         isGrimoireOpen={isGrimoireOpen}
+        grimoireMode={grimoireMode}
+        onInteractGrimoire={handleInteractGrimoire}
         hideKeyboardHints={isTouchVisible}
         damageNumbers={damageNumbers}
         comboCount={comboState.count}

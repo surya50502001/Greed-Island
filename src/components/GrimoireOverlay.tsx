@@ -1,9 +1,13 @@
 /**
  * GrimoireOverlay.tsx
- * Unified, non-blocking right-docked Grimoire ("Binder") panel.
- * Features an interactive 4-slot Active Loadout bar with live animated card art,
- * category tabs, search/sort, kinetic card previews, arrow/1-4/Enter navigation,
- * instant spell casting, and card copy fusion.
+ *
+ * Close-up Ancient Open-Book Card Album interface for the Living Grimoire (`inspecting` mode).
+ * Presents two symmetrical aged-parchment pages bound at a central leather spine,
+ * each containing hand-inked rectangular card slots where collected cards rest inside
+ * corner slits and empty slots remain visibly inscribed on the parchment.
+ *
+ * Reuses 100% of the existing PlayerDeckState, MASTER_CARD_CATALOG, HEROIC_TRUMP_CARDS,
+ * CARD_DEFINITIONS, loadout equipping, spell activation, and copy fusion logic.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -50,7 +54,10 @@ export interface GrimoireOverlayProps {
   onActivateCard: (id: AnyCardId) => boolean;
   onEquipCard: (id: AnyCardId, slot: ActiveCardSlotIndex) => void;
   onUnequipSlot: (slot: ActiveCardSlotIndex) => void;
+  /** Closes close-up inspection and returns the Grimoire to floating companion mode. */
   onClose: () => void;
+  /** Dismisses the floating Grimoire companion completely ([G]). */
+  onDismissBook?: () => void;
 }
 
 type SortMode = 'rarity' | 'level' | 'name';
@@ -63,7 +70,9 @@ const RARITY_RANK: Record<string, number> = {
   Common: 1,
 };
 
-const CARDS_PER_PAGE = 6;
+const SLOTS_PER_PAGE = 4;
+const SLOTS_PER_SPREAD = SLOTS_PER_PAGE * 2; // 4 on Left Page + 4 on Right Page = 8 per open spread
+const TOTAL_ALBUM_POCKETS = 32; // 4 full spreads of numbered ancient binder pockets
 
 export function resolveCardDefinition(cardId: AnyCardId): CardDefinition<AnyCardId> {
   const master = getMasterCard(cardId);
@@ -111,7 +120,7 @@ const ClockIcon: React.FC = () => (
     height="12"
     viewBox="0 0 24 24"
     fill="none"
-    stroke="#967c4b"
+    stroke="#7c5d32"
     strokeWidth="1.9"
     strokeLinecap="round"
     strokeLinejoin="round"
@@ -128,7 +137,7 @@ const SearchIcon: React.FC = () => (
     height="12"
     viewBox="0 0 24 24"
     fill="none"
-    stroke="#78716c"
+    stroke="#6b5233"
     strokeWidth="2"
     strokeLinecap="round"
     strokeLinejoin="round"
@@ -138,6 +147,52 @@ const SearchIcon: React.FC = () => (
     <line x1="21" y1="21" x2="16.65" y2="16.65" />
   </svg>
 );
+
+/**
+ * Hand-drawn sepia ink rectangular border & album corner slits rendered inside every parchment slot.
+ */
+const HandDrawnSlotBorderSvg: React.FC<{ hasCard: boolean }> = ({ hasCard }) => (
+  <svg
+    className="grimoire-slot-ink-svg"
+    viewBox="0 0 160 200"
+    preserveAspectRatio="none"
+    aria-hidden="true"
+  >
+    {/* Outer hand-inked sepia rectangular rule (slight organic double-stroke look) */}
+    <path
+      d="M 6 7 Q 80 5.5 154 7 Q 155.5 100 154 193 Q 80 194.5 6 193 Q 4.5 100 6 7 Z"
+      fill="none"
+      stroke={hasCard ? 'rgba(92, 62, 30, 0.55)' : 'rgba(104, 72, 38, 0.62)'}
+      strokeWidth="1.5"
+    />
+    {/* Inner fine rule */}
+    <rect
+      x="10.5"
+      y="11.5"
+      width="139"
+      height="177"
+      rx="2"
+      fill="none"
+      stroke="rgba(116, 82, 44, 0.32)"
+      strokeWidth="0.9"
+      strokeDasharray={hasCard ? undefined : '4 3'}
+    />
+    {/* Four hand-drawn diagonal album corner mounting slits */}
+    <path
+      d="M 4 22 L 21 5 M 139 5 L 156 22 M 4 178 L 21 195 M 139 195 L 156 178"
+      fill="none"
+      stroke="rgba(82, 53, 24, 0.68)"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+interface ResolvedCardSlotItem {
+  entry: OwnedCardEntry;
+  def: CardDefinition<AnyCardId>;
+  deckCard: PlayerDeckState['ownedCards'][string] | undefined;
+}
 
 export function GrimoireOverlay({
   isOpen,
@@ -152,6 +207,7 @@ export function GrimoireOverlay({
   onEquipCard,
   onUnequipSlot,
   onClose,
+  onDismissBook,
 }: GrimoireOverlayProps) {
   const [categoryFilter, setCategoryFilter] = useState<'All' | CardCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -184,7 +240,6 @@ export function GrimoireOverlay({
     return Array.from(map.values());
   }, [deckState.ownedCards]);
 
-  // Category tab counts
   const categoryCounts = useMemo(() => {
     const counts: Record<'All' | CardCategory, number> = {
       All: allEntries.length,
@@ -201,8 +256,7 @@ export function GrimoireOverlay({
     return counts;
   }, [allEntries]);
 
-  // Filtered + sorted cards
-  const visibleItems = useMemo(() => {
+  const visibleItems: ResolvedCardSlotItem[] = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     const filtered = allEntries
       .map((entry) => ({
@@ -242,14 +296,31 @@ export function GrimoireOverlay({
     return filtered;
   }, [allEntries, deckState.ownedCards, categoryFilter, searchQuery, sortMode]);
 
-  const totalPages = Math.max(1, Math.ceil(visibleItems.length / CARDS_PER_PAGE));
-  const safePage = Math.min(page, totalPages - 1);
-  const pageItems = visibleItems.slice(
-    safePage * CARDS_PER_PAGE,
-    (safePage + 1) * CARDS_PER_PAGE
-  );
+  // Total album pockets: in unfiltered 'All' view, show at least TOTAL_ALBUM_POCKETS (32) so empty binder slots remain visible
+  const isUnfilteredAll = categoryFilter === 'All' && searchQuery.trim() === '';
+  const totalSlotsCount = isUnfilteredAll
+    ? Math.max(TOTAL_ALBUM_POCKETS, Math.ceil(visibleItems.length / SLOTS_PER_SPREAD) * SLOTS_PER_SPREAD)
+    : Math.max(SLOTS_PER_SPREAD, Math.ceil(visibleItems.length / SLOTS_PER_SPREAD) * SLOTS_PER_SPREAD);
 
-  // Active toggle map
+  const totalSpreads = Math.max(1, Math.ceil(totalSlotsCount / SLOTS_PER_SPREAD));
+  const safeSpread = Math.min(page, totalSpreads - 1);
+  const spreadStartIdx = safeSpread * SLOTS_PER_SPREAD;
+
+  const spreadSlots: Array<{ slotNumber: number; item: ResolvedCardSlotItem | null }> = useMemo(() => {
+    const arr: Array<{ slotNumber: number; item: ResolvedCardSlotItem | null }> = [];
+    for (let i = 0; i < SLOTS_PER_SPREAD; i++) {
+      const globalIdx = spreadStartIdx + i;
+      arr.push({
+        slotNumber: globalIdx + 1,
+        item: globalIdx < visibleItems.length ? visibleItems[globalIdx] : null,
+      });
+    }
+    return arr;
+  }, [spreadStartIdx, visibleItems]);
+
+  const leftPageSlots = spreadSlots.slice(0, SLOTS_PER_PAGE);
+  const rightPageSlots = spreadSlots.slice(SLOTS_PER_PAGE, SLOTS_PER_SPREAD);
+
   const activeMap: Record<string, boolean> = {
     flight: isFlying,
     gale_flight: isFlying,
@@ -258,7 +329,6 @@ export function GrimoireOverlay({
     phantom_cloak: isInvisible,
   };
 
-  // Reset filters/selection when opened
   useEffect(() => {
     if (!isOpen) return;
     setCategoryFilter('All');
@@ -267,7 +337,6 @@ export function GrimoireOverlay({
     setSelectedCardId(null);
   }, [isOpen]);
 
-  // Keep a valid card selected
   useEffect(() => {
     if (!isOpen || visibleItems.length === 0) return;
     if (!selectedCardId || !visibleItems.some((item) => item.def.id === selectedCardId)) {
@@ -298,7 +367,7 @@ export function GrimoireOverlay({
   const selectedItem =
     visibleItems.find((it) => it.def.id === selectedCardId) ?? visibleItems[0] ?? null;
 
-  // Intuitive keyboard navigation: Arrow keys browse grid, 1–4 assign slot, Enter casts
+  // Keyboard navigation: Arrow keys browse slots across pages, 1–4 assign quick-slot, Enter casts
   useEffect(() => {
     if (!isOpen) return;
 
@@ -326,8 +395,13 @@ export function GrimoireOverlay({
         if (nextIdx !== null) {
           e.preventDefault();
           e.stopPropagation();
+          const nextSpread = Math.floor(nextIdx / SLOTS_PER_SPREAD);
+          if (nextSpread !== safeSpread) {
+            setPageAnimDir(nextSpread > safeSpread ? 'next' : 'prev');
+            setPageAnimNonce((n) => n + 1);
+            setPage(nextSpread);
+          }
           setSelectedCardId(visibleItems[nextIdx].def.id);
-          setPage(Math.floor(nextIdx / CARDS_PER_PAGE));
           return;
         }
       }
@@ -354,7 +428,7 @@ export function GrimoireOverlay({
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, visibleItems, selectedItem, handleSlotToggle, handleActivate]);
+  }, [isOpen, visibleItems, selectedItem, safeSpread, handleSlotToggle, handleActivate]);
 
   if (!isOpen) return null;
 
@@ -395,550 +469,608 @@ export function GrimoireOverlay({
   const outOfCharges = Boolean(selMaster && selDeck && selCharges !== null && selCharges <= 0);
   const canCastSelected = Boolean(!selLocked && !outOfCharges && selCdRemaining <= 0);
 
-  return (
-    <aside
-      aria-label="Spell Grimoire"
-      className="full-grimoire-panel"
-      onMouseDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      {/* Overlapping Ornate Arched Top Plaque */}
-      <div className="full-grimoire-plaque">
-        <span style={{ color: '#eab338', fontSize: '9px' }}>◆</span>
-        <span
-          className="gi-serif"
-          style={{
-            fontSize: '13.5px',
-            fontWeight: 700,
-            letterSpacing: '0.06em',
-            color: '#f5efe2',
+  const renderAlbumPageSlot = (
+    slotObj: { slotNumber: number; item: ResolvedCardSlotItem | null },
+    animIdx: number
+  ) => {
+    const slotLabel = `NO. ${String(slotObj.slotNumber).padStart(3, '0')}`;
+    const cardItem = slotObj.item;
+
+    // Empty / Unclaimed Parchment Slot (or Locked Uncollected Card Slot)
+    if (!cardItem || !cardItem.deckCard) {
+      const isLockedCatalogCard = Boolean(cardItem && !cardItem.deckCard);
+      const isSelected = Boolean(cardItem && selDef?.id === cardItem.def.id);
+      return (
+        <div
+          key={`slot-${slotObj.slotNumber}`}
+          data-album-slot={slotObj.slotNumber}
+          data-slot-empty="true"
+          className={`grimoire-album-slot is-empty-slot ${isSelected ? 'is-selected' : ''}`}
+          onClick={() => {
+            if (cardItem) setSelectedCardId(cardItem.def.id);
           }}
+          style={{ cursor: cardItem ? 'pointer' : 'default' }}
         >
-          Spell Grimoire
-        </span>
-        <span style={{ color: '#eab338', fontSize: '9px' }}>◆</span>
-      </div>
+          <HandDrawnSlotBorderSvg hasCard={false} />
+          <div className="grimoire-empty-slot-interior">
+            <span className="grimoire-slot-number">{slotLabel}</span>
+            <span className="grimoire-empty-emblem" aria-hidden="true">
+              ◇
+            </span>
+            <span className="grimoire-empty-caption">
+              {isLockedCatalogCard ? cardItem!.def.name : 'Empty Slot'}
+            </span>
+            {isLockedCatalogCard && (
+              <span className="grimoire-empty-subcaption">Uncollected</span>
+            )}
+          </div>
+        </div>
+      );
+    }
 
-      {/* Circular Close Button */}
-      <button
-        type="button"
-        className="full-grimoire-close"
-        aria-label="Close Spell Grimoire"
-        onClick={onClose}
+    const { entry, def, deckCard } = cardItem;
+    const level = deckCard.level || entry.level;
+    const equippedIdx = loadout.slots.indexOf(def.id);
+    const cdRem = cooldowns[def.id] ?? 0;
+    const noCharges = Boolean(deckCard.charges !== null && deckCard.charges <= 0);
+    const canQuickCast = !noCharges && cdRem <= 0;
+    const isSelected = selDef?.id === def.id;
+
+    return (
+      <div
+        key={def.id}
+        data-album-slot={slotObj.slotNumber}
+        data-slot-empty="false"
+        className={`grimoire-album-slot has-card ${isSelected ? 'is-selected' : ''}`}
+        style={{ animationDelay: `${animIdx * 24}ms` }}
       >
-        ×
-      </button>
-
-      {/* Interactive Active 4-Slot Loadout Bar */}
-      <div className="full-grimoire-loadout-bar" aria-label="Active Loadout Slots 1 to 4">
-        {([0, 1, 2, 3] as ActiveCardSlotIndex[]).map((slotIdx) => {
-          const equippedId = loadout.slots[slotIdx];
-          const eqDef = equippedId ? resolveCardDefinition(equippedId) : null;
-          const isSelectedHere = Boolean(selDef && equippedId === selDef.id);
-          return (
-            <button
-              key={slotIdx}
-              type="button"
-              disabled={!selDef || (selLocked && !isSelectedHere)}
-              className={`full-grimoire-slot ${isSelectedHere ? 'is-selected-card' : ''}`}
-              title={
-                isSelectedHere
-                  ? `Click or press ${slotIdx + 1} to unequip Slot ${slotIdx + 1}`
-                  : selDef && !selLocked
-                    ? `Click or press ${slotIdx + 1} to equip ${selDef.name}`
-                    : `Slot ${slotIdx + 1}`
-              }
-              onClick={() => handleSlotToggle(slotIdx, selDef?.id ?? null, selLocked)}
-            >
-              <div className="full-grimoire-slot-thumb">
-                {eqDef ? (
-                  <CardArtScene
-                    cardId={eqDef.id}
-                    category={eqDef.category}
-                    rarity={eqDef.rarity}
-                    iconSize={18}
-                  />
-                ) : (
-                  <span>—</span>
-                )}
-              </div>
-              <div className="full-grimoire-slot-meta">
-                <span className="full-grimoire-slot-key">SLOT {slotIdx + 1}</span>
-                <span className="full-grimoire-slot-name">
-                  {eqDef ? eqDef.name : 'Empty'}
-                </span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Category Filter Pills Row */}
-      <div className="full-grimoire-tabs">
-        {(['All', 'Vanguard', 'Strider', 'Bastion', 'Trickster'] as const).map((cat) => {
-          const active = categoryFilter === cat;
-          return (
-            <button
-              key={cat}
-              type="button"
-              className={`full-grimoire-tab ${active ? 'is-active' : ''}`}
-              onClick={() => {
-                setCategoryFilter(cat);
-                setPage(0);
-              }}
-            >
-              {cat} ({categoryCounts[cat]})
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Search & Sort Toolbar */}
-      <div className="full-grimoire-toolbar">
-        <div className="full-grimoire-search">
-          <SearchIcon />
-          <input
-            type="text"
-            value={searchQuery}
-            placeholder="Search spells..."
-            aria-label="Search spells"
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(0);
+        <HandDrawnSlotBorderSvg hasCard />
+        <span className="grimoire-slot-number-tag">{slotLabel}</span>
+        <div className="grimoire-slot-card-mount">
+          <ArcaneCardView
+            cardId={def.id}
+            name={def.name}
+            rarity={def.rarity}
+            category={def.category}
+            level={level}
+            owned
+            charges={deckCard.charges ?? null}
+            equippedSlot={equippedIdx >= 0 ? equippedIdx : null}
+            cooldownSeconds={cdRem}
+            isActive={activeMap[def.id] ?? false}
+            isSelected={isSelected}
+            compact
+            onClick={() => setSelectedCardId(def.id)}
+            onDoubleClick={() => {
+              if (canQuickCast) handleActivate(def.id);
             }}
           />
-          {searchQuery && (
+          {canQuickCast && (
             <button
               type="button"
-              aria-label="Clear search"
-              onClick={() => {
-                setSearchQuery('');
-                setPage(0);
-              }}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: '#a8a29e',
-                fontSize: '12px',
-                cursor: 'pointer',
-                padding: 0,
-                lineHeight: 1,
+              className="full-grimoire-quickcast"
+              title={`Quick Cast ${def.name} (Double-Click)`}
+              aria-label={`Quick Cast ${def.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleActivate(def.id);
               }}
             >
-              ×
+              ▶
             </button>
           )}
         </div>
-
-        <select
-          className="full-grimoire-select"
-          aria-label="Sort cards"
-          value={sortMode}
-          onChange={(e) => {
-            setSortMode(e.target.value as SortMode);
-            setPage(0);
-          }}
-        >
-          <option value="rarity">Rarity</option>
-          <option value="level">Level</option>
-          <option value="name">Name</option>
-        </select>
       </div>
+    );
+  };
 
-      {/* Split Two-Column Interior: 2-Col Card Grid (Left) + Selected Inspector (Right) */}
-      <div className="full-grimoire-body">
-        <div className="full-grimoire-left">
-          {pageItems.length === 0 ? (
-            <div
-              style={{
-                flex: 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                textAlign: 'center',
-                color: '#78716c',
-                fontSize: '11.5px',
-                padding: '16px',
-              }}
-            >
-              No cards match the current filter.
-            </div>
-          ) : (
-            <div
-              key={`${categoryFilter}-${safePage}-${pageAnimNonce}`}
-              className={`full-grimoire-grid ${pageAnimDir === 'prev' ? 'page-turn-prev' : 'page-turn-next'}`}
-            >
-              {pageItems.map(({ entry, def, deckCard }, idx) => {
-                const locked = !deckCard;
-                const level = deckCard ? deckCard.level : entry.level;
-                const equippedIdx = loadout.slots.indexOf(def.id);
-                const cdRem = cooldowns[def.id] ?? 0;
-                const noCharges = Boolean(deckCard && deckCard.charges !== null && deckCard.charges <= 0);
-                const canQuickCast = !locked && !noCharges && cdRem <= 0;
-                const isSelected = selDef?.id === def.id;
+  const leftPageNum = safeSpread * 2 + 1;
+  const rightPageNum = safeSpread * 2 + 2;
+
+  return (
+    <div
+      className="grimoire-album-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <section
+        aria-label="Spell Grimoire"
+        className="grimoire-album-stage"
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {/* ── ANCIENT LEATHER OPEN-BOOK CARD ALBUM (TWO PARCHMENT PAGES) ── */}
+        <div className="grimoire-open-book">
+          {/* Brass Corner Protectors on Outer Leather Tome */}
+          <span className="grimoire-brass-corner tl" aria-hidden="true" />
+          <span className="grimoire-brass-corner tr" aria-hidden="true" />
+          <span className="grimoire-brass-corner bl" aria-hidden="true" />
+          <span className="grimoire-brass-corner br" aria-hidden="true" />
+
+          {/* Top Bound Leather Toolbar: Loadout Slots + Category Ink Tabs + Search */}
+          <header className="grimoire-book-topbar">
+            <div className="full-grimoire-loadout-bar" aria-label="Active Loadout Slots 1 to 4">
+              {([0, 1, 2, 3] as ActiveCardSlotIndex[]).map((slotIdx) => {
+                const equippedId = loadout.slots[slotIdx];
+                const eqDef = equippedId ? resolveCardDefinition(equippedId) : null;
+                const isSelectedHere = Boolean(selDef && equippedId === selDef.id);
                 return (
-                  <div
-                    key={def.id}
-                    className={`full-grimoire-card-cell ${isSelected ? 'is-selected' : ''}`}
-                    style={{ animationDelay: `${idx * 28}ms` }}
+                  <button
+                    key={slotIdx}
+                    type="button"
+                    disabled={!selDef || (selLocked && !isSelectedHere)}
+                    className={`full-grimoire-slot ${isSelectedHere ? 'is-selected-card' : ''}`}
+                    title={
+                      isSelectedHere
+                        ? `Click or press ${slotIdx + 1} to unequip Slot ${slotIdx + 1}`
+                        : selDef && !selLocked
+                          ? `Click or press ${slotIdx + 1} to equip ${selDef.name}`
+                          : `Slot ${slotIdx + 1}`
+                    }
+                    onClick={() => handleSlotToggle(slotIdx, selDef?.id ?? null, selLocked)}
                   >
-                    <ArcaneCardView
-                      cardId={def.id}
-                      name={def.name}
-                      rarity={def.rarity}
-                      category={def.category}
-                      level={level}
-                      owned={!locked}
-                      charges={deckCard?.charges ?? null}
-                      equippedSlot={equippedIdx >= 0 ? equippedIdx : null}
-                      cooldownSeconds={cdRem}
-                      isActive={activeMap[def.id] ?? false}
-                      isSelected={isSelected}
-                      compact
-                      onClick={() => setSelectedCardId(def.id)}
-                      onDoubleClick={() => {
-                        if (canQuickCast) handleActivate(def.id);
-                      }}
-                    />
-                    {canQuickCast && (
-                      <button
-                        type="button"
-                        className="full-grimoire-quickcast"
-                        title={`Quick Cast ${def.name} (Double-Click)`}
-                        aria-label={`Quick Cast ${def.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleActivate(def.id);
-                        }}
-                      >
-                        ▶
-                      </button>
-                    )}
-                  </div>
+                    <div className="full-grimoire-slot-thumb">
+                      {eqDef ? (
+                        <CardArtScene
+                          cardId={eqDef.id}
+                          category={eqDef.category}
+                          rarity={eqDef.rarity}
+                          iconSize={18}
+                        />
+                      ) : (
+                        <span>—</span>
+                      )}
+                    </div>
+                    <div className="full-grimoire-slot-meta">
+                      <span className="full-grimoire-slot-key">SLOT {slotIdx + 1}</span>
+                      <span className="full-grimoire-slot-name">
+                        {eqDef ? eqDef.name : 'Empty'}
+                      </span>
+                    </div>
+                  </button>
                 );
               })}
             </div>
-          )}
 
-          {/* Pagination Footer */}
-          <div className="full-grimoire-pager">
-            <button
-              type="button"
-              className="full-grimoire-pagebtn"
-              disabled={safePage === 0}
-              aria-label="Previous page"
-              onClick={() => {
-                setPageAnimDir('prev');
-                setPageAnimNonce((n) => n + 1);
-                setPage((p) => Math.max(0, p - 1));
-              }}
-            >
-              ‹
-            </button>
-            <span
-              style={{
-                fontSize: '11px',
-                fontWeight: 700,
-                color: '#e7e5e4',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {safePage + 1} / {totalPages}
-            </span>
-            <button
-              type="button"
-              className="full-grimoire-pagebtn"
-              disabled={safePage >= totalPages - 1}
-              aria-label="Next page"
-              onClick={() => {
-                setPageAnimDir('next');
-                setPageAnimNonce((n) => n + 1);
-                setPage((p) => Math.min(totalPages - 1, p + 1));
-              }}
-            >
-              ›
-            </button>
-          </div>
-        </div>
-
-        {/* Right Column: Selected Card Detail Panel */}
-        {selDef && (() => {
-          const selRarityVis = getRarityVisuals(selDef.rarity);
-          return (
-          <div className="full-grimoire-inspector" data-inspector-card={selDef.id}>
-            {/* 1. Large, clear ability logo (shared AbilityLogo component) */}
-            <div style={{ position: 'relative', flexShrink: 0 }}>
-              <CardDetailBanner
-                cardId={selDef.id}
-                category={selDef.category}
-                rarity={selDef.rarity}
-                locked={selLocked}
-              />
-              {selDeck?.isSoulbound && (
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '6px',
-                    right: '6px',
-                    padding: '1.5px 5px',
-                    borderRadius: '4px',
-                    background: 'rgba(14, 15, 21, 0.85)',
-                    border: '1px solid rgba(234, 179, 56, 0.45)',
-                    color: '#eab338',
-                    fontSize: '9px',
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '3px',
-                  }}
-                >
-                  <LockIcon size={8} color="#eab338" />
-                  Bound
-                </span>
-              )}
-            </div>
-
-            <div className="full-grimoire-inspector-body">
-              {/* 2. Ability name */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                <div
-                  className="gi-serif"
-                  style={{ fontSize: '15px', fontWeight: 700, color: '#f5efe2', lineHeight: 1.15 }}
-                >
-                  {selDef.name}
-                </div>
-                {HEROIC_CARD_IDS.has(selDef.id) && (
-                  <span
-                    style={{
-                      padding: '1.5px 6px',
-                      borderRadius: '4px',
-                      background: 'rgba(234, 179, 56, 0.14)',
-                      border: '1px solid rgba(234, 179, 56, 0.55)',
-                      color: '#fde68a',
-                      fontSize: '8.5px',
-                      fontWeight: 800,
-                      letterSpacing: '0.06em',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    HEROIC TRUMP
-                  </span>
-                )}
-              </div>
-
-              {/* 3. Rarity */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    padding: '1.5px 7px',
-                    borderRadius: '4px',
-                    background: selLocked ? 'rgba(100, 116, 139, 0.14)' : selRarityVis.badgeBg,
-                    border: `1px solid ${selLocked ? 'rgba(100, 116, 139, 0.32)' : selRarityVis.border}`,
-                    color: selLocked ? '#94a3b8' : selRarityVis.accent,
-                    fontSize: '9.5px',
-                    fontWeight: 700,
-                    letterSpacing: '0.09em',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  {selRarityVis.label}
-                </span>
-                <span style={{ fontSize: '10px', color: '#78716c', fontWeight: 600 }}>
-                  {selDef.category}
-                </span>
-              </div>
-
-              {/* 4. Level or ownership status */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    color: selLocked ? '#94a3b8' : '#e7e5e4',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                >
-                  {selLocked ? 'Locked · Unowned' : `Owned · Lv.${selLevel} / ${selDef.maxLevel}`}
-                </span>
-                {selIsActive ? (
-                  <span
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: 700,
-                      color: '#fde047',
-                      letterSpacing: '0.06em',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    Active
-                  </span>
-                ) : selEquippedSlot >= 0 ? (
-                  <span style={{ fontSize: '10px', fontWeight: 600, color: '#eab338' }}>
-                    Slot #{selEquippedSlot + 1}
-                  </span>
-                ) : null}
-              </div>
-
-              <p style={{ margin: 0, fontSize: '11px', color: '#a8a29e', lineHeight: 1.38 }}>
-                {selDef.description}
-              </p>
-
-              <div style={{ height: '1px', background: 'rgba(150, 124, 75, 0.2)', margin: '2px 0' }} />
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                <div className="full-grimoire-stat-row">
-                  <span className="full-grimoire-stat-label">
-                    <SwordIcon size={12} color="#eab338" />
-                    <span>Power</span>
-                  </span>
-                  <span style={{ fontWeight: 700, color: '#f5efe2', fontVariantNumeric: 'tabular-nums' }}>
-                    {currentPower > 0 ? currentPower : 'Utility'}
-                    {currentPower > 0 && nextPower > currentPower && (
-                      <span style={{ color: '#4ade80', marginLeft: '5px' }}>▸ {nextPower}</span>
-                    )}
-                  </span>
-                </div>
-
-                <div className="full-grimoire-stat-row">
-                  <span className="full-grimoire-stat-label">
-                    <ClockIcon />
-                    <span>Cooldown</span>
-                  </span>
-                  <span style={{ fontWeight: 700, color: '#f5efe2', fontVariantNumeric: 'tabular-nums' }}>
-                    {baseCd > 0 ? `${baseCd.toFixed(1)} s` : 'Instant'}
-                  </span>
-                </div>
-
-                <div className="full-grimoire-stat-row">
-                  <span className="full-grimoire-stat-label">
-                    {selMaster && selMaster.chargesPerCopy !== null ? (
-                      <>
-                        <ChargeIcon size={11} color="#38bdf8" />
-                        <span>Charges</span>
-                      </>
-                    ) : (
-                      <>
-                        <SparkIcon size={11} color="#eab338" />
-                        <span>Copies</span>
-                      </>
-                    )}
-                  </span>
-                  <span style={{ fontWeight: 700, color: '#f5efe2', fontVariantNumeric: 'tabular-nums' }}>
-                    {selMaster && selMaster.chargesPerCopy !== null
-                      ? `${selCharges ?? 0} / 5`
-                      : masterCopiesNeeded !== null
-                        ? `${selCopies} / ${masterCopiesNeeded}`
-                        : `${selCopies}`}
-                  </span>
-                </div>
-              </div>
-
-              <div style={{ flex: 1 }} />
-
-              <div style={{ fontSize: '10px', color: '#a8a29e', textAlign: 'center' }}>
-                {selLocked
-                  ? 'Obtain copies in chests or raids to unlock'
-                  : selEquippedSlot >= 0
-                    ? `Equipped in Slot ${selEquippedSlot + 1} · Press ${selEquippedSlot + 1} to unequip`
-                    : 'Press 1–4 or click a top slot to equip'}
-              </div>
-
-              <div className="full-grimoire-quickslots" aria-label="Quick Assign Slots">
-                {([0, 1, 2, 3] as ActiveCardSlotIndex[]).map((slotIdx) => {
-                  const isInSlot = loadout.slots[slotIdx] === selDef.id;
+            <div className="grimoire-book-controls-row">
+              <div className="full-grimoire-tabs">
+                {(['All', 'Vanguard', 'Strider', 'Bastion', 'Trickster'] as const).map((cat) => {
+                  const active = categoryFilter === cat;
                   return (
                     <button
-                      key={slotIdx}
+                      key={cat}
                       type="button"
-                      disabled={selLocked}
-                      className={`full-grimoire-quickslot-pill ${isInSlot ? 'is-equipped' : ''}`}
-                      onClick={() => handleSlotToggle(slotIdx, selDef.id, selLocked)}
+                      className={`full-grimoire-tab ${active ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setCategoryFilter(cat);
+                        setPage(0);
+                      }}
                     >
-                      {isInSlot ? `✓ #${slotIdx + 1}` : `Slot ${slotIdx + 1}`}
+                      {cat} ({categoryCounts[cat]})
                     </button>
                   );
                 })}
               </div>
 
-              {/* Primary Action: Cast Spell */}
+              <div className="full-grimoire-toolbar">
+                <div className="full-grimoire-search">
+                  <SearchIcon />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    placeholder="Filter binder..."
+                    aria-label="Search spells"
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setPage(0);
+                    }}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setPage(0);
+                      }}
+                      className="grimoire-clear-search"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  className="full-grimoire-select"
+                  aria-label="Sort cards"
+                  value={sortMode}
+                  onChange={(e) => {
+                    setSortMode(e.target.value as SortMode);
+                    setPage(0);
+                  }}
+                >
+                  <option value="rarity">Rarity</option>
+                  <option value="level">Level</option>
+                  <option value="name">Name</option>
+                </select>
+              </div>
+            </div>
+          </header>
+
+          {/* ── TWO PARCHMENT ALBUM PAGES SPREAD ── */}
+          <div
+            key={`${categoryFilter}-${safeSpread}-${pageAnimNonce}`}
+            className={`grimoire-parchment-spread ${
+              pageAnimDir === 'prev' ? 'page-turn-prev' : 'page-turn-next'
+            }`}
+          >
+            {/* LEFT PARCHMENT PAGE */}
+            <div className="grimoire-parchment-page is-left-page">
+              <div className="grimoire-page-running-head">
+                <span>GREED ISLAND BINDER</span>
+                <span>PAGE {leftPageNum}</span>
+              </div>
+
+              <div className="grimoire-page-slots-grid">
+                {leftPageSlots.map((slotObj, idx) => renderAlbumPageSlot(slotObj, idx))}
+              </div>
+
+              <div className="grimoire-page-footer">
+                <button
+                  type="button"
+                  className="grimoire-turn-btn"
+                  disabled={safeSpread === 0}
+                  aria-label="Previous page"
+                  onClick={() => {
+                    setPageAnimDir('prev');
+                    setPageAnimNonce((n) => n + 1);
+                    setPage((p) => Math.max(0, p - 1));
+                  }}
+                >
+                  ‹ Prev Pages
+                </button>
+                <span className="grimoire-folio-num">— {leftPageNum} —</span>
+              </div>
+            </div>
+
+            {/* BOUND CENTRAL SPINE CREASE & STITCHING */}
+            <div className="grimoire-book-spine-gutter" aria-hidden="true">
+              <span className="grimoire-spine-stitch top" />
+              <span className="grimoire-spine-stitch mid" />
+              <span className="grimoire-spine-stitch bot" />
+            </div>
+
+            {/* RIGHT PARCHMENT PAGE */}
+            <div className="grimoire-parchment-page is-right-page">
+              <div className="grimoire-page-running-head">
+                <span>{categoryFilter === 'All' ? 'ARCANE CATALOGUE' : `${categoryFilter.toUpperCase()} CHAPTER`}</span>
+                <span>PAGE {rightPageNum}</span>
+              </div>
+
+              <div className="grimoire-page-slots-grid">
+                {rightPageSlots.map((slotObj, idx) => renderAlbumPageSlot(slotObj, idx + SLOTS_PER_PAGE))}
+              </div>
+
+              <div className="grimoire-page-footer">
+                <span className="grimoire-folio-num">— {rightPageNum} —</span>
+                <button
+                  type="button"
+                  className="grimoire-turn-btn"
+                  disabled={safeSpread >= totalSpreads - 1}
+                  aria-label="Next page"
+                  onClick={() => {
+                    setPageAnimDir('next');
+                    setPageAnimNonce((n) => n + 1);
+                    setPage((p) => Math.min(totalSpreads - 1, p + 1));
+                  }}
+                >
+                  Next Pages ›
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Tome Footer Hints + Return / Dismiss Actions */}
+          <footer className="grimoire-book-bottombar">
+            <div className="full-grimoire-keyhints">
+              <span>
+                <span className="full-grimoire-keycap">↑↓←→</span> Select Slot
+              </span>
+              <span>
+                <span className="full-grimoire-keycap">1–4</span> Equip
+              </span>
+              <span>
+                <span className="full-grimoire-keycap">Enter</span> Cast
+              </span>
+              <span>
+                <span className="full-grimoire-keycap">Spread {safeSpread + 1}/{totalSpreads}</span>
+              </span>
+            </div>
+
+            <div className="grimoire-book-action-group">
               <button
                 type="button"
-                disabled={!canCastSelected}
-                className="full-grimoire-primary-btn"
-                onClick={() => canCastSelected && handleActivate(selDef.id)}
+                className="grimoire-return-btn"
+                onClick={onClose}
+                title="Close album view and keep Grimoire floating beside you (Esc / B)"
               >
-                {selLocked
-                  ? 'Locked'
-                  : outOfCharges
-                    ? 'Out of Charges'
-                    : selCdRemaining > 0
-                      ? `Cooldown (${Math.ceil(selCdRemaining)}s)`
-                      : selIsActive
-                        ? 'Deactivate [Enter]'
-                        : 'Cast Spell [Enter]'}
+                Close Pages [Esc]
               </button>
-
-              {/* Secondary Action: Fuse / Upgrade */}
-              {selMaster && (
+              {onDismissBook && (
                 <button
                   type="button"
-                  disabled={!canFuseMaster}
-                  className="full-grimoire-secondary-btn"
-                  onClick={() => {
-                    if (!canFuseMaster) return;
-                    const result = fuseCard(deckState, selDef.id);
-                    if (result.success) onDeckStateChange(result.state);
-                  }}
+                  className="grimoire-dismiss-btn"
+                  onClick={onDismissBook}
+                  title="Close and dismiss the floating Grimoire ([G])"
                 >
-                  {selLocked
-                    ? '↑ Fuse Copies'
-                    : selLevel >= MAX_CARD_LEVEL
-                      ? '★ Max Level'
-                      : `↑ Upgrade (${selCopies}/${masterCopiesNeeded ?? '?'})`}
-                </button>
-              )}
-
-              {import.meta.env.DEV && (
-                <button
-                  type="button"
-                  onClick={() => onDeckStateChange(grantCardCopy(deckState, selDef.id, 1))}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#78716c',
-                    fontSize: '9.5px',
-                    cursor: 'pointer',
-                    padding: '2px 0 0',
-                    textAlign: 'center',
-                  }}
-                >
-                  {selLocked ? '+1 Copy (Dev Unlock)' : '+1 Copy (Dev)'}
+                  Dismiss [G]
                 </button>
               )}
             </div>
-          </div>
+          </footer>
+        </div>
+
+        {/* ── SELECTED CARD INSPECTOR FOLIO ── */}
+        {selDef && (() => {
+          const selRarityVis = getRarityVisuals(selDef.rarity);
+          return (
+            <aside className="full-grimoire-inspector" data-inspector-card={selDef.id}>
+              {/* 1. Large, clear ability logo */}
+              <div style={{ position: 'relative', flexShrink: 0 }}>
+                <CardDetailBanner
+                  cardId={selDef.id}
+                  category={selDef.category}
+                  rarity={selDef.rarity}
+                  locked={selLocked}
+                />
+                {selDeck?.isSoulbound && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '6px',
+                      right: '6px',
+                      padding: '1.5px 5px',
+                      borderRadius: '4px',
+                      background: 'rgba(14, 15, 21, 0.85)',
+                      border: '1px solid rgba(234, 179, 56, 0.45)',
+                      color: '#eab338',
+                      fontSize: '9px',
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                    }}
+                  >
+                    <LockIcon size={8} color="#eab338" />
+                    Bound
+                  </span>
+                )}
+              </div>
+
+              <div className="full-grimoire-inspector-body">
+                {/* 2. Ability name */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                  <div
+                    className="gi-serif"
+                    style={{ fontSize: '15px', fontWeight: 700, color: '#f5efe2', lineHeight: 1.15 }}
+                  >
+                    {selDef.name}
+                  </div>
+                  {HEROIC_CARD_IDS.has(selDef.id) && (
+                    <span
+                      style={{
+                        padding: '1.5px 6px',
+                        borderRadius: '4px',
+                        background: 'rgba(234, 179, 56, 0.14)',
+                        border: '1px solid rgba(234, 179, 56, 0.55)',
+                        color: '#fde68a',
+                        fontSize: '8.5px',
+                        fontWeight: 800,
+                        letterSpacing: '0.06em',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      HEROIC TRUMP
+                    </span>
+                  )}
+                </div>
+
+                {/* 3. Rarity */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      padding: '1.5px 7px',
+                      borderRadius: '4px',
+                      background: selLocked ? 'rgba(100, 116, 139, 0.14)' : selRarityVis.badgeBg,
+                      border: `1px solid ${selLocked ? 'rgba(100, 116, 139, 0.32)' : selRarityVis.border}`,
+                      color: selLocked ? '#94a3b8' : selRarityVis.accent,
+                      fontSize: '9.5px',
+                      fontWeight: 700,
+                      letterSpacing: '0.09em',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {selRarityVis.label}
+                  </span>
+                  <span style={{ fontSize: '10px', color: '#a8a29e', fontWeight: 600 }}>
+                    {selDef.category}
+                  </span>
+                </div>
+
+                {/* 4. Level or ownership status */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: selLocked ? '#94a3b8' : '#e7e5e4',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {selLocked ? 'Locked · Unowned' : `Owned · Lv.${selLevel} / ${selDef.maxLevel}`}
+                  </span>
+                  {selIsActive ? (
+                    <span
+                      style={{
+                        fontSize: '9.5px',
+                        fontWeight: 700,
+                        color: '#fde047',
+                        letterSpacing: '0.06em',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      Active
+                    </span>
+                  ) : selEquippedSlot >= 0 ? (
+                    <span style={{ fontSize: '10px', fontWeight: 600, color: '#eab338' }}>
+                      Slot #{selEquippedSlot + 1}
+                    </span>
+                  ) : null}
+                </div>
+
+                <p style={{ margin: 0, fontSize: '11px', color: '#c7c1b6', lineHeight: 1.42 }}>
+                  {selDef.description}
+                </p>
+
+                <div style={{ height: '1px', background: 'rgba(197, 160, 89, 0.22)', margin: '2px 0' }} />
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  <div className="full-grimoire-stat-row">
+                    <span className="full-grimoire-stat-label">
+                      <SwordIcon size={12} color="#eab338" />
+                      <span>Power</span>
+                    </span>
+                    <span style={{ fontWeight: 700, color: '#f5efe2', fontVariantNumeric: 'tabular-nums' }}>
+                      {currentPower > 0 ? currentPower : 'Utility'}
+                      {currentPower > 0 && nextPower > currentPower && (
+                        <span style={{ color: '#4ade80', marginLeft: '5px' }}>▸ {nextPower}</span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="full-grimoire-stat-row">
+                    <span className="full-grimoire-stat-label">
+                      <ClockIcon />
+                      <span>Cooldown</span>
+                    </span>
+                    <span style={{ fontWeight: 700, color: '#f5efe2', fontVariantNumeric: 'tabular-nums' }}>
+                      {baseCd > 0 ? `${baseCd.toFixed(1)} s` : 'Instant'}
+                    </span>
+                  </div>
+
+                  <div className="full-grimoire-stat-row">
+                    <span className="full-grimoire-stat-label">
+                      {selMaster && selMaster.chargesPerCopy !== null ? (
+                        <>
+                          <ChargeIcon size={11} color="#38bdf8" />
+                          <span>Charges</span>
+                        </>
+                      ) : (
+                        <>
+                          <SparkIcon size={11} color="#eab338" />
+                          <span>Copies</span>
+                        </>
+                      )}
+                    </span>
+                    <span style={{ fontWeight: 700, color: '#f5efe2', fontVariantNumeric: 'tabular-nums' }}>
+                      {selMaster && selMaster.chargesPerCopy !== null
+                        ? `${selCharges ?? 0} / 5`
+                        : masterCopiesNeeded !== null
+                          ? `${selCopies} / ${masterCopiesNeeded}`
+                          : `${selCopies}`}
+                    </span>
+                  </div>
+                </div>
+
+                <div style={{ flex: 1 }} />
+
+                <div style={{ fontSize: '10px', color: '#a8a29e', textAlign: 'center' }}>
+                  {selLocked
+                    ? 'Obtain copies in chests or raids to unlock'
+                    : selEquippedSlot >= 0
+                      ? `Equipped in Slot ${selEquippedSlot + 1} · Press ${selEquippedSlot + 1} to unequip`
+                      : 'Press 1–4 or click a slot below to equip'}
+                </div>
+
+                <div className="full-grimoire-quickslots" aria-label="Quick Assign Slots">
+                  {([0, 1, 2, 3] as ActiveCardSlotIndex[]).map((slotIdx) => {
+                    const isInSlot = loadout.slots[slotIdx] === selDef.id;
+                    return (
+                      <button
+                        key={slotIdx}
+                        type="button"
+                        disabled={selLocked}
+                        className={`full-grimoire-quickslot-pill ${isInSlot ? 'is-equipped' : ''}`}
+                        onClick={() => handleSlotToggle(slotIdx, selDef.id, selLocked)}
+                      >
+                        {isInSlot ? `✓ #${slotIdx + 1}` : `Slot ${slotIdx + 1}`}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!canCastSelected}
+                  className="full-grimoire-primary-btn"
+                  onClick={() => canCastSelected && handleActivate(selDef.id)}
+                >
+                  {selLocked
+                    ? 'Locked'
+                    : outOfCharges
+                      ? 'Out of Charges'
+                      : selCdRemaining > 0
+                        ? `Cooldown (${Math.ceil(selCdRemaining)}s)`
+                        : selIsActive
+                          ? 'Deactivate [Enter]'
+                          : 'Cast Spell [Enter]'}
+                </button>
+
+                {selMaster && (
+                  <button
+                    type="button"
+                    disabled={!canFuseMaster}
+                    className="full-grimoire-secondary-btn"
+                    onClick={() => {
+                      if (!canFuseMaster) return;
+                      const result = fuseCard(deckState, selDef.id);
+                      if (result.success) onDeckStateChange(result.state);
+                    }}
+                  >
+                    {selLocked
+                      ? '↑ Fuse Copies'
+                      : selLevel >= MAX_CARD_LEVEL
+                        ? '★ Max Level'
+                        : `↑ Upgrade (${selCopies}/${masterCopiesNeeded ?? '?'})`}
+                  </button>
+                )}
+
+                {import.meta.env.DEV && (
+                  <button
+                    type="button"
+                    onClick={() => onDeckStateChange(grantCardCopy(deckState, selDef.id, 1))}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#78716c',
+                      fontSize: '9.5px',
+                      cursor: 'pointer',
+                      padding: '2px 0 0',
+                      textAlign: 'center',
+                    }}
+                  >
+                    {selLocked ? '+1 Copy (Dev Unlock)' : '+1 Copy (Dev)'}
+                  </button>
+                )}
+              </div>
+            </aside>
           );
         })()}
-      </div>
-
-      {/* Compact Keyboard Hint Footer */}
-      <div className="full-grimoire-keyhints">
-        <span>
-          <span className="full-grimoire-keycap">↑↓←→</span> Browse
-        </span>
-        <span>
-          <span className="full-grimoire-keycap">1–4</span> Equip
-        </span>
-        <span>
-          <span className="full-grimoire-keycap">DblClick / Enter</span> Cast
-        </span>
-        <span>
-          <span className="full-grimoire-keycap">Hold Tab</span> Wheel
-        </span>
-      </div>
-    </aside>
+      </section>
+    </div>
   );
 }

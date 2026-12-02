@@ -18,6 +18,7 @@ import {
 } from './GameIcons';
 import { CardArtScene } from './ArcaneCardView';
 import type { ArenaWaveStatus } from '../domain/enemies/arenaWaves';
+import type { GrimoireMode } from '../systems/grimoireCompanion';
 import {
   AtomicPhase,
   DUR_DOMAIN,
@@ -50,6 +51,8 @@ interface HUDProps {
   hasWeapon: boolean;
   invisTimer: number;
   isGrimoireOpen: boolean;
+  grimoireMode?: GrimoireMode;
+  onInteractGrimoire?: () => void;
   hideKeyboardHints?: boolean;
   damageNumbers?: ActiveDamageNumber[];
   comboCount?: number;
@@ -88,6 +91,8 @@ export const HUD: React.FC<HUDProps> = ({
   hasWeapon,
   invisTimer,
   isGrimoireOpen,
+  grimoireMode = 'hidden',
+  onInteractGrimoire,
   hideKeyboardHints = false,
   damageNumbers = [],
   comboCount = 0,
@@ -1031,6 +1036,31 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
         )}
 
+        {!isDead && grimoireMode === 'floating' && (
+          <button
+            type="button"
+            onClick={() => onInteractGrimoire?.()}
+            style={{
+              pointerEvents: 'auto',
+              padding: '5px 14px',
+              borderRadius: '999px',
+              background: 'rgba(26, 18, 12, 0.86)',
+              border: '1px solid rgba(197, 160, 89, 0.58)',
+              color: '#f3e5c8',
+              fontSize: '11.5px',
+              fontWeight: 600,
+              letterSpacing: '0.04em',
+              cursor: 'pointer',
+              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.48)',
+              backdropFilter: 'blur(6px)',
+            }}
+          >
+            {hideKeyboardHints
+              ? 'Open Grimoire Pages'
+              : 'Grimoire Active  •  [B / Click Book] Open Pages  •  [G] Dismiss'}
+          </button>
+        )}
+
         {!hideKeyboardHints && !isDead && (
           <div
             style={{
@@ -1046,10 +1076,14 @@ export const HUD: React.FC<HUDProps> = ({
             }}
           >
             {isGrimoireOpen
-              ? '1–4 Equip Slot  •  Enter Cast  •  G Close'
-              : hasWeapon
-                ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [V] Atomic  •  [G] Grimoire'
-                : 'Press [1–4] Cast  •  [V] Atomic  •  [G] Grimoire'}
+              ? '1–4 Equip Slot  •  Enter Cast  •  Esc / B Return  •  G Dismiss'
+              : grimoireMode === 'floating' || grimoireMode === 'summoning'
+                ? hasWeapon
+                  ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [B] Open Book  •  [G] Dismiss'
+                  : 'Press [1–4] Cast  •  [B] Open Book  •  [V] Atomic  •  [G] Dismiss'
+                : hasWeapon
+                  ? 'LMB Combo  •  [E / RMB] Flash Assault  •  [V] Atomic  •  [G] Summon Grimoire'
+                  : 'Press [1–4] Cast  •  [V] Atomic  •  [G] Summon Grimoire'}
           </div>
         )}
       </div>
