@@ -1,7 +1,7 @@
 /*
  * GrimoireOverlay.css
- * Ancient Open-Book Card Album styles for the Living Grimoire (`inspecting` mode),
- * plus shared Hold-Tab Radial Spell Wheel styles.
+ * Wide Horizontal Ancient Open-Book Card Album (3x2 slots per page, 12 per spread)
+ * matching the procedural leather, brass hardware, and aged parchment aesthetic.
  */
 
 .grimoire-album-backdrop {
@@ -12,37 +12,34 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px 20px 28px;
+  padding: 16px 24px;
   background: radial-gradient(
-    circle at 50% 52%,
-    rgba(18, 12, 8, 0.28) 0%,
-    rgba(8, 7, 11, 0.68) 100%
+    circle at 50% 50%,
+    rgba(16, 12, 9, 0.36) 0%,
+    rgba(6, 5, 9, 0.78) 100%
   );
-  animation: grimoire-backdrop-fade 0.34s ease-out;
+  animation: grimoire-backdrop-fade 0.32s ease-out;
 }
 
 @keyframes grimoire-backdrop-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
-.grimoire-album-stage {
+.grimoire-horizontal-stage {
   display: flex;
-  align-items: stretch;
-  gap: 14px;
-  width: min(1048px, calc(100vw - 28px));
-  height: min(656px, calc(100vh - 44px));
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: min(1140px, calc(100vw - 32px));
+  height: min(670px, calc(100vh - 28px));
   animation: grimoire-album-open 0.38s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes grimoire-album-open {
   0% {
     opacity: 0;
-    transform: perspective(1300px) rotateX(8deg) translateY(18px) scale(0.93);
+    transform: perspective(1300px) rotateX(6deg) translateY(16px) scale(0.94);
   }
   100% {
     opacity: 1;
@@ -50,246 +47,163 @@
   }
 }
 
-/* ── ANCIENT LEATHER OPEN-BOOK TOME ── */
+/* ── FLOATING HEADER ABOVE THE BOOK ── */
+
+.grimoire-floating-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 28px;
+}
+
+.grimoire-title-plaque {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 18px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(32, 22, 16, 0.92), rgba(18, 12, 9, 0.95));
+  border: 1px solid rgba(197, 160, 89, 0.55);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+
+.grimoire-title-star {
+  color: #eab338;
+  font-size: 13px;
+}
+
+.grimoire-title-text {
+  font-size: 16px;
+  font-weight: 700;
+  color: #f5efe2;
+  letter-spacing: 0.05em;
+}
+
+.grimoire-category-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.grimoire-cat-pill {
+  padding: 5px 14px;
+  border-radius: 5px;
+  border: 1px solid rgba(197, 160, 89, 0.32);
+  background: rgba(20, 14, 11, 0.85);
+  color: #cbbba0;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.grimoire-cat-pill:hover {
+  border-color: rgba(234, 179, 56, 0.65);
+  color: #f5efe2;
+}
+
+.grimoire-cat-pill.is-active {
+  background: linear-gradient(180deg, rgba(168, 122, 46, 0.42), rgba(112, 78, 26, 0.52));
+  border-color: #eab338;
+  color: #fef3c7;
+  box-shadow: 0 0 12px rgba(234, 179, 56, 0.25);
+}
+
+/* ── HORIZONTAL OPEN BOOK TOME + SIDE ARROWS ── */
+
+.grimoire-tome-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.grimoire-side-arrow {
+  width: 36px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1.5px solid rgba(197, 160, 89, 0.65);
+  background: rgba(20, 14, 10, 0.88);
+  color: #f3cf7a;
+  font-size: 24px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.grimoire-side-arrow:hover:not(:disabled) {
+  transform: scale(1.08);
+  border-color: #fde047;
+}
+
+.grimoire-side-arrow:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
 
 .grimoire-open-book {
   position: relative;
   flex: 1;
+  height: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 12px 18px 11px;
+  padding: 13px 18px 15px;
   border-radius: 10px;
   background:
     radial-gradient(circle at 50% 0%, rgba(197, 160, 89, 0.12), transparent 55%),
-    linear-gradient(180deg, #2d1a12 0%, #1d100b 100%);
+    linear-gradient(180deg, #2d1a12 0%, #1c100a 100%);
   border: 2.5px solid #8c6d3f;
   box-shadow:
     0 28px 70px rgba(0, 0, 0, 0.85),
     inset 0 0 0 2px #140b07,
-    inset 0 0 24px rgba(0, 0, 0, 0.65);
-  color: #f5efe2;
-  transform: perspective(1500px) rotateX(2.2deg);
+    inset 0 0 26px rgba(0, 0, 0, 0.65);
+  transform: perspective(1600px) rotateX(2deg);
   transform-origin: center bottom;
 }
 
 .grimoire-brass-corner {
   position: absolute;
-  width: 22px;
-  height: 22px;
-  border: 2.5px solid #c5a059;
+  width: 24px;
+  height: 24px;
+  border: 3px solid #c5a059;
   pointer-events: none;
-  z-index: 3;
+  z-index: 4;
 }
 
-.grimoire-brass-corner.tl {
-  top: -2px;
-  left: -2px;
-  border-right: none;
-  border-bottom: none;
-  border-top-left-radius: 9px;
-}
+.grimoire-brass-corner.tl { top: -2px; left: -2px; border-right: none; border-bottom: none; border-top-left-radius: 9px; }
+.grimoire-brass-corner.tr { top: -2px; right: -2px; border-left: none; border-bottom: none; border-top-right-radius: 9px; }
+.grimoire-brass-corner.bl { bottom: -2px; left: -2px; border-right: none; border-top: none; border-bottom-left-radius: 9px; }
+.grimoire-brass-corner.br { bottom: -2px; right: -2px; border-left: none; border-top: none; border-bottom-right-radius: 9px; }
 
-.grimoire-brass-corner.tr {
-  top: -2px;
-  right: -2px;
-  border-left: none;
-  border-bottom: none;
-  border-top-right-radius: 9px;
-}
-
-.grimoire-brass-corner.bl {
-  bottom: -2px;
-  left: -2px;
-  border-right: none;
-  border-top: none;
-  border-bottom-left-radius: 9px;
-}
-
-.grimoire-brass-corner.br {
-  bottom: -2px;
-  right: -2px;
-  border-left: none;
-  border-top: none;
-  border-bottom-right-radius: 9px;
-}
-
-.grimoire-book-topbar {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin-bottom: 9px;
-}
-
-.grimoire-book-controls-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.full-grimoire-loadout-bar {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
-}
-
-.full-grimoire-slot {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 4px 7px;
-  border-radius: 6px;
-  border: 1px solid rgba(197, 160, 89, 0.36);
-  background: rgba(18, 12, 9, 0.85);
-  color: #e7e5e4;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
-}
-
-.full-grimoire-slot:hover:not(:disabled) {
-  border-color: rgba(234, 179, 56, 0.78);
-  background: rgba(34, 22, 16, 0.94);
-  transform: translateY(-1px);
-}
-
-.full-grimoire-slot.is-selected-card {
-  border-color: #eab338;
-  background: rgba(234, 179, 56, 0.16);
-  box-shadow: 0 0 10px rgba(234, 179, 56, 0.18);
-}
-
-.full-grimoire-slot:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.full-grimoire-slot-thumb {
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
+.grimoire-spine-medallion {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 34px;
+  height: 12px;
   border-radius: 4px;
-  overflow: hidden;
-  border: 1px solid rgba(197, 160, 89, 0.38);
-  background: #0d0e14;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  color: #78716c;
+  background: linear-gradient(90deg, #7c5b2b, #e2ba64, #7c5b2b);
+  border: 1px solid #4a3214;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+  z-index: 5;
+  pointer-events: none;
 }
 
-.full-grimoire-slot-meta {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.full-grimoire-slot-key {
-  font-size: 8.5px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  color: #e2b857;
-  line-height: 1;
-}
-
-.full-grimoire-slot-name {
-  font-size: 10px;
-  font-weight: 600;
-  color: #f5efe2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.15;
-}
-
-.full-grimoire-tabs {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.full-grimoire-tabs::-webkit-scrollbar {
-  display: none;
-}
-
-.full-grimoire-tab {
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(197, 160, 89, 0.32);
-  background: rgba(24, 15, 11, 0.85);
-  color: #cbbba0;
-  font-size: 10.5px;
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.full-grimoire-tab.is-active {
-  background: #d4a849;
-  border-color: #f3cf7a;
-  color: #1c110b;
-}
-
-.full-grimoire-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.full-grimoire-search {
-  width: 165px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 5px;
-  background: rgba(16, 10, 7, 0.88);
-  border: 1px solid rgba(197, 160, 89, 0.35);
-}
-
-.full-grimoire-search input {
-  width: 100%;
-  background: transparent;
-  border: none;
-  outline: none;
-  color: #f5efe2;
-  font-size: 11px;
-}
-
-.full-grimoire-search input::placeholder {
-  color: #8c7a64;
-}
-
-.grimoire-clear-search {
-  background: none;
-  border: none;
-  color: #cbbba0;
-  font-size: 12px;
-  cursor: pointer;
-  padding: 0;
-  line-height: 1;
-}
-
-.full-grimoire-select {
-  padding: 4px 8px;
-  border-radius: 5px;
-  background: rgba(20, 13, 9, 0.9);
-  border: 1px solid rgba(197, 160, 89, 0.35);
-  color: #f5efe2;
-  font-size: 11px;
-  font-weight: 600;
-  outline: none;
-  cursor: pointer;
-}
+.grimoire-spine-medallion.top { top: 4px; }
+.grimoire-spine-medallion.bot { bottom: 5px; }
 
 /* ── SYMMETRICAL TWO-PAGE PARCHMENT SPREAD ── */
 
@@ -298,18 +212,17 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 22px 1fr;
-  border-radius: 6px;
+  grid-template-columns: 1fr 20px 1fr;
+  border-radius: 5px;
   overflow: hidden;
-  padding: 0 7px 6px;
-  background:
-    repeating-linear-gradient(
-      90deg,
-      #c9b58e 0px,
-      #c9b58e 1px,
-      #9a825c 1px,
-      #9a825c 2px
-    );
+  padding: 0 8px 7px;
+  background: repeating-linear-gradient(
+    90deg,
+    #c9b58e 0px,
+    #c9b58e 1px,
+    #9a825c 1px,
+    #9a825c 2px
+  );
   box-shadow:
     0 8px 24px rgba(0, 0, 0, 0.62),
     inset 0 0 0 1px rgba(92, 62, 30, 0.55);
@@ -319,7 +232,7 @@
 .grimoire-flip-leaf {
   position: absolute;
   top: 0;
-  bottom: 6px;
+  bottom: 7px;
   left: 50%;
   width: calc(50% - 14px);
   pointer-events: none;
@@ -331,70 +244,41 @@
   backface-visibility: hidden;
 }
 
-.grimoire-flip-leaf.is-next {
-  animation: grimoire-leaf-flip-next 0.42s cubic-bezier(0.28, 0.84, 0.36, 1) forwards;
-}
-
-.grimoire-flip-leaf.is-prev {
-  animation: grimoire-leaf-flip-prev 0.42s cubic-bezier(0.28, 0.84, 0.36, 1) forwards;
-}
+.grimoire-flip-leaf.is-next { animation: grimoire-leaf-flip-next 0.4s cubic-bezier(0.28, 0.84, 0.36, 1) forwards; }
+.grimoire-flip-leaf.is-prev { animation: grimoire-leaf-flip-prev 0.4s cubic-bezier(0.28, 0.84, 0.36, 1) forwards; }
 
 @keyframes grimoire-leaf-flip-next {
-  0% {
-    opacity: 0.96;
-    transform: rotateY(0deg);
-  }
-  50% {
-    opacity: 0.94;
-    transform: rotateY(-92deg);
-  }
-  100% {
-    opacity: 0;
-    transform: rotateY(-178deg);
-  }
+  0% { opacity: 0.96; transform: rotateY(0deg); }
+  50% { opacity: 0.94; transform: rotateY(-92deg); }
+  100% { opacity: 0; transform: rotateY(-178deg); }
 }
 
 @keyframes grimoire-leaf-flip-prev {
-  0% {
-    opacity: 0.96;
-    transform: rotateY(-178deg);
-  }
-  50% {
-    opacity: 0.94;
-    transform: rotateY(-88deg);
-  }
-  100% {
-    opacity: 0;
-    transform: rotateY(0deg);
-  }
+  0% { opacity: 0.96; transform: rotateY(-178deg); }
+  50% { opacity: 0.94; transform: rotateY(-88deg); }
+  100% { opacity: 0; transform: rotateY(0deg); }
 }
 
 .grimoire-parchment-page {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 10px 14px 9px;
-  color: #3f2b17;
+  padding: 14px 16px;
   background:
-    radial-gradient(circle at 20% 18%, rgba(255, 250, 236, 0.42), transparent 55%),
-    radial-gradient(circle at 82% 84%, rgba(138, 100, 54, 0.16), transparent 50%),
+    radial-gradient(circle at 22% 20%, rgba(255, 250, 236, 0.42), transparent 55%),
+    radial-gradient(circle at 80% 82%, rgba(138, 100, 54, 0.16), transparent 50%),
     linear-gradient(180deg, #e7d9ba 0%, #dccaa4 52%, #d3be95 100%);
 }
 
 .grimoire-parchment-page.is-left-page {
-  box-shadow:
-    inset -18px 0 24px rgba(68, 44, 18, 0.22),
-    inset 4px 0 0 #cbb489;
+  box-shadow: inset -22px 0 28px rgba(68, 44, 18, 0.28), inset 4px 0 0 #cbb489;
 }
 
 .grimoire-parchment-page.is-right-page {
-  box-shadow:
-    inset 18px 0 24px rgba(68, 44, 18, 0.22),
-    inset -4px 0 0 #cbb489;
+  box-shadow: inset 22px 0 28px rgba(68, 44, 18, 0.28), inset -4px 0 0 #cbb489;
 }
 
 .grimoire-book-spine-gutter {
-  position: relative;
   background: linear-gradient(
     90deg,
     #8f7248 0%,
@@ -403,324 +287,152 @@
     #3d2614 62%,
     #8f7248 100%
   );
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-around;
-  padding: 28px 0;
-}
-
-.grimoire-spine-stitch {
-  width: 12px;
-  height: 3px;
-  border-radius: 2px;
-  background: #b8944f;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
-}
-
-.grimoire-page-running-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 5px;
-  margin-bottom: 8px;
-  border-bottom: 1px solid rgba(102, 70, 34, 0.32);
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  color: #6b4c28;
 }
 
 .grimoire-page-slots-grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
-/* ── INDIVIDUAL ALBUM CARD SLOTS (HAND-DRAWN BORDER + PARCHMENT INTERIOR) ── */
-
 .grimoire-album-slot {
   position: relative;
   border-radius: 6px;
-  padding: 9px 9px 8px;
-  background: linear-gradient(180deg, rgba(214, 194, 154, 0.55) 0%, rgba(196, 174, 132, 0.65) 100%);
-  box-shadow: inset 0 1px 5px rgba(74, 48, 20, 0.18);
   display: flex;
   flex-direction: column;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.grimoire-album-slot.is-empty-slot {
+  background: linear-gradient(180deg, rgba(214, 194, 154, 0.48) 0%, rgba(196, 174, 132, 0.58) 100%);
+  box-shadow: inset 0 1px 5px rgba(74, 48, 20, 0.16);
 }
 
 .grimoire-album-slot.has-card:hover {
   transform: translateY(-2px);
-  box-shadow:
-    inset 0 1px 5px rgba(74, 48, 20, 0.18),
-    0 5px 12px rgba(56, 36, 14, 0.24);
   z-index: 2;
 }
 
 .grimoire-album-slot.is-selected {
-  box-shadow:
-    0 0 0 2px #9a6b25,
-    0 4px 12px rgba(74, 48, 20, 0.28);
+  box-shadow: 0 0 0 2px #d97706, 0 4px 12px rgba(74, 48, 20, 0.35);
 }
 
 .grimoire-slot-ink-svg {
   position: absolute;
-  inset: 2px;
-  width: calc(100% - 4px);
-  height: calc(100% - 4px);
-  pointer-events: none;
-  z-index: 1;
-}
-
-.grimoire-empty-slot-interior {
-  position: relative;
-  z-index: 2;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  text-align: center;
-  padding: 8px;
-  color: #7c5c36;
-  user-select: none;
-}
-
-.grimoire-slot-number {
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  color: rgba(98, 68, 34, 0.78);
-}
-
-.grimoire-empty-emblem {
-  font-size: 18px;
-  line-height: 1;
-  color: rgba(112, 80, 42, 0.48);
-}
-
-.grimoire-empty-caption {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  color: rgba(96, 66, 32, 0.72);
-}
-
-.grimoire-empty-subcaption {
-  font-size: 8.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: rgba(118, 84, 46, 0.62);
-}
-
-.grimoire-slot-number-tag {
-  position: absolute;
-  bottom: 2px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 3;
-  font-size: 7.5px;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  color: rgba(92, 62, 30, 0.72);
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
 
-.grimoire-slot-card-mount {
-  position: relative;
-  z-index: 2;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
+/* ── FLOATING FOOTER BELOW THE BOOK ── */
 
-.grimoire-page-footer {
+.grimoire-floating-footer {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-top: 6px;
-  margin-top: 6px;
-  border-top: 1px solid rgba(102, 70, 34, 0.26);
+  padding: 0 34px;
 }
 
-.grimoire-folio-num {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #6b4c28;
-}
-
-.grimoire-turn-btn {
-  padding: 3px 10px;
-  border-radius: 4px;
-  border: 1px solid rgba(104, 72, 38, 0.55);
-  background: rgba(244, 233, 208, 0.72);
-  color: #462e14;
-  font-size: 10.5px;
-  font-weight: 800;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease;
-}
-
-.grimoire-turn-btn:hover:not(:disabled) {
-  background: #f5ebd4;
-  border-color: #7c5222;
-}
-
-.grimoire-turn-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-/* ── BOOK BOTTOM BAR ── */
-
-.grimoire-book-bottombar {
+.grimoire-page-indicator {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 8px;
-  margin-top: 6px;
-}
-
-.full-grimoire-keyhints {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 10px;
-  color: #cbbba0;
-}
-
-.full-grimoire-keycap {
-  display: inline-block;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: rgba(18, 11, 7, 0.85);
-  border: 1px solid rgba(197, 160, 89, 0.42);
-  color: #eab338;
+  gap: 12px;
+  font-size: 11.5px;
   font-weight: 700;
-  font-size: 9.5px;
+  color: #e7decb;
 }
 
-.grimoire-book-action-group {
-  display: flex;
+.grimoire-page-dots {
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
 }
 
-.grimoire-return-btn {
-  padding: 4px 11px;
-  border-radius: 5px;
-  border: 1px solid rgba(197, 160, 89, 0.58);
-  background: rgba(36, 23, 15, 0.92);
-  color: #f5efe2;
-  font-size: 10.5px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.grimoire-return-btn:hover {
-  border-color: #eab338;
-  background: rgba(54, 35, 22, 0.96);
-}
-
-.grimoire-dismiss-btn {
-  padding: 4px 10px;
-  border-radius: 5px;
-  border: 1px solid rgba(168, 128, 76, 0.38);
-  background: rgba(20, 13, 9, 0.85);
-  color: #cbbba0;
-  font-size: 10.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.grimoire-dismiss-btn:hover {
-  border-color: #ef4444;
-  color: #fecaca;
-}
-
-.full-grimoire-quickcast {
-  position: absolute;
-  bottom: 6px;
-  right: 6px;
-  width: 22px;
-  height: 22px;
+.grimoire-page-dot {
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
-  border: 1px solid rgba(250, 204, 21, 0.72);
-  background: rgba(20, 22, 31, 0.92);
-  color: #fde047;
-  font-size: 9px;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border: 1px solid rgba(234, 179, 56, 0.6);
+  background: rgba(24, 18, 12, 0.8);
+  padding: 0;
   cursor: pointer;
-  opacity: 0;
-  transform: scale(0.82);
-  transition: opacity 0.14s ease, transform 0.14s ease, background 0.14s ease;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
-  z-index: 4;
 }
 
-.grimoire-album-slot:hover .full-grimoire-quickcast,
-.grimoire-album-slot.is-selected .full-grimoire-quickcast {
-  opacity: 1;
-  transform: scale(1);
-}
-
-.full-grimoire-quickcast:hover {
+.grimoire-page-dot.is-active {
   background: #eab338;
-  color: #141210;
-  transform: scale(1.1);
+  box-shadow: 0 0 8px rgba(234, 179, 56, 0.65);
 }
 
-/* ── SELECTED CARD INSPECTOR FOLIO ── */
-
-.full-grimoire-inspector {
-  width: 266px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: linear-gradient(180deg, #1d1613 0%, #131116 100%);
-  border: 2px solid #8c6d3f;
-  border-radius: 9px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.75);
-  overflow: hidden;
-  padding: 10px 10px 0;
-}
-
-.full-grimoire-inspector-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px 4px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(150, 124, 75, 0.35) transparent;
-}
-
-.full-grimoire-stat-row {
+.grimoire-bottom-controls {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-  color: #c7c1b6;
+  gap: 10px;
 }
 
-.full-grimoire-stat-label {
+.grimoire-hint-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  background: transparent;
+  border: none;
+  color: #e7decb;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.grimoire-hint-btn:hover {
+  color: #fde68a;
+}
+
+.grimoire-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(20, 14, 10, 0.9);
+  border: 1px solid rgba(197, 160, 89, 0.55);
+  color: #f3cf7a;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* ── ON-DEMAND DETAILS DRAWER ── */
+
+.grimoire-details-drawer {
+  position: absolute;
+  right: 48px;
+  top: 10px;
+  bottom: 10px;
+  width: 256px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(28, 20, 16, 0.97) 0%, rgba(16, 14, 18, 0.98) 100%);
+  border: 1.5px solid #c5a059;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.85);
+  overflow-y: auto;
+}
+
+.grimoire-details-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(197, 160, 89, 0.45);
+  background: #1b1512;
+  color: #f5efe2;
+  cursor: pointer;
 }
 
 .full-grimoire-quickslots {
@@ -738,23 +450,12 @@
   font-size: 10px;
   font-weight: 700;
   cursor: pointer;
-  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
-}
-
-.full-grimoire-quickslot-pill:hover:not(:disabled) {
-  border-color: #eab338;
-  color: #fde68a;
 }
 
 .full-grimoire-quickslot-pill.is-equipped {
   border-color: #eab338;
   background: rgba(234, 179, 56, 0.22);
   color: #fde047;
-}
-
-.full-grimoire-quickslot-pill:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 .full-grimoire-primary-btn {
@@ -767,16 +468,6 @@
   font-size: 12px;
   font-weight: 800;
   cursor: pointer;
-  transition: filter 0.12s ease;
-}
-
-.full-grimoire-primary-btn:hover:not(:disabled) {
-  filter: brightness(1.06);
-}
-
-.full-grimoire-primary-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .full-grimoire-secondary-btn {
@@ -791,16 +482,6 @@
   cursor: pointer;
 }
 
-.full-grimoire-secondary-btn:hover:not(:disabled) {
-  border-color: #eab338;
-  background: #2a221f;
-}
-
-.full-grimoire-secondary-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 /* ── HOLD-TAB RADIAL SPELL WHEEL ── */
 .radial-wheel-backdrop {
   position: fixed;
@@ -811,18 +492,6 @@
   justify-content: center;
   background: radial-gradient(circle at center, rgba(10, 12, 20, 0.52) 0%, rgba(5, 6, 12, 0.72) 100%);
   backdrop-filter: blur(4px);
-  animation: radial-wheel-pop 0.16s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes radial-wheel-pop {
-  0% {
-    opacity: 0;
-    transform: scale(0.88);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
 }
 
 .radial-wheel-container {
@@ -842,9 +511,7 @@
   border-radius: 999px;
   background: radial-gradient(circle at 50% 35%, rgba(28, 30, 44, 0.96), rgba(11, 12, 18, 0.98));
   border: 2px solid rgba(234, 179, 56, 0.65);
-  box-shadow:
-    0 0 32px rgba(234, 179, 56, 0.25),
-    inset 0 0 18px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 0 32px rgba(234, 179, 56, 0.25), inset 0 0 18px rgba(0, 0, 0, 0.65);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -871,41 +538,17 @@
   gap: 3px;
   padding: 4px;
   cursor: pointer;
-  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
 }
 
 .radial-wheel-node.is-highlighted {
   transform: scale(1.16);
   border-color: #fde047;
   background: rgba(30, 26, 46, 0.98);
-  box-shadow:
-    0 0 22px rgba(250, 204, 21, 0.45),
-    0 8px 20px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.45), 0 8px 20px rgba(0, 0, 0, 0.7);
   z-index: 3;
 }
 
 .radial-wheel-node.is-disabled {
   opacity: 0.45;
   filter: grayscale(0.5);
-}
-
-@media (max-width: 860px) {
-  .grimoire-album-stage {
-    flex-direction: column;
-    height: calc(100vh - 24px);
-    overflow-y: auto;
-  }
-
-  .full-grimoire-inspector {
-    width: 100%;
-  }
-
-  .grimoire-parchment-spread {
-    grid-template-columns: 1fr;
-  }
-
-  .grimoire-book-spine-gutter {
-    display: none;
-  }
 }

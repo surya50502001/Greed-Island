@@ -2233,8 +2233,8 @@ export function Player({
     }
   }, [scene, appearanceConfig]);
 
-  // Hide base character torso/hoodie mesh while Cid Shadow Sovereign costume is worn
-  // so underlying red sleeves/torso never clip through the longcoat (keeping Face & Hair visible inside hood)
+  // Hide base character torso/hoodie & hair meshes while Cid Shadow Sovereign costume is worn
+  // so underlying red sleeves/torso and back-of-head hair never clip through the longcoat or hood
   useEffect(() => {
     let hasSeparateFace = false;
     scene.traverse((obj) => {
@@ -2244,7 +2244,7 @@ export function Player({
     });
     if (!hasSeparateFace) return;
     scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && /^Body/i.test(obj.name)) {
+      if ((obj as THREE.Mesh).isMesh && /^(Body|Hair)/i.test(obj.name)) {
         obj.visible = !isShadowSovereign;
       }
     });
