@@ -63,10 +63,14 @@ function splitGeometryByXSign(geo: THREE.BufferGeometry): {
   };
 }
 
-function tuneCidMaterial(raw: THREE.Material, clonedMats: THREE.Material[]): THREE.Material {
+function tuneCidMaterial(
+  raw: THREE.Material,
+  clonedMats: THREE.Material[],
+  singleSided = false
+): THREE.Material {
   const mat = raw.clone();
   clonedMats.push(mat);
-  mat.side = THREE.DoubleSide;
+  mat.side = singleSided ? THREE.FrontSide : THREE.DoubleSide;
   if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
     const std = mat as THREE.MeshStandardMaterial;
     std.envMapIntensity = 0.85;
@@ -93,7 +97,7 @@ function buildShadowHandsSubset(
 
   const allowedBones = new Set<number>();
   skel.bones.forEach((b, idx) => {
-    if (/(Hand|Thumb|Index|Middle|Ring|Little|Finger|Neck)/i.test(b.name)) {
+    if (/(Hand|Thumb|Index|Middle|Ring|Little|Finger)/i.test(b.name)) {
       allowedBones.add(idx);
     }
   });
@@ -357,6 +361,8 @@ export function buildCidCostumeAttachments(
     | 'armR'
     | 'forearmL'
     | 'forearmR'
+    | 'thighL'
+    | 'thighR'
     | 'legL'
     | 'legR';
 
@@ -435,16 +441,15 @@ export function buildCidCostumeAttachments(
           } else if (v.y >= spineY) {
             const t = THREE.MathUtils.clamp((v.y - spineY) / Math.max(0.02, chestY - spineY), 0, 1);
             setW(i, idxChest, t, idxSpine, 1 - t);
-          } else if (v.y >= hipsY - 0.06) {
-            const t = THREE.MathUtils.clamp((v.y - (hipsY - 0.06)) / Math.max(0.02, spineY - (hipsY - 0.06)), 0, 1);
+          } else if (v.y >= hipsY - 0.05) {
+            const t = THREE.MathUtils.clamp((v.y - (hipsY - 0.05)) / Math.max(0.02, spineY - (hipsY - 0.05)), 0, 1);
             setW(i, idxSpine, t, idxHips, 1 - t);
           } else {
-            // Coat lower skirt follows hips predominantly with gentle leg drape blend
-            const drop = THREE.MathUtils.clamp((hipsY - 0.06 - v.y) / 0.65, 0, 1);
-            const legW = 0.42 * drop;
-            // In VRM0 (-Z), Character Left is -X and Right is +X; in +Z models Left is +X
+            // Swept open-front coattails follow hips predominantly with gentle leg drape
+            const drop = THREE.MathUtils.clamp((hipsY - 0.05 - v.y) / 0.72, 0, 1);
+            const legW = 0.24 * drop;
             const isLeftSide = isVrm0 ? v.x < 0 : v.x >= 0;
-            const nearCenter = 1 - THREE.MathUtils.clamp(Math.abs(v.x) / 0.12, 0, 1);
+            const nearCenter = 1 - THREE.MathUtils.clamp(Math.abs(v.x) / 0.14, 0, 1);
             const sideLeg = isLeftSide ? idxUpperLegL : idxUpperLegR;
             const oppLeg = isLeftSide ? idxUpperLegR : idxUpperLegL;
             setW(
@@ -495,11 +500,23 @@ export function buildCidCostumeAttachments(
           }
           break;
         }
+        case 'thighL': {
+          const hipBlend = THREE.MathUtils.clamp((v.y - (hipsY - 0.1)) / 0.1, 0, 1);
+          const kneeBlend = THREE.MathUtils.clamp((0.56 - v.y) / 0.08, 0, 1);
+          setW(i, idxUpperLegL, Math.max(0.1, 1 - hipBlend * 0.5 - kneeBlend * 0.45), idxHips, hipBlend * 0.5, idxLowerLegL, kneeBlend * 0.45);
+          break;
+        }
+        case 'thighR': {
+          const hipBlend = THREE.MathUtils.clamp((v.y - (hipsY - 0.1)) / 0.1, 0, 1);
+          const kneeBlend = THREE.MathUtils.clamp((0.56 - v.y) / 0.08, 0, 1);
+          setW(i, idxUpperLegR, Math.max(0.1, 1 - hipBlend * 0.5 - kneeBlend * 0.45), idxHips, hipBlend * 0.5, idxLowerLegR, kneeBlend * 0.45);
+          break;
+        }
         case 'legL':
-          setW(i, idxLowerLegL, v.y > 0.14 ? 0.9 : 0.65, idxFootL, v.y > 0.14 ? 0.1 : 0.35);
+          setW(i, idxLowerLegL, v.y > 0.14 ? 0.92 : 0.45, idxFootL, v.y > 0.14 ? 0.08 : 0.55);
           break;
         case 'legR':
-          setW(i, idxLowerLegR, v.y > 0.14 ? 0.9 : 0.65, idxFootR, v.y > 0.14 ? 0.1 : 0.35);
+          setW(i, idxLowerLegR, v.y > 0.14 ? 0.92 : 0.45, idxFootR, v.y > 0.14 ? 0.08 : 0.55);
           break;
       }
     }
@@ -511,14 +528,15 @@ export function buildCidCostumeAttachments(
   const addSkinnedGarment = (
     geo: THREE.BufferGeometry,
     rawMat: THREE.Material | THREE.Material[],
-    rule: WeightRule
+    rule: WeightRule,
+    singleSided = false
   ) => {
     applySkinWeights(geo, rule);
     geometriesToDispose.push(geo);
 
     const mat = Array.isArray(rawMat)
-      ? rawMat.map((m) => tuneCidMaterial(m, materialsToDispose))
-      : tuneCidMaterial(rawMat, materialsToDispose);
+      ? rawMat.map((m) => tuneCidMaterial(m, materialsToDispose, singleSided))
+      : tuneCidMaterial(rawMat, materialsToDispose, singleSided);
 
     const skinned = new THREE.SkinnedMesh(geo, mat);
     skinned.castShadow = true;
@@ -527,6 +545,12 @@ export function buildCidCostumeAttachments(
     skinned.bind(targetSkeleton, targetSkinned.bindMatrix.clone());
     group.add(skinned);
   };
+
+  // Detect whether cid_shadow_costume.glb is natively authored in hunter.glb's VRM0 T-pose (1.60m, no Wolf3D Hips)
+  const isNativeHunterFit = !cidScene.getObjectByName('Hips');
+  const nativeScale = isNativeHunterFit ? THREE.MathUtils.clamp(tgtSpan / (1.393 - 0.904), 0.8, 1.25) : 1.0;
+  const nativeYOffset = isNativeHunterFit ? tgtHipsPos.y - 0.904 * nativeScale : 0;
+  const nonVrmFlip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), isVrm0 ? 0 : Math.PI);
 
   cidScene.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
@@ -537,6 +561,61 @@ export function buildCidCostumeAttachments(
     const localBaked = mesh.geometry.clone();
     const toCidRoot = new THREE.Matrix4().multiplyMatrices(cidSceneInv, mesh.matrixWorld);
     localBaked.applyMatrix4(toCidRoot);
+
+    const isTwoShellPart = /Cid_(Sim_Longcoat|Sim_Hood|Sculpted_Collar)(_Inner)?$/i.test(mesh.name);
+
+    if (isNativeHunterFit) {
+      if (!isVrm0) localBaked.applyQuaternion(nonVrmFlip);
+      if (Math.abs(nativeScale - 1.0) > 0.005) {
+        localBaked.scale(nativeScale, nativeScale, nativeScale);
+      }
+      if (Math.abs(nativeYOffset) > 0.001) {
+        localBaked.translate(0, nativeYOffset, 0);
+      }
+
+      if (/Cid_Sim_Hood(_Inner)?$/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'hood', isTwoShellPart);
+        return;
+      }
+      if (/Cid_(Sculpted_Collar(_Inner)?|Collar_GoldBorder|Collar_Bead|Collar_Tassel|Throat_Diamond|Lapel_GoldTab)/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'collar', isTwoShellPart);
+        return;
+      }
+      if (/Cid_Slime_Torso/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'torso', false);
+        return;
+      }
+      if (/Cid_(Sim_Longcoat(_Inner)?|Waist_Sash|Waist_GoldStripe|Hip_XStrap)/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'longcoat', isTwoShellPart);
+        return;
+      }
+      if (/Cid_(Short_CoatSleeve_L|Slime_Arm_L|Purple_Gauntlet_L|Arm_GoldBand_L)/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'armL', false);
+        return;
+      }
+      if (/Cid_(Short_CoatSleeve_R|Slime_Arm_R|Purple_Gauntlet_R|Arm_GoldBand_R)/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'armR', false);
+        return;
+      }
+      if (/Cid_Slime_Leg_L/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'thighL', false);
+        return;
+      }
+      if (/Cid_Slime_Leg_R/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'thighR', false);
+        return;
+      }
+      if (/Cid_Boot_(Shin|Cuff|GoldStripe)_L/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'legL', false);
+        return;
+      }
+      if (/Cid_Boot_(Shin|Cuff|GoldStripe)_R/i.test(mesh.name)) {
+        addSkinnedGarment(localBaked, mesh.material, 'legR', false);
+        return;
+      }
+      localBaked.dispose();
+      return;
+    }
 
     if (/Cid_Boot_(PurpleCuffs|ShinGuards)/i.test(mesh.name)) {
       const { left, right } = splitGeometryByXSign(localBaked);

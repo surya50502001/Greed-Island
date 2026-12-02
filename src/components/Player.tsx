@@ -2233,8 +2233,8 @@ export function Player({
     }
   }, [scene, appearanceConfig]);
 
-  // Hide base character torso/hoodie & hair meshes while Cid Shadow Sovereign costume is worn
-  // so underlying red sleeves/torso and back-of-head hair never clip through the longcoat or hood
+  // Hide base character torso/hoodie (`Body`) while Cid Shadow Sovereign costume is worn,
+  // but KEEP anime `Hair` bangs visible & tinted Shadow raven-black so his face never looks bald inside the hood!
   useEffect(() => {
     let hasSeparateFace = false;
     scene.traverse((obj) => {
@@ -2243,11 +2243,31 @@ export function Player({
       }
     });
     if (!hasSeparateFace) return;
+    const savedHairColors: Array<{ mat: THREE.MeshStandardMaterial; color: THREE.Color }> = [];
     scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && /^(Body|Hair)/i.test(obj.name)) {
-        obj.visible = !isShadowSovereign;
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const meshObj = obj as THREE.Mesh;
+      if (/^Body/i.test(meshObj.name)) {
+        meshObj.visible = !isShadowSovereign;
+      } else if (/^Hair/i.test(meshObj.name)) {
+        meshObj.visible = true;
+        if (isShadowSovereign) {
+          const mats = Array.isArray(meshObj.material) ? meshObj.material : [meshObj.material];
+          for (const m of mats) {
+            if (m && (m as THREE.MeshStandardMaterial).color) {
+              const std = m as THREE.MeshStandardMaterial;
+              savedHairColors.push({ mat: std, color: std.color.clone() });
+              std.color.set('#14111f');
+            }
+          }
+        }
       }
     });
+    return () => {
+      for (const { mat, color } of savedHairColors) {
+        mat.color.copy(color);
+      }
+    };
   }, [scene, isShadowSovereign]);
 
   const isVrmModel = Boolean(scene.getObjectByName('J_Bip_C_Hips'));
