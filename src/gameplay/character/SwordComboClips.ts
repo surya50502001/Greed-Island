@@ -191,7 +191,33 @@ function solveArmFrame(
   lBone.getWorldQuaternion(lCurWorldQ).normalize();
 
   const qDelta2 = new THREE.Quaternion().setFromUnitVectors(d2Cur, d2Tgt);
-  const lTargetWorldQ = qDelta2.multiply(lCurWorldQ).normalize();
+  let lTargetWorldQ = qDelta2.multiply(lCurWorldQ).normalize();
+
+  // Distribute forearm pronation/supination twist along the forearm axis (`d2Tgt`) before solving
+  // wrist flexion, so the forearm + gauntlet rotate cleanly instead of twisting the wrist >100 deg.
+  if (bladeDirChar && bladeLocalDir) {
+    lBone.quaternion.copy(uTargetWorldQ.clone().invert().multiply(lTargetWorldQ).normalize());
+    hBone.quaternion.copy(hInfo.bindLocalQuat);
+    scene.updateMatrixWorld(true);
+    const hPreWorldQ = new THREE.Quaternion();
+    hBone.getWorldQuaternion(hPreWorldQ).normalize();
+    const preBladeWorld = bladeLocalDir.clone().applyQuaternion(hPreWorldQ).normalize();
+    const tgtBladeWorld = charVecToScene(bladeDirChar, isVrm0, _v4).normalize();
+
+    const curPerp = preBladeWorld.clone().addScaledVector(d2Tgt, -preBladeWorld.dot(d2Tgt));
+    const tgtPerp = tgtBladeWorld.clone().addScaledVector(d2Tgt, -tgtBladeWorld.dot(d2Tgt));
+    if (curPerp.lengthSq() > 0.04 && tgtPerp.lengthSq() > 0.04) {
+      curPerp.normalize();
+      tgtPerp.normalize();
+      const cosRoll = THREE.MathUtils.clamp(curPerp.dot(tgtPerp), -1, 1);
+      const sinRoll = _v1.crossVectors(curPerp, tgtPerp).dot(d2Tgt);
+      const rawRoll = Math.atan2(sinRoll, cosRoll);
+      const forearmRoll = THREE.MathUtils.clamp(rawRoll * 0.68, -1.55, 1.55);
+      const qRoll = new THREE.Quaternion().setFromAxisAngle(d2Tgt, forearmRoll);
+      lTargetWorldQ = qRoll.multiply(lTargetWorldQ).normalize();
+    }
+  }
+
   const lLocalQ = uTargetWorldQ.clone().invert().multiply(lTargetWorldQ).normalize();
   lBone.quaternion.copy(lLocalQ);
   scene.updateMatrixWorld(true);
@@ -1109,67 +1135,67 @@ export function buildSwordComboClips(
 
   const atomicSignKeyframes: SwordPoseKeyframe[] = [
     { ...readyStance(0), time: 0 },
-    // 1. Raise blade high above head (0.00 -> 0.20s)
+    // 1. Raise blade cleanly in front-right above eye level (forearm forward-up, blade upright-outward)
     {
       time: 0.18,
       hipsOffsetY: -0.02,
-      wristTarget: [0.06, 1.56, 0.16],
-      elbowPole: [0.38, 1.24, -0.04],
-      bladeDir: [0.04, 0.94, 0.34],
-      leftWristTarget: [-0.28, 0.92, 0.16],
-      leftElbowPole: [-0.46, 0.92, -0.14],
-      pose: { ...signStanceBase, Torso: [-0.04, 0.04, 0], Head: [-0.14, 0, 0] },
+      wristTarget: [0.22, 1.36, 0.34],
+      elbowPole: [0.36, 1.12, 0.08],
+      bladeDir: [0.22, 0.86, -0.46],
+      leftWristTarget: [-0.28, 0.90, 0.14],
+      leftElbowPole: [-0.42, 0.96, -0.14],
+      pose: { ...signStanceBase, Torso: [-0.04, 0.04, 0], Head: [-0.12, 0, 0] },
     },
-    // 2. Carve full 360-degree glowing circle ABOVE his head (0.20 -> 0.75s)
+    // 2. Carve full 360-degree glowing circle ABOVE & IN FRONT of him with <35 deg wrist flexion
     {
       time: 0.33,
       hipsOffsetY: -0.02,
-      wristTarget: [-0.16, 1.60, 0.12],
-      elbowPole: [0.24, 1.28, 0.08],
-      bladeDir: [-0.56, 0.80, 0.21],
-      leftWristTarget: [-0.30, 0.92, 0.14],
-      leftElbowPole: [-0.46, 0.92, -0.14],
-      pose: { ...signStanceBase, Torso: [-0.05, 0.10, 0], Head: [-0.16, 0.06, 0] },
+      wristTarget: [-0.02, 1.38, 0.36],
+      elbowPole: [0.28, 1.14, 0.16],
+      bladeDir: [-0.74, 0.56, -0.37],
+      leftWristTarget: [-0.30, 0.90, 0.12],
+      leftElbowPole: [-0.42, 0.96, -0.14],
+      pose: { ...signStanceBase, Torso: [-0.05, 0.10, 0], Head: [-0.14, 0.06, 0] },
     },
     {
       time: 0.48,
       hipsOffsetY: -0.02,
-      wristTarget: [-0.02, 1.63, -0.02],
-      elbowPole: [0.34, 1.28, -0.10],
-      bladeDir: [0.02, 0.86, -0.51],
-      leftWristTarget: [-0.30, 0.90, 0.12],
-      leftElbowPole: [-0.46, 0.92, -0.14],
-      pose: { ...signStanceBase, Torso: [-0.06, 0.0, 0], Head: [-0.18, 0, 0] },
+      wristTarget: [0.10, 1.44, 0.24],
+      elbowPole: [0.34, 1.16, 0.04],
+      bladeDir: [0.06, 0.88, -0.47],
+      leftWristTarget: [-0.30, 0.88, 0.12],
+      leftElbowPole: [-0.42, 0.96, -0.14],
+      pose: { ...signStanceBase, Torso: [-0.06, 0.0, 0], Head: [-0.16, 0, 0] },
     },
     {
       time: 0.62,
       hipsOffsetY: -0.02,
-      wristTarget: [0.22, 1.60, 0.08],
-      elbowPole: [0.46, 1.26, -0.08],
-      bladeDir: [0.58, 0.79, 0.20],
-      leftWristTarget: [-0.30, 0.90, 0.14],
-      leftElbowPole: [-0.46, 0.92, -0.14],
-      pose: { ...signStanceBase, Torso: [-0.04, -0.10, 0], Head: [-0.16, -0.06, 0] },
+      wristTarget: [0.28, 1.36, 0.32],
+      elbowPole: [0.42, 1.12, 0.04],
+      bladeDir: [0.80, 0.44, -0.41],
+      leftWristTarget: [-0.30, 0.88, 0.12],
+      leftElbowPole: [-0.42, 0.96, -0.14],
+      pose: { ...signStanceBase, Torso: [-0.04, -0.10, 0], Head: [-0.14, -0.06, 0] },
     },
     {
       time: 0.75,
       hipsOffsetY: -0.02,
-      wristTarget: [0.08, 1.62, 0.20],
-      elbowPole: [0.38, 1.28, 0.02],
-      bladeDir: [0.10, 0.88, 0.46],
-      leftWristTarget: [-0.28, 0.94, 0.18],
-      leftElbowPole: [-0.44, 0.90, -0.12],
-      pose: { ...signStanceBase, Torso: [-0.04, 0.04, 0], Head: [-0.12, 0, 0] },
+      wristTarget: [0.22, 1.36, 0.34],
+      elbowPole: [0.38, 1.12, 0.08],
+      bladeDir: [0.20, 0.72, 0.66],
+      leftWristTarget: [-0.28, 0.92, 0.16],
+      leftElbowPole: [-0.42, 0.94, -0.12],
+      pose: { ...signStanceBase, Torso: [-0.04, 0.04, 0], Head: [-0.10, 0, 0] },
     },
-    // 3. Decisive diagonal slash DOWN towards his RIGHT side (+X) (0.75 -> 0.96s)
+    // 3. Decisive diagonal slash DOWN towards his RIGHT side (+X) with composed low sabre guard
     {
       time: 0.96,
       hipsOffsetY: -0.06,
-      wristTarget: [0.46, 0.78, 0.18],
-      elbowPole: [0.54, 0.98, -0.14],
-      bladeDir: [0.66, -0.65, 0.37],
-      leftWristTarget: [-0.34, 0.92, 0.14],
-      leftElbowPole: [-0.48, 0.90, -0.16],
+      wristTarget: [0.36, 0.86, 0.14],
+      elbowPole: [0.44, 1.04, -0.08],
+      bladeDir: [0.32, -0.22, 0.92],
+      leftWristTarget: [-0.30, 0.88, 0.12],
+      leftElbowPole: [-0.42, 0.96, -0.14],
       pose: {
         ...signStanceBase,
         Torso: [0.08, -0.22, 0],
@@ -1181,11 +1207,11 @@ export function buildSwordComboClips(
     {
       time: 1.90,
       hipsOffsetY: -0.06,
-      wristTarget: [0.44, 0.76, 0.16],
-      elbowPole: [0.52, 0.96, -0.14],
-      bladeDir: [0.64, -0.68, 0.35],
-      leftWristTarget: [-0.34, 0.92, 0.14],
-      leftElbowPole: [-0.48, 0.90, -0.16],
+      wristTarget: [0.36, 0.86, 0.14],
+      elbowPole: [0.44, 1.04, -0.08],
+      bladeDir: [0.32, -0.22, 0.92],
+      leftWristTarget: [-0.30, 0.88, 0.12],
+      leftElbowPole: [-0.42, 0.96, -0.14],
       pose: {
         ...signStanceBase,
         Torso: [0.08, -0.20, 0],
@@ -1202,22 +1228,22 @@ export function buildSwordComboClips(
     {
       time: 0.14,
       hipsOffsetY: -0.08,
-      wristTarget: [-0.14, 1.20, 0.30],
-      elbowPole: [0.18, 0.94, 0.12],
-      bladeDir: [-0.72, 0.42, 0.55],
-      leftWristTarget: [-0.36, 0.96, 0.10],
-      leftElbowPole: [-0.48, 0.90, -0.16],
+      wristTarget: [0.06, 1.18, 0.28],
+      elbowPole: [0.28, 1.04, -0.02],
+      bladeDir: [-0.82, 0.44, -0.36],
+      leftWristTarget: [-0.34, 0.94, 0.10],
+      leftElbowPole: [-0.44, 0.92, -0.16],
       pose: { ...signStanceBase, Torso: [0.08, -0.26, 0], Chest: [0.06, -0.22, 0] },
     },
     {
       time: 0.32,
       hipsOffsetY: -0.10,
       hipsOffsetZ: 0.14,
-      wristTarget: [0.54, 1.12, 0.34],
-      elbowPole: [0.46, 0.92, -0.18],
-      bladeDir: [0.88, 0.24, 0.41],
-      leftWristTarget: [-0.52, 1.04, -0.06],
-      leftElbowPole: [-0.54, 0.92, -0.24],
+      wristTarget: [0.52, 1.12, 0.14],
+      elbowPole: [0.42, 1.00, -0.16],
+      bladeDir: [0.22, 0.14, 0.96],
+      leftWristTarget: [-0.48, 1.00, -0.04],
+      leftElbowPole: [-0.50, 0.92, -0.22],
       pose: {
         ...signStanceBase,
         Torso: [-0.08, 0.30, 0],
@@ -1232,11 +1258,11 @@ export function buildSwordComboClips(
     {
       time: 1.45,
       hipsOffsetY: -0.08,
-      wristTarget: [0.46, 1.06, 0.34],
-      elbowPole: [0.44, 0.88, -0.16],
-      bladeDir: [0.76, 0.28, 0.58],
-      leftWristTarget: [-0.44, 0.96, -0.04],
-      leftElbowPole: [-0.48, 0.88, -0.20],
+      wristTarget: [0.50, 1.06, 0.08],
+      elbowPole: [0.38, 0.96, -0.16],
+      bladeDir: [0.22, 0.18, 0.96],
+      leftWristTarget: [-0.42, 0.94, -0.02],
+      leftElbowPole: [-0.46, 0.88, -0.20],
       pose: { ...signStanceBase, Torso: [-0.04, 0.16, 0], Head: [-0.06, -0.08, 0] },
     },
     { ...readyStance(0), time: 2.0 },
@@ -1244,8 +1270,8 @@ export function buildSwordComboClips(
   const atomicReleaseClip = buildIKSwordClip('AtomicRelease', 2.0, atomicReleaseKeyframes, scene, bindMap);
 
   // ── ATOMIC AIR HOVER POSE (Blood-Moon Poster Sovereign Levitation Pose while flying) ──
-  // Arms spread symmetrically ~40° downward-outward, thin slime sword extending straight
-  // along right arm diagonal, legs together vertically with pointed toes & tucked chin.
+  // Arms spread symmetrically ~38° downward-outward, thin slime sword extending cleanly
+  // forward-outward at natural wrist alignment, legs together vertically with pointed toes & tucked chin.
   const airHoverPoseBase: SwordPoseKeyframe['pose'] = {
     Hips: [-0.02, 0, 0],
     Torso: [-0.03, 0, 0],
@@ -1266,42 +1292,42 @@ export function buildSwordComboClips(
     {
       time: 0,
       hipsOffsetY: 0.04,
-      wristTarget: [0.32, 1.06, 0.14],
-      elbowPole: [0.26, 1.14, -0.16],
-      bladeDir: [0.68, -0.68, 0.26],
-      leftWristTarget: [-0.32, 1.06, 0.14],
-      leftElbowPole: [-0.26, 1.14, -0.16],
+      wristTarget: [0.40, 0.98, 0.06],
+      elbowPole: [0.30, 1.12, -0.12],
+      bladeDir: [0.12, -0.34, 0.93],
+      leftWristTarget: [-0.40, 0.98, 0.06],
+      leftElbowPole: [-0.30, 1.12, -0.12],
       pose: airHoverPoseBase,
     },
-    // Smooth weightless ascent into iconic Blood-Moon outstretched 40° silhouette
+    // Smooth weightless ascent into iconic Blood-Moon outstretched ~38° silhouette
     {
       time: 0.38,
       hipsOffsetY: 0.16,
-      wristTarget: [0.46, 0.94, 0.08],
-      elbowPole: [0.30, 1.12, -0.18],
-      bladeDir: [0.78, -0.61, 0.12],
-      leftWristTarget: [-0.46, 0.94, 0.08],
-      leftElbowPole: [-0.30, 1.12, -0.18],
+      wristTarget: [0.44, 0.94, 0.08],
+      elbowPole: [0.32, 1.12, -0.14],
+      bladeDir: [0.10, -0.30, 0.95],
+      leftWristTarget: [-0.44, 0.94, 0.08],
+      leftElbowPole: [-0.32, 1.12, -0.14],
       pose: airHoverPoseBase,
     },
     {
       time: 1.05,
       hipsOffsetY: 0.21,
-      wristTarget: [0.48, 0.93, 0.06],
-      elbowPole: [0.30, 1.12, -0.18],
-      bladeDir: [0.80, -0.59, 0.10],
-      leftWristTarget: [-0.48, 0.93, 0.06],
-      leftElbowPole: [-0.30, 1.12, -0.18],
+      wristTarget: [0.46, 0.93, 0.08],
+      elbowPole: [0.32, 1.12, -0.14],
+      bladeDir: [0.10, -0.28, 0.95],
+      leftWristTarget: [-0.46, 0.93, 0.08],
+      leftElbowPole: [-0.32, 1.12, -0.14],
       pose: { ...airHoverPoseBase, Head: [0.13, 0, 0] },
     },
     {
       time: 1.90,
       hipsOffsetY: 0.22,
-      wristTarget: [0.47, 0.92, 0.06],
-      elbowPole: [0.30, 1.12, -0.18],
-      bladeDir: [0.79, -0.60, 0.10],
-      leftWristTarget: [-0.47, 0.92, 0.06],
-      leftElbowPole: [-0.30, 1.12, -0.18],
+      wristTarget: [0.45, 0.92, 0.08],
+      elbowPole: [0.32, 1.12, -0.14],
+      bladeDir: [0.10, -0.28, 0.95],
+      leftWristTarget: [-0.45, 0.92, 0.08],
+      leftElbowPole: [-0.32, 1.12, -0.14],
       pose: { ...airHoverPoseBase, Head: [0.14, 0, 0] },
     },
   ];
@@ -1312,11 +1338,11 @@ export function buildSwordComboClips(
     {
       time: 0.22,
       hipsOffsetY: 0.26,
-      wristTarget: [0.54, 0.98, 0.02],
-      elbowPole: [0.32, 1.14, -0.20],
-      bladeDir: [0.84, -0.53, 0.08],
-      leftWristTarget: [-0.54, 0.98, 0.02],
-      leftElbowPole: [-0.32, 1.14, -0.20],
+      wristTarget: [0.50, 0.96, 0.08],
+      elbowPole: [0.34, 1.12, -0.14],
+      bladeDir: [0.14, -0.22, 0.96],
+      leftWristTarget: [-0.50, 0.96, 0.08],
+      leftElbowPole: [-0.34, 1.12, -0.14],
       pose: {
         ...airHoverPoseBase,
         Torso: [-0.08, 0, 0],
@@ -1327,21 +1353,21 @@ export function buildSwordComboClips(
     {
       time: 1.50,
       hipsOffsetY: 0.20,
-      wristTarget: [0.48, 0.94, 0.06],
-      elbowPole: [0.30, 1.12, -0.18],
-      bladeDir: [0.80, -0.59, 0.10],
-      leftWristTarget: [-0.48, 0.94, 0.06],
-      leftElbowPole: [-0.30, 1.12, -0.18],
+      wristTarget: [0.46, 0.94, 0.08],
+      elbowPole: [0.32, 1.12, -0.14],
+      bladeDir: [0.10, -0.28, 0.95],
+      leftWristTarget: [-0.46, 0.94, 0.08],
+      leftElbowPole: [-0.32, 1.12, -0.14],
       pose: airHoverPoseBase,
     },
     {
       time: 2.0,
       hipsOffsetY: 0.06,
-      wristTarget: [0.34, 1.02, 0.14],
-      elbowPole: [0.28, 1.10, -0.16],
-      bladeDir: [0.68, -0.68, 0.26],
-      leftWristTarget: [-0.34, 1.02, 0.14],
-      leftElbowPole: [-0.28, 1.10, -0.16],
+      wristTarget: [0.36, 1.00, 0.12],
+      elbowPole: [0.28, 1.10, -0.14],
+      bladeDir: [0.12, -0.34, 0.93],
+      leftWristTarget: [-0.36, 1.00, 0.12],
+      leftElbowPole: [-0.28, 1.10, -0.14],
       pose: airHoverPoseBase,
     },
   ];

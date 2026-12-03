@@ -315,7 +315,7 @@ describe('VRM animation & dual-arm IK verification', () => {
     );
   });
 
-  it('builds procedural AtomicSign and AtomicRelease IK clips on hunter.glb without NaNs', () => {
+  it('builds procedural AtomicSign, AtomicRelease, AtomicAirSign, AtomicAirRelease without broken wrists', () => {
     const cwd = getCwd();
     const hunterPath = path.resolve(cwd, 'public/models/hunter.glb');
     if (!fs.existsSync(hunterPath)) return;
@@ -325,12 +325,27 @@ describe('VRM animation & dual-arm IK verification', () => {
 
     const signClip = clips.find((c) => c.name === 'AtomicSign');
     const releaseClip = clips.find((c) => c.name === 'AtomicRelease');
+    const airSignClip = clips.find((c) => c.name === 'AtomicAirSign');
+    const airReleaseClip = clips.find((c) => c.name === 'AtomicAirRelease');
     expect(signClip).toBeDefined();
     expect(releaseClip).toBeDefined();
+    expect(airSignClip).toBeDefined();
+    expect(airReleaseClip).toBeDefined();
     expect(signClip!.duration).toBeCloseTo(1.9, 2);
     expect(releaseClip!.duration).toBeCloseTo(2.0, 2);
 
-    for (const clip of [signClip!, releaseClip!]) {
+    const elbowR = vrm.scene.getObjectByName('J_Bip_R_LowerArm')!;
+    const handR = vrm.scene.getObjectByName('J_Bip_R_Hand')!;
+    const mixer = new THREE.AnimationMixer(vrm.scene);
+
+    const checkSamples: Array<[THREE.AnimationClip, number[]]> = [
+      [signClip!, [0, 0.18, 0.48, 0.96, 1.85]],
+      [releaseClip!, [0.14, 0.32, 1.45]],
+      [airSignClip!, [0.05, 0.38, 1.05, 1.85]],
+      [airReleaseClip!, [0.22, 1.5]],
+    ];
+
+    for (const [clip, times] of checkSamples) {
       expect(clip.tracks.length).toBeGreaterThan(5);
       expect(clip.tracks.some((t) => t.name === 'J_Bip_R_UpperArm.quaternion')).toBe(true);
       expect(clip.tracks.some((t) => t.name === 'J_Bip_R_LowerArm.quaternion')).toBe(true);
@@ -340,6 +355,69 @@ describe('VRM animation & dual-arm IK verification', () => {
           expect(Number.isFinite(track.values[i])).toBe(true);
         }
       }
+
+      const action = mixer.clipAction(clip);
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
+      action.play();
+      for (const t of times) {
+        mixer.setTime(t);
+        vrm.scene.updateMatrixWorld(true);
+        const ePos = new THREE.Vector3();
+        const hPos = new THREE.Vector3();
+        const hQ = new THREE.Quaternion();
+        elbowR.getWorldPosition(ePos);
+        handR.getWorldPosition(hPos);
+        handR.getWorldQuaternion(hQ);
+        const foreDir = hPos.sub(ePos).normalize();
+        const fingerDir = new THREE.Vector3(1, 0, 0).applyQuaternion(hQ).normalize();
+        const wristBendDeg = THREE.MathUtils.radToDeg(foreDir.angleTo(fingerDir));
+        expect(wristBendDeg).toBeLessThan(50);
+      }
+      action.stop();
+    }
+  });
+
+  it('keeps arms relaxed below shoulders during all Gale Flight states even when mounted under rotated modelRef', () => {
+    const cwd = getCwd();
+    const hunterPath = path.resolve(cwd, 'public/models/hunter.glb');
+    if (!fs.existsSync(hunterPath)) return;
+
+    const vrm = parseGlbHierarchy(hunterPath);
+    const parentGroup = new THREE.Group();
+    parentGroup.rotation.y = Math.PI;
+    parentGroup.add(vrm.scene);
+    parentGroup.updateMatrixWorld(true);
+
+    const clips = buildAdventurerAnimationClips(vrm.scene);
+    const flightNames = ['FlightTakeoff', 'FlightHover', 'FlightForward', 'FlightAscend', 'FlightDescend', 'FlightLand'];
+    const mixer = new THREE.AnimationMixer(vrm.scene);
+
+    const shoulderL = vrm.scene.getObjectByName('J_Bip_L_UpperArm')!;
+    const handL = vrm.scene.getObjectByName('J_Bip_L_Hand')!;
+    const shoulderR = vrm.scene.getObjectByName('J_Bip_R_UpperArm')!;
+    const handR = vrm.scene.getObjectByName('J_Bip_R_Hand')!;
+
+    for (const name of flightNames) {
+      const clip = clips.find((c) => c.name === name);
+      expect(clip).toBeDefined();
+      const action = mixer.clipAction(clip!);
+      action.play();
+      for (const frac of [0.1, 0.5, 0.9]) {
+        mixer.setTime(clip!.duration * frac);
+        parentGroup.updateMatrixWorld(true);
+        const sL = new THREE.Vector3();
+        const hL = new THREE.Vector3();
+        const sR = new THREE.Vector3();
+        const hR = new THREE.Vector3();
+        shoulderL.getWorldPosition(sL);
+        handL.getWorldPosition(hL);
+        shoulderR.getWorldPosition(sR);
+        handR.getWorldPosition(hR);
+        expect(hL.y).toBeLessThan(sL.y - 0.25);
+        expect(hR.y).toBeLessThan(sR.y - 0.25);
+      }
+      action.stop();
     }
   });
 

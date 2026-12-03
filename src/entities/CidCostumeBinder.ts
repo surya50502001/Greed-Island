@@ -322,8 +322,10 @@ export function buildCidCostumeAttachments(
   const idxNeck = getBoneIdx('neck', idxUpperChest);
   const idxHead = getBoneIdx('head', idxNeck);
   const idxUpperArmL = getBoneIdx('leftUpperArm', idxUpperChest);
+  const idxShoulderL = getBoneIdx('leftShoulder', idxUpperChest);
   const idxLowerArmL = getBoneIdx('leftLowerArm', idxUpperArmL);
   const idxHandL = getBoneIdx('leftHand', idxLowerArmL);
+  const idxShoulderR = getBoneIdx('rightShoulder', idxUpperChest);
   const idxUpperArmR = getBoneIdx('rightUpperArm', idxUpperChest);
   const idxLowerArmR = getBoneIdx('rightLowerArm', idxUpperArmR);
   const idxHandR = getBoneIdx('rightHand', idxLowerArmR);
@@ -411,6 +413,63 @@ export function buildCidCostumeAttachments(
     const chestY = tgtChestPos.y;
     const uChestY = tgtUpperChestPos.y;
 
+    const weighCollarOrMantle = (i: number) => {
+      const ax = Math.abs(v.x);
+      if (ax <= 0.115) {
+        setW(i, idxUpperChest, 0.80, idxNeck, 0.20);
+        return;
+      }
+      const isLeft = isVrm0 ? v.x < 0 : v.x >= 0;
+      const idxClav = isLeft ? idxShoulderL : idxShoulderR;
+      const idxArm = isLeft ? idxUpperArmL : idxUpperArmR;
+      const sideBlend = THREE.MathUtils.clamp((ax - 0.115) / 0.14, 0, 1);
+      const outerTipBlend = THREE.MathUtils.clamp((ax - 0.20) / 0.18, 0, 1);
+      const wClav = 0.56 * sideBlend;
+      const wArm = 0.26 * outerTipBlend;
+      const wChest = Math.max(0.18, 1 - wClav - wArm);
+      setW(i, idxChest, wChest * 0.15, idxUpperChest, wChest * 0.85, idxClav, wClav, idxArm, wArm);
+    };
+
+    const weighArmSegment = (
+      i: number,
+      upperPos: THREE.Vector3,
+      dirUpper: THREE.Vector3,
+      uArmLen: number,
+      fArmLen: number,
+      idxClav: number,
+      idxUpperArm: number,
+      idxLowerArm: number,
+      idxHand: number
+    ) => {
+      const along = v.clone().sub(upperPos).dot(dirUpper);
+      const u = along / uArmLen;
+      if (u < 0.22) {
+        const t = THREE.MathUtils.clamp(u / 0.22, 0, 1);
+        setW(
+          i,
+          idxUpperArm,
+          0.45 + 0.55 * t,
+          idxClav,
+          0.40 * (1 - t),
+          idxUpperChest,
+          0.15 * (1 - t)
+        );
+      } else if (u < 0.84) {
+        setW(i, idxUpperArm, 1.0);
+      } else if (u < 1.16) {
+        const t = THREE.MathUtils.clamp((u - 0.84) / 0.32, 0, 1);
+        setW(i, idxLowerArm, t, idxUpperArm, 1 - t);
+      } else {
+        const wristStartU = 1.0 + Math.min(0.62, 0.55 * (fArmLen / uArmLen));
+        const wristFrac = THREE.MathUtils.clamp(
+          (u - wristStartU) / Math.max(0.15, (fArmLen / uArmLen) * 0.45),
+          0,
+          1
+        );
+        setW(i, idxLowerArm, 1 - 0.32 * wristFrac, idxHand, 0.32 * wristFrac);
+      }
+    };
+
     for (let i = 0; i < n; i++) {
       v.fromBufferAttribute(pos, i);
       switch (rule) {
@@ -418,7 +477,7 @@ export function buildCidCostumeAttachments(
           setW(i, idxHead, 0.92, idxNeck, 0.08);
           break;
         case 'collar':
-          setW(i, idxUpperChest, 0.78, idxNeck, 0.22);
+          weighCollarOrMantle(i);
           break;
         case 'torso': {
           if (v.y >= uChestY) {
@@ -437,7 +496,14 @@ export function buildCidCostumeAttachments(
         }
         case 'longcoat': {
           if (v.y >= uChestY) {
-            setW(i, idxUpperChest, 0.9, idxChest, 0.1);
+            const ax = Math.abs(v.x);
+            if (ax > 0.125) {
+              const isLeft = isVrm0 ? v.x < 0 : v.x >= 0;
+              const shBlend = THREE.MathUtils.clamp((ax - 0.125) / 0.06, 0, 1) * 0.22;
+              setW(i, idxUpperChest, 0.9 - shBlend, idxChest, 0.1, isLeft ? idxShoulderL : idxShoulderR, shBlend);
+            } else {
+              setW(i, idxUpperChest, 0.9, idxChest, 0.1);
+            }
           } else if (v.y >= chestY) {
             const t = THREE.MathUtils.clamp((v.y - chestY) / Math.max(0.02, uChestY - chestY), 0, 1);
             setW(i, idxUpperChest, t, idxChest, 1 - t);
@@ -448,9 +514,10 @@ export function buildCidCostumeAttachments(
             const t = THREE.MathUtils.clamp((v.y - (hipsY - 0.05)) / Math.max(0.02, spineY - (hipsY - 0.05)), 0, 1);
             setW(i, idxSpine, t, idxHips, 1 - t);
           } else {
-            // Swept open-front coattails follow hips predominantly with gentle leg drape
+            // Swept open-front coattails follow hips predominantly with gentle leg drape near thighs
             const drop = THREE.MathUtils.clamp((hipsY - 0.05 - v.y) / 0.72, 0, 1);
-            const legW = 0.24 * drop;
+            const outerWingAtten = 1 - THREE.MathUtils.clamp((Math.abs(v.x) - 0.30) / 0.34, 0, 1) * 0.65;
+            const legW = 0.22 * drop * outerWingAtten;
             const isLeftSide = isVrm0 ? v.x < 0 : v.x >= 0;
             const nearCenter = 1 - THREE.MathUtils.clamp(Math.abs(v.x) / 0.14, 0, 1);
             const sideLeg = isLeftSide ? idxUpperLegL : idxUpperLegR;
@@ -468,41 +535,13 @@ export function buildCidCostumeAttachments(
           break;
         }
         case 'armL':
-        case 'forearmL': {
-          const along = v.clone().sub(tgtUpperArmL).dot(dirUpperL);
-          const u = along / uArmLenL;
-          if (u < 0.22) {
-            const t = THREE.MathUtils.clamp(u / 0.22, 0, 1);
-            setW(i, idxUpperArmL, 0.55 + 0.45 * t, idxUpperChest, 0.45 * (1 - t));
-          } else if (u < 0.85) {
-            setW(i, idxUpperArmL, 1.0);
-          } else if (u < 1.15) {
-            const t = THREE.MathUtils.clamp((u - 0.85) / 0.3, 0, 1);
-            setW(i, idxLowerArmL, t, idxUpperArmL, 1 - t);
-          } else {
-            const f = THREE.MathUtils.clamp((along - uArmLenL) / fArmLenL, 0, 1);
-            setW(i, idxLowerArmL, 1 - 0.25 * f, idxHandL, 0.25 * f);
-          }
+        case 'forearmL':
+          weighArmSegment(i, tgtUpperArmL, dirUpperL, uArmLenL, fArmLenL, idxShoulderL, idxUpperArmL, idxLowerArmL, idxHandL);
           break;
-        }
         case 'armR':
-        case 'forearmR': {
-          const along = v.clone().sub(tgtUpperArmR).dot(dirUpperR);
-          const u = along / uArmLenR;
-          if (u < 0.22) {
-            const t = THREE.MathUtils.clamp(u / 0.22, 0, 1);
-            setW(i, idxUpperArmR, 0.55 + 0.45 * t, idxUpperChest, 0.45 * (1 - t));
-          } else if (u < 0.85) {
-            setW(i, idxUpperArmR, 1.0);
-          } else if (u < 1.15) {
-            const t = THREE.MathUtils.clamp((u - 0.85) / 0.3, 0, 1);
-            setW(i, idxLowerArmR, t, idxUpperArmR, 1 - t);
-          } else {
-            const f = THREE.MathUtils.clamp((along - uArmLenR) / fArmLenR, 0, 1);
-            setW(i, idxLowerArmR, 1 - 0.25 * f, idxHandR, 0.25 * f);
-          }
+        case 'forearmR':
+          weighArmSegment(i, tgtUpperArmR, dirUpperR, uArmLenR, fArmLenR, idxShoulderR, idxUpperArmR, idxLowerArmR, idxHandR);
           break;
-        }
         case 'thighL': {
           const hipBlend = THREE.MathUtils.clamp((v.y - (hipsY - 0.1)) / 0.1, 0, 1);
           const kneeBlend = THREE.MathUtils.clamp((0.56 - v.y) / 0.08, 0, 1);

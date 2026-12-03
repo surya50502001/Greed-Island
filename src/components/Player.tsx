@@ -256,7 +256,6 @@ export function Player({
   const tiltGroupRef = useRef<THREE.Group>(null);
   const modelRef = useRef<THREE.Group>(null);
   const slashRibbonMeshRef = useRef<THREE.Mesh>(null);
-  const auraGroupRef = useRef<THREE.Group>(null);
   const weaponGroupRef = useRef<THREE.Group>(null);
 
   const { generatedClips, mixer, actions } = useMemo(() => {
@@ -1570,20 +1569,12 @@ export function Player({
             ? 'AtomicAirRelease'
             : 'AtomicRelease'
           : archerAnimState ?? step.state;
-
-    // Dramatic wide wing-cloak flare during mid-air I Am Atomic levitation pose
+    // Keep coat meshes at exact 1:1 skeleton-bound scale so SkinnedMesh geometry stays cleanly anchored
     if (cidCostume?.coatMeshes.length) {
-      const airAtomicPose =
-        isFlying &&
-        (activeAtomicPhase === 'transformation' ||
-          activeAtomicPhase === 'charging' ||
-          activeAtomicPhase === 'detonation');
-      const targetScaleX = airAtomicPose ? 1.72 : 1.0;
-      const targetScaleY = airAtomicPose ? 0.88 : 1.0;
-      const rate = Math.min(1, rawDt * 7.5);
       for (const cm of cidCostume.coatMeshes) {
-        cm.scale.x += (targetScaleX - cm.scale.x) * rate;
-        cm.scale.y += (targetScaleY - cm.scale.y) * rate;
+        if (cm.scale.x !== 1 || cm.scale.y !== 1 || cm.scale.z !== 1) {
+          cm.scale.set(1, 1, 1);
+        }
       }
     }
     const attackAnimDuration =
@@ -2342,16 +2333,6 @@ export function Player({
       }
     }
 
-    // Flight aura animation (hidden during Atomic sword-sign & detonation lock so Cid aura reads clean)
-    const t = clock.getElapsedTime();
-    if (auraGroupRef.current) {
-      auraGroupRef.current.visible = isFlying && !isCinematicLocked(atomicCinRef.current);
-      if (isFlying) {
-        auraGroupRef.current.rotation.y = t * 3.2;
-        auraGroupRef.current.rotation.z = Math.sin(t * 2) * 0.15;
-      }
-    }
-
     // ── CINEMATIC / NORMAL CAMERA (single exclusive camera owner) ──────────────
     const cin2 = atomicCinRef.current;
     const cinCam = cin2 ? cinematicCamera(cin2) : null;
@@ -2515,21 +2496,21 @@ export function Player({
     }
   }, [scene, appearanceConfig]);
 
-  // Hide base character torso/hoodie (`Body`) while Cid Shadow Sovereign costume is worn,
+  // Hide base character body/clothes (`Body` or `Wolf3D_Body`/`Wolf3D_Outfit_*`) while Cid Shadow Sovereign costume is worn,
   // but KEEP anime `Hair` bangs visible & tinted Shadow raven-black so his face never looks bald inside the hood!
   useEffect(() => {
-    let hasSeparateFace = false;
+    let hasFaceOrWolfHead = false;
     scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && /Face/i.test(obj.name)) {
-        hasSeparateFace = true;
+      if ((obj as THREE.Mesh).isMesh && /^(Face|Wolf3D_Head)$/i.test(obj.name)) {
+        hasFaceOrWolfHead = true;
       }
     });
-    if (!hasSeparateFace) return;
+    if (!hasFaceOrWolfHead) return;
     const savedHairColors: Array<{ mat: THREE.MeshStandardMaterial; color: THREE.Color }> = [];
     scene.traverse((obj) => {
       if (!(obj as THREE.Mesh).isMesh) return;
       const meshObj = obj as THREE.Mesh;
-      if (/^Body/i.test(meshObj.name)) {
+      if (/^(Body|Wolf3D_Body|Wolf3D_Outfit_)/i.test(meshObj.name)) {
         meshObj.visible = !isShadowSovereign;
       } else if (/^Hair/i.test(meshObj.name)) {
         meshObj.visible = true;
@@ -2590,18 +2571,6 @@ export function Player({
         frustumCulled={false}
         visible={false}
       />
-
-      {/* Flight Wind / Aura Effect (framed low around feet/lower coat so body & face stay clear) */}
-      <group ref={auraGroupRef} visible={false} position={[0, 0.35, 0]}>
-        <mesh rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[1.05, 0.032, 8, 32]} />
-          <meshBasicMaterial color="#38bdf8" transparent opacity={0.45} />
-        </mesh>
-        <mesh position={[0, 0.18, 0]} rotation={[Math.PI / 2.2, 0.25, 0]}>
-          <torusGeometry args={[1.22, 0.024, 8, 32]} />
-          <meshBasicMaterial color="#a5f3fc" transparent opacity={0.32} />
-        </mesh>
-      </group>
     </group>
 
       {/* Pure Procedural Cid Kagenou Sword-Sign Ribbon, Magic Seal & Blade-Tip Void Singularity */}
