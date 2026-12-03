@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { consumeMangaCameraPunch } from '../shaders/cleanSketchedNpr';
 import {
   ISLAND_WORLD_PHYSICS,
   WorldPhysicsProvider,
@@ -2311,6 +2312,11 @@ export function Player({
     const isDashingNow = step.state === 'Dodge' || step.flashStage === 1;
     const isAttackingNow = step.comboStep > 0 || step.flashStage > 1;
     const isAimingBowNow = ig.phase === 'drawing' || ig.phase === 'aiming';
+    const mangaPunch = consumeMangaCameraPunch();
+    if (mangaPunch > 0) {
+      shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.36 * mangaPunch);
+      fovImpulseRef.current = Math.max(fovImpulseRef.current, 7.5 * mangaPunch);
+    }
     fovImpulseRef.current *= Math.exp(-8.5 * rawDt);
     if (Math.abs(fovImpulseRef.current) < 0.05) fovImpulseRef.current = 0;
 

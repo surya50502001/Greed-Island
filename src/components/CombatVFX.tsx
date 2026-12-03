@@ -28,6 +28,11 @@ import {
 } from '../vfx/atomicEnvState';
 import { buildSculptedGreatarrowGroup } from '../vfx/IgrisBowChargeVFX';
 import {
+  attachInkOutline,
+  createSketchedCelMaterial,
+  triggerMangaImpactFrame,
+} from '../shaders/cleanSketchedNpr';
+import {
   createCrispMagicSealTexture,
   createDarkScorchCraterTexture,
 } from '../vfx/proceduralVfxTextures';
@@ -547,140 +552,79 @@ function createFlameSpiralMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Sukuna-style Furnace textured multi-octave turbulent firestorm & dark smoke vortex shader. */
-function createIgrisFurnaceMaterial(isInnerCore = false): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-    blending: isInnerCore ? THREE.AdditiveBlending : THREE.NormalBlending,
-    side: isInnerCore ? THREE.FrontSide : THREE.FrontSide,
-    uniforms: {
-      uTime: { value: 0 },
-      uProgress: { value: 0 },
-      uOpacity: { value: 0 },
-      uIsCore: { value: isInnerCore ? 1 : 0 },
-    },
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uProgress;
-      varying vec2 vUv;
-      varying vec3 vNormView;
-      varying vec3 vViewPos;
-      void main() {
-        vUv = uv;
-        vec3 p = position;
-        float angle = atan(p.z, p.x);
-        float flare = 1.0 + pow(vUv.y, 1.55) * 0.48;
-        p.xz *= flare;
-        float radialLen = max(0.001, length(p.xz));
-        vec2 radialDir = p.xz / radialLen;
-        // Organic billow & jagged rising flame silhouette ripples along column edges
-        float ripple =
-          sin(angle * 7.0 + vUv.y * 9.0 - uTime * 7.5) * 0.11 +
-          cos(angle * 13.0 - vUv.y * 14.0 + uTime * 11.0) * 0.055;
-        p.xz += radialDir * ripple * (0.25 + vUv.y * 0.85);
-        float twist = sin(vUv.y * 7.0 - uTime * 6.5) * 0.10 * vUv.y;
-        p.x += twist;
-        p.z += cos(vUv.y * 6.5 - uTime * 6.0) * 0.10 * vUv.y;
-        vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
-        vViewPos = -mvPos.xyz;
-        vNormView = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * mvPos;
+/**
+ * Builds a closed, volumetric, tapered 3D helical flame ribbon prism wrapping tightly
+ * around the vertical axis so `attachInkOutline` frames every edge & tip crisply.
+ */
+function createHelicalFlameRibbonPrismGeometry(
+  armPhase: number,
+  baseRadius: number,
+  topRadius: number,
+  height: number,
+  turns: number,
+  bladeHalfWidth: number,
+  bladeThickness = 0.24,
+  segments = 68
+): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const theta = armPhase + t * Math.PI * 2 * turns;
+    const r = THREE.MathUtils.lerp(baseRadius, topRadius, Math.pow(t, 0.85));
+    const y = t * height;
+
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    const cx = cos * r;
+    const cz = sin * r;
+
+    // Smooth taper to sharp root & razor tip
+    const taper = Math.max(0.025, Math.pow(Math.sin(t * Math.PI), 0.72));
+    const hw = bladeHalfWidth * taper;
+    const ht = Math.max(0.02, hw * bladeThickness);
+
+    // Local cross-section axes oriented diagonally along the helix wall (reads sharply from 360°)
+    const wx = cos * 0.52;
+    const wy = 0.85;
+    const wz = sin * 0.52;
+    const nx = cos * 0.85;
+    const ny = -0.52;
+    const nz = sin * 0.85;
+
+    // 5 vertices per ring (seam duplicate at v=0 & v=1 for clean UVs) -> closed 4-sided diamond prism
+    const ringPts: Array<[number, number, number, number]> = [
+      [cx + nx * ht, y + ny * ht, cz + nz * ht, 0.5], // outer front ridge (highlight spine)
+      [cx + wx * hw, y + wy * hw, cz + wz * hw, 0.0], // top blade edge
+      [cx - nx * ht, y - ny * ht, cz - nz * ht, 0.5], // inner back ridge
+      [cx - wx * hw, y - wy * hw, cz - wz * hw, 1.0], // bottom blade edge
+      [cx + nx * ht, y + ny * ht, cz + nz * ht, 0.5], // seam close
+    ];
+
+    for (const [px, py, pz, vCoord] of ringPts) {
+      positions.push(px, py, pz);
+      uvs.push(t, vCoord);
+    }
+
+    // Swapped CCW triangle winding ensures outward normals (FrontSide = cel flame, BackSide = ink hull)
+    if (i < segments) {
+      const a = i * 5;
+      const b = (i + 1) * 5;
+      for (let k = 0; k < 4; k++) {
+        indices.push(a + k, a + k + 1, b + k);
+        indices.push(a + k + 1, b + k + 1, b + k);
       }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uProgress;
-      uniform float uOpacity;
-      uniform float uIsCore;
-      varying vec2 vUv;
-      varying vec3 vNormView;
-      varying vec3 vViewPos;
+    }
+  }
 
-      float hash21(vec2 p) {
-        p = fract(p * vec2(127.1, 311.7));
-        p += dot(p, p + 34.5);
-        return fract(p.x * p.y);
-      }
-
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-          f.y
-        );
-      }
-
-      float fbm4(vec2 p) {
-        float sum = 0.0;
-        float amp = 0.5;
-        for (int i = 0; i < 4; i++) {
-          sum += amp * vnoise(p);
-          p = p * 2.07 + vec2(11.3, 17.7);
-          amp *= 0.5;
-        }
-        return sum;
-      }
-
-      void main() {
-        float yFade = smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.60, vUv.y);
-        // Periodic cylindrical wrap + diagonal spiral lift
-        float swirlU = vUv.x + vUv.y * 0.95;
-        vec2 baseUv = vec2(swirlU * 14.0, vUv.y * 8.0 - uTime * 3.8);
-
-        // 2-stage domain warp creates crisp billowing fire & smoke tendrils
-        float warpX = fbm4(baseUv + vec2(-uTime * 1.4, uTime * 0.9));
-        float warpY = fbm4(baseUv * 1.4 + vec2(5.2, -uTime * 2.4));
-        vec2 warped = vec2(swirlU * 18.0, vUv.y * 12.0 - uTime * 5.8) + vec2(warpX, warpY) * 2.6;
-
-        // Contrast-stretched FBM (full 0..1 dynamic range so gaps between flames carve cleanly!)
-        float rawBody = fbm4(warped);
-        float body = clamp((rawBody - 0.24) * 2.15, 0.0, 1.0);
-        float fineFlicker = clamp((fbm4(warped * 2.4 - vec2(0.0, uTime * 6.5)) - 0.25) * 2.1, 0.0, 1.0);
-        float tongueRibs = pow(0.5 + 0.5 * sin(swirlU * 56.548 + warpX * 6.2 - uTime * 5.2), 2.8);
-        float heat = body * 0.56 + fineFlicker * 0.22 + tongueRibs * 0.36;
-        // Thin out smoothly toward the upper crown into licking flame tips
-        heat -= smoothstep(0.45, 1.0, vUv.y) * 0.34;
-
-        vec3 col;
-        float alpha;
-        // Aggressive view-space silhouette fade eliminates all hard cone edges cleanly
-        float ndotv = abs(dot(normalize(vNormView), normalize(vViewPos)));
-        float edgeFeather = smoothstep(0.22, 0.76, ndotv);
-        if (uIsCore > 0.5) {
-          float coreMask = smoothstep(0.60, 0.94, heat);
-          if (coreMask < 0.02) discard;
-          vec3 cRed = vec3(0.72, 0.08, 0.015);
-          vec3 cOrange = vec3(0.98, 0.32, 0.03);
-          vec3 cGold = vec3(1.24, 0.76, 0.16);
-          col = mix(cRed, cOrange, coreMask);
-          col = mix(col, cGold, pow(coreMask, 2.0));
-          alpha = clamp(yFade * coreMask * edgeFeather * 0.56 * uOpacity, 0.0, 0.55);
-        } else {
-          // Bold dark volcanic smoke + sharp crimson/orange flames kept below whiteout bloom threshold
-          float edgeCut = smoothstep(0.42, 0.52, heat);
-          if (edgeCut < 0.02 || edgeFeather < 0.01) discard;
-
-          vec3 sootSmoke = vec3(0.045, 0.018, 0.018);
-          vec3 deepCrimson = vec3(0.68, 0.045, 0.012);
-          vec3 fireOrange = vec3(0.96, 0.28, 0.025);
-          vec3 hotGold = vec3(1.18, 0.68, 0.12);
-
-          col = mix(sootSmoke, deepCrimson, smoothstep(0.42, 0.62, heat));
-          col = mix(col, fireOrange, smoothstep(0.62, 0.80, heat));
-          col = mix(col, hotGold, pow(smoothstep(0.78, 0.96, heat), 1.6) * (1.0 - vUv.y * 0.3));
-
-          alpha = clamp(yFade * edgeCut * edgeFeather * 0.94 * uOpacity, 0.0, 0.94);
-        }
-        if (alpha < 0.015) discard;
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
-  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** Scorched crater + glowing magma fissure ground seal under Furnace detonation. */
@@ -741,54 +685,6 @@ function createIgrisCraterMaterial(scorchTex: THREE.Texture): THREE.ShaderMateri
         vec3 col = mix(ash, ember, clamp(magmaCrack * 1.1 + fireRing * 0.55, 0.0, 1.0));
         float alpha = clamp((scorchBody * 0.78 + tex.a * 0.35 + magmaCrack * 0.35 + fireRing * 0.25) * (1.0 - smoothstep(0.78, 1.0, r)) * uOpacity, 0.0, 0.88);
         if (alpha < 0.015) discard;
-        gl_FragColor = vec4(col, alpha);
-      }
-    `,
-  });
-}
-
-/** Expanding thermobaric Furnace hemisphere dome & crown flash shader. */
-function createIgrisDomeMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    toneMapped: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    uniforms: {
-      uTime: { value: 0 },
-      uOpacity: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      varying vec3 vNormView;
-      varying vec3 vViewPos;
-      void main() {
-        vUv = uv;
-        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vViewPos = -mv.xyz;
-        vNormView = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * mv;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform float uOpacity;
-      varying vec2 vUv;
-      varying vec3 vNormView;
-      varying vec3 vViewPos;
-
-      void main() {
-        vec3 N = normalize(vNormView);
-        vec3 V = normalize(vViewPos);
-        float fresnel = pow(1.0 - max(0.0, abs(dot(N, V))), 2.35);
-        float pulse = 0.78 + 0.22 * sin(vUv.y * 22.0 - uTime * 11.0);
-        vec3 cEdge = vec3(1.15, 0.14, 0.03);
-        vec3 cGold = vec3(1.45, 0.65, 0.16);
-        vec3 col = mix(cEdge, cGold, fresnel);
-        float band = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.20, vUv.y);
-        float alpha = clamp((0.06 + fresnel * 0.62) * pulse * band * uOpacity, 0.0, 0.46);
-        if (alpha < 0.01) discard;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -1680,14 +1576,16 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const sparkMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const burstMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const shockwaveGroupRefs = useRef<Array<THREE.Group | null>>([]);
+    const shockRingMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const lanceGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const cleaveMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const flameSpiralMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const igrisArrowGroupRefs = useRef<Array<THREE.Group | null>>([]);
-    const igrisFurnaceMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
-    const igrisFurnaceCoreMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
-    const igrisFurnaceDomeMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
-    const igrisFurnaceSpiralMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const igrisArrowTrailMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const igrisFurnaceGroupRefs = useRef<Array<THREE.Group | null>>([]);
+    const igrisFurnaceRibbonRefs = useRef<Array<Array<THREE.Mesh | null>>>(
+      Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () => [null, null, null])
+    );
     const igrisFurnaceScorchMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const igrisArrowBuilds = useMemo(
       () => Array.from({ length: IGRIS_ARROW_POOL_SIZE }, () => buildSculptedGreatarrowGroup(1.35)),
@@ -1968,6 +1866,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       burstGeo,
       burstMaterials,
       shockRingGeo,
+      shockRingMaterials,
       shockDiscGeo,
       shockFlareGeo,
       lancePlaneGeo,
@@ -1976,13 +1875,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       cleaveMaterials,
       flameSpiralGeo,
       flameSpiralMaterials,
-      igrisFurnaceGeo,
-      igrisFurnaceMaterials,
-      igrisFurnaceCoreMaterials,
-      igrisFurnaceDomeGeo,
-      igrisFurnaceDomeMaterials,
-      igrisSpiralGeo,
-      igrisSpiralMaterials,
+      igrisRibbonGeos,
+      igrisRibbonMaterials,
+      igrisArrowTrailGeo,
+      igrisArrowTrailMaterials,
       igrisScorchGeo,
       igrisScorchMaterials,
       zoneGeo,
@@ -2036,7 +1932,16 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       sg.scale(0.38, 2.4, 0.38);
       const bg = new THREE.PlaneGeometry(1.4, 1.4);
       const bmats = Array.from({ length: BURST_POOL_SIZE }, () => createStarburstMaterial());
-      const srg = new THREE.RingGeometry(0.65, 1.0, 40);
+      const srg = new THREE.TorusGeometry(0.86, 0.055, 8, 42);
+      const srmats = Array.from({ length: SHOCKWAVE_POOL_SIZE }, () =>
+        createSketchedCelMaterial({
+          highlightColor: '#fef08a',
+          midtoneColor: '#ef4444',
+          shadowColor: '#450a0a',
+          hatchScale: 0.38,
+          emissiveBoost: 1.15,
+        })
+      );
       const sdg = new THREE.CircleGeometry(0.95, 36);
       const sfg = new THREE.PlaneGeometry(1.3, 2.7);
       sfg.translate(0, 1.35, 0);
@@ -2055,20 +1960,75 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       const fsmats = Array.from({ length: FLAME_SPIRAL_POOL_SIZE }, () =>
         createFlameSpiralMaterial()
       );
-      const ifg = createAtomicColumnGeometry(0.68, 0.42, 1.48, 1.0, 44);
-      const ifmats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
-        createIgrisFurnaceMaterial(false)
-      );
-      const ifCoreMats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
-        createIgrisFurnaceMaterial(true)
-      );
-      const ifDomeGeo = new THREE.SphereGeometry(1, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.56);
-      const ifDomeMats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
-        createIgrisDomeMaterial()
-      );
-      const isg = createFlameSpiralGeometry(4, 72, 0.44, 1.38, 1.0, 2.35);
-      const ismats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
-        createFlameSpiralMaterial()
+      // 3 distinct twisted, tapered 3D helical flame ribbon geometries in true world meters (no non-uniform Y-stretch distortion on ink outlines!)
+      const irGeos = [
+        createHelicalFlameRibbonPrismGeometry(0, 1.8, 3.6, 22.0, 2.35, 0.85, 0.24, 76),
+        createHelicalFlameRibbonPrismGeometry((Math.PI * 2) / 3, 2.35, 4.3, 24.5, 2.75, 0.78, 0.22, 76),
+        createHelicalFlameRibbonPrismGeometry((Math.PI * 4) / 3, 1.35, 3.0, 19.5, 3.05, 0.72, 0.22, 76),
+      ];
+      const irMats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, (_, _slotIdx) => [
+        createSketchedCelMaterial({
+          highlightColor: '#fffbeb',
+          midtoneColor: '#dc2626',
+          shadowColor: '#450a0a',
+          hatchScale: 0.34,
+          hatchThickness: 0.26,
+          useNoiseCutout: true,
+          taperRibbonV: true,
+          cutoutThreshold: 0.30,
+          noiseScale: [12, 2.2],
+          scrollSpeed: [-2.6, 0.25],
+          coreBias: 0.16,
+          emissiveBoost: 1.18,
+          side: THREE.FrontSide,
+        }),
+        createSketchedCelMaterial({
+          highlightColor: '#fef08a',
+          midtoneColor: '#b91c1c',
+          shadowColor: '#3f0a0a',
+          hatchScale: 0.34,
+          hatchThickness: 0.26,
+          useNoiseCutout: true,
+          taperRibbonV: true,
+          cutoutThreshold: 0.32,
+          noiseScale: [11, 2.2],
+          scrollSpeed: [-3.1, -0.25],
+          coreBias: 0.14,
+          emissiveBoost: 1.15,
+          side: THREE.FrontSide,
+        }),
+        createSketchedCelMaterial({
+          highlightColor: '#fed7aa',
+          midtoneColor: '#ea580c',
+          shadowColor: '#450a0a',
+          hatchScale: 0.36,
+          hatchThickness: 0.24,
+          useNoiseCutout: true,
+          taperRibbonV: true,
+          cutoutThreshold: 0.34,
+          noiseScale: [13, 2.4],
+          scrollSpeed: [-3.5, 0.35],
+          coreBias: 0.12,
+          emissiveBoost: 1.14,
+          side: THREE.FrontSide,
+        }),
+      ]);
+      const iatGeo = createHelicalFlameRibbonPrismGeometry(0, 0.08, 0.38, 2.6, 1.4, 0.22, 0.32, 26);
+      iatGeo.rotateX(-Math.PI / 2);
+      const iatMats = Array.from({ length: IGRIS_ARROW_POOL_SIZE }, () =>
+        createSketchedCelMaterial({
+          highlightColor: '#fffbeb',
+          midtoneColor: '#ef4444',
+          shadowColor: '#450a0a',
+          useNoiseCutout: true,
+          taperRibbonV: true,
+          cutoutThreshold: 0.30,
+          noiseScale: [8, 2.5],
+          scrollSpeed: [-4.8, 0.25],
+          coreBias: 0.12,
+          emissiveBoost: 1.2,
+          side: THREE.FrontSide,
+        })
       );
 
       const zg = new THREE.PlaneGeometry(12, 12);
@@ -2179,6 +2139,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         burstGeo: bg,
         burstMaterials: bmats,
         shockRingGeo: srg,
+        shockRingMaterials: srmats,
         shockDiscGeo: sdg,
         shockFlareGeo: sfg,
         lancePlaneGeo: lpg,
@@ -2187,13 +2148,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         cleaveMaterials: cmats,
         flameSpiralGeo: fsg,
         flameSpiralMaterials: fsmats,
-        igrisFurnaceGeo: ifg,
-        igrisFurnaceMaterials: ifmats,
-        igrisFurnaceCoreMaterials: ifCoreMats,
-        igrisFurnaceDomeGeo: ifDomeGeo,
-        igrisFurnaceDomeMaterials: ifDomeMats,
-        igrisSpiralGeo: isg,
-        igrisSpiralMaterials: ismats,
+        igrisRibbonGeos: irGeos,
+        igrisRibbonMaterials: irMats,
+        igrisArrowTrailGeo: iatGeo,
+        igrisArrowTrailMaterials: iatMats,
         igrisScorchGeo: iscGeo,
         igrisScorchMaterials: iscMats,
         zoneGeo: zg,
@@ -2246,11 +2204,35 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     }, []);
 
     useEffect(() => {
+      const outlineMats: THREE.Material[] = [];
+      for (const m of shockRingMeshRefs.current) {
+        if (m) {
+          const om = attachInkOutline(m, 0.028, '#09090b');
+          if (om.material instanceof THREE.Material) outlineMats.push(om.material);
+        }
+      }
+      for (const m of igrisArrowTrailMeshRefs.current) {
+        if (m) {
+          const om = attachInkOutline(m, 0.022, '#09090b');
+          if (om.material instanceof THREE.Material) outlineMats.push(om.material);
+        }
+      }
+      for (const slotRibbons of igrisFurnaceRibbonRefs.current) {
+        for (const m of slotRibbons) {
+          if (m) {
+            const om = attachInkOutline(m, 0.048, '#09090b');
+            if (om.material instanceof THREE.Material) outlineMats.push(om.material);
+          }
+        }
+      }
+
       return () => {
+        for (const om of outlineMats) om.dispose();
         sparkGeo.dispose();
         burstGeo.dispose();
         for (const m of burstMaterials) m.dispose();
         shockRingGeo.dispose();
+        for (const m of shockRingMaterials) m.dispose();
         shockDiscGeo.dispose();
         shockFlareGeo.dispose();
         lancePlaneGeo.dispose();
@@ -2259,13 +2241,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         for (const m of cleaveMaterials) m.dispose();
         flameSpiralGeo.dispose();
         for (const m of flameSpiralMaterials) m.dispose();
-        igrisFurnaceGeo.dispose();
-        for (const m of igrisFurnaceMaterials) m.dispose();
-        for (const m of igrisFurnaceCoreMaterials) m.dispose();
-        igrisFurnaceDomeGeo.dispose();
-        for (const m of igrisFurnaceDomeMaterials) m.dispose();
-        igrisSpiralGeo.dispose();
-        for (const m of igrisSpiralMaterials) m.dispose();
+        for (const g of igrisRibbonGeos) g.dispose();
+        for (const slotMats of igrisRibbonMaterials) {
+          for (const m of slotMats) m.dispose();
+        }
+        igrisArrowTrailGeo.dispose();
+        for (const m of igrisArrowTrailMaterials) m.dispose();
         igrisScorchGeo.dispose();
         for (const m of igrisScorchMaterials) m.dispose();
         for (const ab of igrisArrowBuilds) ab.dispose();
@@ -2322,6 +2303,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       burstGeo,
       burstMaterials,
       shockRingGeo,
+      shockRingMaterials,
       shockDiscGeo,
       shockFlareGeo,
       lancePlaneGeo,
@@ -2330,13 +2312,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       cleaveMaterials,
       flameSpiralGeo,
       flameSpiralMaterials,
-      igrisFurnaceGeo,
-      igrisFurnaceMaterials,
-      igrisFurnaceCoreMaterials,
-      igrisFurnaceDomeGeo,
-      igrisFurnaceDomeMaterials,
-      igrisSpiralGeo,
-      igrisSpiralMaterials,
+      igrisRibbonGeos,
+      igrisRibbonMaterials,
+      igrisArrowTrailGeo,
+      igrisArrowTrailMaterials,
       igrisScorchGeo,
       igrisScorchMaterials,
       igrisArrowBuilds,
@@ -3236,9 +3215,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         if (ringMesh) {
           const s = 0.6 + p * sw.maxRadius;
           ringMesh.scale.set(s, s, 1);
-          const rm = ringMesh.material as THREE.MeshBasicMaterial;
-          rm.color.copy(sw.color);
-          rm.opacity = (1 - p) * 0.92;
+          const rm = shockRingMaterials[i];
+          rm.uniforms.uMidtoneColor.value.copy(sw.color);
+          rm.uniforms.uOpacity.value = Math.max(0, 1 - p);
         }
         if (discMesh) {
           const s = 0.4 + p * (sw.maxRadius * 0.72);
@@ -3247,7 +3226,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           dm.color.copy(sw.color);
           dm.opacity = (1 - p) * 0.34;
         }
-        const flareOpacity = Math.max(0, (1 - p * 1.35) * 0.52);
+        const flareOpacity = 0;
         const flareScaleXZ = 0.65 + p * 1.45;
         const flareScaleY = 0.4 + (1 - p) * 1.1;
         for (const fm of [flareA, flareB]) {
@@ -3550,6 +3529,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         if (detonated) {
           slot.active = false;
           grp.visible = false;
+          triggerMangaImpactFrame(85);
           const blastY = resolveGroundY(slot.pos.x, slot.pos.z) + 0.08;
           const blastRadius = 15.0 + slot.charge01 * 11.0;
           playIgrisFurnaceExplosionSound(Math.max(0.65, slot.charge01));
@@ -3611,101 +3591,70 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         grp.quaternion.copy(tempQuat.current);
         const arrowScale = 2.6 + slot.charge01 * 1.4;
         grp.scale.setScalar(arrowScale);
+        const trailMat = igrisArrowTrailMaterials[i];
+        trailMat.uniforms.uTime.value = tNow;
+        trailMat.uniforms.uOpacity.value = 1;
+        const trailMesh = igrisArrowTrailMeshRefs.current[i];
+        if (trailMesh) trailMesh.rotation.z += dt * 11.0;
       }
       tempUp.current.set(0, 1, 0);
 
-      // Update pooled Sukuna-style Furnace Thermobaric Pillars (10.6s-12.2s cinematic inferno)
+      // Update pooled 3D Ink-Outlined Helical Flame Ribbons (wrapping tightly around target, zero viewport cylinder)
       let maxFurnaceInferno = 0;
       let maxFurnaceFlash = 0;
       let maxFurnaceWaveRadius = -1;
       for (let i = 0; i < IGRIS_FURNACE_POOL_SIZE; i++) {
         const furnace = igrisFurnacesRef.current[i];
-        const mesh = igrisFurnaceMeshRefs.current[i];
-        const coreMesh = igrisFurnaceCoreMeshRefs.current[i];
-        const domeMesh = igrisFurnaceDomeMeshRefs.current[i];
-        const spiralMesh = igrisFurnaceSpiralMeshRefs.current[i];
+        const fGrp = igrisFurnaceGroupRefs.current[i];
         const scorchMesh = igrisFurnaceScorchMeshRefs.current[i];
-        if (!mesh) continue;
+        if (!fGrp) continue;
         if (!furnace.active) {
-          mesh.visible = false;
-          if (coreMesh) coreMesh.visible = false;
-          if (domeMesh) domeMesh.visible = false;
-          if (spiralMesh) spiralMesh.visible = false;
+          fGrp.visible = false;
           if (scorchMesh) scorchMesh.visible = false;
           continue;
         }
         furnace.life -= dt;
         if (furnace.life <= 0) {
           furnace.active = false;
-          mesh.visible = false;
-          if (coreMesh) coreMesh.visible = false;
-          if (domeMesh) domeMesh.visible = false;
-          if (spiralMesh) spiralMesh.visible = false;
+          fGrp.visible = false;
           if (scorchMesh) scorchMesh.visible = false;
           continue;
         }
         const p = 1 - furnace.life / furnace.maxLife;
-        const rise = Math.min(1, p * 11.0);
-        // Sustained 10s+ crimson-gold thermobaric inferno at peak intensity before graceful dissipation
+        const rise = Math.min(1, p * 9.5);
         const fadeOut =
           p < 0.80 ? 1.0 : Math.pow(Math.max(0, 1 - (p - 0.80) / 0.20), 1.35);
-        const pulse = 0.94 + 0.06 * Math.sin(tNow * 14.0 + i);
 
-        mesh.visible = true;
-        mesh.position.copy(furnace.pos);
-        mesh.rotation.y += dt * 4.6;
-        // Sized cleanly so the sculpted dark-smoke & crimson-flame tornado reads sharply over the crater
-        const radScale = (3.1 + furnace.charge01 * 1.4) * (0.42 + rise * 0.58) * pulse;
-        const heightScale = (28.0 + furnace.charge01 * 12.0) * (0.28 + rise * 0.72);
-        mesh.scale.set(radScale, heightScale, radScale);
+        fGrp.visible = true;
+        fGrp.position.copy(furnace.pos);
+        // Tight uniform wrap around the slain target (~1.3..4.8m radius, 19..27m helical ribbons)
+        const radScale = 0.85 + furnace.charge01 * 0.30;
+        const heightScale = (0.88 + furnace.charge01 * 0.22) * (0.28 + rise * 0.72);
+        fGrp.scale.set(radScale, heightScale, radScale);
 
-        const mat = igrisFurnaceMaterials[i];
-        mat.uniforms.uTime.value = tNow;
-        mat.uniforms.uProgress.value = p;
-        mat.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
-
-        if (coreMesh) {
-          coreMesh.visible = true;
-          coreMesh.position.copy(furnace.pos);
-          coreMesh.rotation.y -= dt * 7.2;
-          coreMesh.scale.set(radScale * 0.24, heightScale * 1.08, radScale * 0.24);
-          const cMat = igrisFurnaceCoreMaterials[i];
-          cMat.uniforms.uTime.value = tNow * 1.35 + 2.1;
-          cMat.uniforms.uProgress.value = p;
-          cMat.uniforms.uOpacity.value = Math.min(1, p * 18) * fadeOut * 0.75;
-        }
-
-        if (spiralMesh) {
-          spiralMesh.visible = true;
-          spiralMesh.position.copy(furnace.pos);
-          spiralMesh.rotation.y += dt * 6.4;
-          spiralMesh.scale.set(radScale * 1.15, heightScale * 0.96, radScale * 1.15);
-          const spMat = igrisSpiralMaterials[i];
-          spMat.uniforms.uTime.value = tNow * 0.9;
-          spMat.uniforms.uProgress.value = p * 0.35;
-          spMat.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut * 0.92;
+        const slotRibbons = igrisFurnaceRibbonRefs.current[i];
+        const slotMats = igrisRibbonMaterials[i];
+        for (let arm = 0; arm < 3; arm++) {
+          const armMesh = slotRibbons[arm];
+          const armMat = slotMats[arm];
+          if (armMesh) {
+            armMesh.rotation.y += dt * (4.1 + arm * 0.85);
+          }
+          if (armMat) {
+            armMat.uniforms.uTime.value = tNow;
+            armMat.uniforms.uProgress.value = p;
+            armMat.uniforms.uOpacity.value = Math.min(1, p * 12) * fadeOut;
+          }
         }
 
         if (scorchMesh) {
           scorchMesh.visible = true;
           scorchMesh.position.set(furnace.pos.x, furnace.pos.y + 0.06, furnace.pos.z);
-          const scorchRad = (9.5 + furnace.charge01 * 3.5) * (0.35 + Math.min(1, p * 6) * 0.65);
+          const scorchRad = (7.2 + furnace.charge01 * 2.6) * (0.35 + Math.min(1, p * 6) * 0.65);
           scorchMesh.scale.setScalar(scorchRad);
           const scMat = igrisScorchMaterials[i];
           scMat.uniforms.uTime.value = tNow;
           scMat.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
-        }
-
-        if (domeMesh) {
-          const domeP = Math.min(1, p * 5.5);
-          const domeFade = p < 0.18 ? Math.min(1, p * 22) * (1 - p / 0.18) : 0;
-          domeMesh.visible = domeFade > 0.01;
-          domeMesh.position.copy(furnace.pos);
-          const domeRad = (8.0 + furnace.charge01 * 4.5) * (0.5 + domeP * 1.45);
-          domeMesh.scale.set(domeRad, domeRad * 0.85, domeRad);
-          const dMat = igrisFurnaceDomeMaterials[i];
-          dMat.uniforms.uTime.value = tNow;
-          dMat.uniforms.uOpacity.value = domeFade * 0.72;
         }
 
         const infernoVal = Math.min(1, p * 16) * fadeOut;
@@ -4652,17 +4601,14 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             }}
             visible={false}
           >
-            <mesh geometry={shockRingGeo} rotation={[-Math.PI / 2, 0, 0]}>
-              <meshBasicMaterial
-                color="#fde047"
-                toneMapped={false}
-                transparent
-                opacity={0.9}
-                blending={THREE.AdditiveBlending}
-                depthWrite={false}
-                side={THREE.DoubleSide}
-              />
-            </mesh>
+            <mesh
+              ref={(el) => {
+                shockRingMeshRefs.current[i] = el;
+              }}
+              geometry={shockRingGeo}
+              material={shockRingMaterials[i]}
+              rotation={[Math.PI / 2, 0, 0]}
+            />
             <mesh geometry={shockDiscGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
               <meshBasicMaterial
                 color="#f97316"
@@ -4744,7 +4690,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           />
         ))}
 
-        {/* Pooled Igris Wrath Blazing Greatarrows */}
+        {/* Pooled Igris Wrath Blazing Greatarrows + Ink-Outlined Energy Trail */}
         {igrisArrowBuilds.map((arrowBuild, i) => (
           <group
             key={`igris-arrow-${i}`}
@@ -4754,57 +4700,39 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             visible={false}
           >
             <primitive object={arrowBuild.group} />
+            <mesh
+              ref={(el) => {
+                igrisArrowTrailMeshRefs.current[i] = el;
+              }}
+              geometry={igrisArrowTrailGeo}
+              material={igrisArrowTrailMaterials[i]}
+              position={[0, 0, -0.78]}
+              frustumCulled={false}
+            />
           </group>
         ))}
 
-        {/* Pooled Sukuna-style Furnace Thermobaric Pillars + Core + Shock Dome */}
+        {/* Pooled Igris Wrath 3-Strand Ink-Outlined Helical Spiral Fire Ribbons */}
         {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
-          <mesh
-            key={`igris-furnace-${i}`}
+          <group
+            key={`igris-furnace-ribbons-${i}`}
             ref={(el) => {
-              igrisFurnaceMeshRefs.current[i] = el;
+              igrisFurnaceGroupRefs.current[i] = el;
             }}
-            geometry={igrisFurnaceGeo}
-            material={igrisFurnaceMaterials[i]}
             visible={false}
-            frustumCulled={false}
-          />
-        ))}
-        {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
-          <mesh
-            key={`igris-furnace-core-${i}`}
-            ref={(el) => {
-              igrisFurnaceCoreMeshRefs.current[i] = el;
-            }}
-            geometry={igrisFurnaceGeo}
-            material={igrisFurnaceCoreMaterials[i]}
-            visible={false}
-            frustumCulled={false}
-          />
-        ))}
-        {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
-          <mesh
-            key={`igris-furnace-dome-${i}`}
-            ref={(el) => {
-              igrisFurnaceDomeMeshRefs.current[i] = el;
-            }}
-            geometry={igrisFurnaceDomeGeo}
-            material={igrisFurnaceDomeMaterials[i]}
-            visible={false}
-            frustumCulled={false}
-          />
-        ))}
-        {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
-          <mesh
-            key={`igris-furnace-spiral-${i}`}
-            ref={(el) => {
-              igrisFurnaceSpiralMeshRefs.current[i] = el;
-            }}
-            geometry={igrisSpiralGeo}
-            material={igrisSpiralMaterials[i]}
-            visible={false}
-            frustumCulled={false}
-          />
+          >
+            {[0, 1, 2].map((arm) => (
+              <mesh
+                key={`igris-ribbon-${i}-${arm}`}
+                ref={(el) => {
+                  igrisFurnaceRibbonRefs.current[i][arm] = el;
+                }}
+                geometry={igrisRibbonGeos[arm]}
+                material={igrisRibbonMaterials[i][arm]}
+                frustumCulled={false}
+              />
+            ))}
+          </group>
         ))}
         {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
           <mesh

@@ -18,6 +18,10 @@ import {
   sharedAtomicShockUniform,
   sharedIgrisFurnaceUniform,
 } from '../vfx/atomicEnvState';
+import {
+  sampleMangaImpactState,
+  sharedMangaImpactUniform,
+} from '../shaders/cleanSketchedNpr';
 
 interface CinematicPostProcessingProps {
   bloomStrength?: number;
@@ -32,6 +36,7 @@ const NaNSanitizeShader = {
     tDiffuse: { value: null },
     uAtomicShock: { value: new THREE.Vector4(-1, 0, 0, 0) },
     uIgrisFurnace: { value: new THREE.Vector4(-1, 0, 0, 0) },
+    uMangaImpact: { value: new THREE.Vector4(0, 0, 0, 0) },
     uDistortCenter: { value: new THREE.Vector2(0.5, 0.5) },
     uDistortEnabled: { value: 1 },
     uTime: { value: 0 },
@@ -47,6 +52,7 @@ const NaNSanitizeShader = {
     uniform sampler2D tDiffuse;
     uniform vec4 uAtomicShock;
     uniform vec4 uIgrisFurnace;
+    uniform vec4 uMangaImpact;
     uniform vec2 uDistortCenter;
     uniform float uDistortEnabled;
     uniform float uTime;
@@ -155,6 +161,17 @@ const NaNSanitizeShader = {
         }
       }
 
+      // High-Contrast Black & White Manga Impact Frame (triggered by triggerMangaImpactFrame)
+      if (uMangaImpact.x > 0.5) {
+        vec2 md = vUv - vec2(0.5);
+        float mAng = atan(md.y, md.x);
+        float mRad = length(md);
+        float speedRays = pow(abs(sin(mAng * 26.0 + cos(mAng * 9.0) * 1.3)), 7.0);
+        float lumM = dot(col, vec3(0.299, 0.587, 0.114));
+        float bw = step(0.30, lumM + speedRays * 0.44 * smoothstep(0.06, 0.58, mRad));
+        col = mix(vec3(0.018, 0.016, 0.024), vec3(1.18, 1.16, 1.12), bw);
+      }
+
       gl_FragColor = vec4(col, clamp(centerPx.a, 0.0, 1.0));
     }
   `,
@@ -187,6 +204,7 @@ export function CinematicPostProcessing({
     const sp = new ShaderPass(NaNSanitizeShader);
     sp.uniforms.uAtomicShock = sharedAtomicShockUniform;
     sp.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
+    sp.uniforms.uMangaImpact = sharedMangaImpactUniform;
     sp.uniforms.uDistortCenter = sharedAtomicDistortCenterUniform;
     const bloom = new UnrealBloomPass(
       new THREE.Vector2(size.width, size.height),
@@ -228,6 +246,7 @@ export function CinematicPostProcessing({
 
   useFrame(({ clock }) => {
     if (!enabled) return;
+    sampleMangaImpactState();
     sanitizePass.uniforms.uTime.value = clock.getElapsedTime();
     const igY = sharedIgrisFurnaceUniform.value.y;
     const igZ = sharedIgrisFurnaceUniform.value.z;

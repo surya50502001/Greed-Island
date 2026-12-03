@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { sharedIgrisFurnaceUniform } from './atomicEnvState';
+import { attachInkOutline, createSketchedCelMaterial } from '../shaders/cleanSketchedNpr';
 
 const EMBER_COUNT = 72;
 
@@ -44,30 +45,27 @@ export function buildSculptedGreatarrowGroup(intensity = 1): {
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
 
-  const obsidianMat = new THREE.MeshStandardMaterial({
-    color: '#141118',
-    roughness: 0.28,
-    metalness: 0.86,
+  const obsidianMat = createSketchedCelMaterial({
+    highlightColor: '#3f3f46',
+    midtoneColor: '#18181b',
+    shadowColor: '#09090b',
+    hatchScale: 0.45,
   });
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: '#e6a832',
-    roughness: 0.22,
-    metalness: 0.94,
-    emissive: '#9a3412',
-    emissiveIntensity: 0.35 * intensity,
+  const goldMat = createSketchedCelMaterial({
+    highlightColor: '#fef08a',
+    midtoneColor: '#eab308',
+    shadowColor: '#854d0e',
+    hatchScale: 0.45,
   });
   const plasmaMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.4 * intensity, 0.72 * intensity, 0.14 * intensity),
+    color: new THREE.Color(2.2 * intensity, 0.72 * intensity, 0.14 * intensity),
     toneMapped: false,
   });
-  const crimsonGlowMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.2 * intensity, 0.14 * intensity, 0.05 * intensity),
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    toneMapped: false,
+  const crimsonGlowMat = createSketchedCelMaterial({
+    highlightColor: '#fed7aa',
+    midtoneColor: '#ef4444',
+    shadowColor: '#7f1d1d',
+    emissiveBoost: 1.15,
   });
   mats.push(obsidianMat, goldMat, plasmaMat, crimsonGlowMat);
 
@@ -109,14 +107,15 @@ export function buildSculptedGreatarrowGroup(intensity = 1): {
   geos.push(headInnerGeo);
   group.add(new THREE.Mesh(headInnerGeo, plasmaMat));
 
-  // Sweeping crimson energy stabilizer fins (fletching)
+  // Extruded crimson stabilizer fins (closed 3D blades so ink outlines wrap crisply)
   const finShape = new THREE.Shape();
   finShape.moveTo(0, 0);
   finShape.lineTo(0.56, 0.02);
   finShape.lineTo(0.68, 0.19);
   finShape.lineTo(0.14, 0.165);
   finShape.closePath();
-  const finGeo = new THREE.ShapeGeometry(finShape);
+  const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.008, bevelEnabled: false });
+  finGeo.translate(0, 0, -0.004);
   // Orient blade along -Z toward tail (-0.98 -> -0.34)
   finGeo.rotateY(Math.PI / 2);
   finGeo.translate(0, 0.026, -0.34);
@@ -126,6 +125,16 @@ export function buildSculptedGreatarrowGroup(intensity = 1): {
     const fin = new THREE.Mesh(finGeo, crimsonGlowMat);
     fin.rotation.z = (i * Math.PI * 2) / 3;
     group.add(fin);
+  }
+
+  // Attach crisp manga ink outlines onto all sculpted parts
+  const partMeshes: THREE.Mesh[] = [];
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) partMeshes.push(obj);
+  });
+  for (const pm of partMeshes) {
+    const outline = attachInkOutline(pm, 0.012, '#09090b');
+    if (outline.material instanceof THREE.Material) mats.push(outline.material);
   }
 
   return {
@@ -147,22 +156,23 @@ function buildHeroicWarbowGroup(): {
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
 
-  const obsidianMat = new THREE.MeshStandardMaterial({
-    color: '#120f17',
-    roughness: 0.26,
-    metalness: 0.88,
+  const obsidianMat = createSketchedCelMaterial({
+    highlightColor: '#3f3f46',
+    midtoneColor: '#18181b',
+    shadowColor: '#09090b',
+    hatchScale: 0.42,
   });
-  const crimsonArmorMat = new THREE.MeshStandardMaterial({
-    color: '#7f1d1d',
-    emissive: '#dc2626',
-    emissiveIntensity: 1.45,
-    roughness: 0.25,
-    metalness: 0.65,
+  const crimsonArmorMat = createSketchedCelMaterial({
+    highlightColor: '#fca5a5',
+    midtoneColor: '#b91c1c',
+    shadowColor: '#450a0a',
+    hatchScale: 0.42,
   });
-  const goldTrimMat = new THREE.MeshStandardMaterial({
-    color: '#eab338',
-    roughness: 0.2,
-    metalness: 0.95,
+  const goldTrimMat = createSketchedCelMaterial({
+    highlightColor: '#fef08a',
+    midtoneColor: '#eab308',
+    shadowColor: '#854d0e',
+    hatchScale: 0.42,
   });
   const magmaVeinMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(2.2, 0.45, 0.08),
@@ -260,6 +270,15 @@ function buildHeroicWarbowGroup(): {
 
   const upperTipLocal = buildLimb(1);
   const lowerTipLocal = buildLimb(-1);
+
+  const bowParts: THREE.Mesh[] = [];
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) bowParts.push(obj);
+  });
+  for (const bp of bowParts) {
+    const outline = attachInkOutline(bp, 0.011, '#09090b');
+    if (outline.material instanceof THREE.Material) mats.push(outline.material);
+  }
 
   return {
     group,
