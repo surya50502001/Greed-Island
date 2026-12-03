@@ -13,6 +13,7 @@ import {
 import { CharacterController } from '../../gameplay/character/CharacterController';
 import { ARENA_WORLD_PHYSICS } from '../../systems/worldPhysics';
 import {
+  WAVE_CLEAR_DELAY_SEC,
   computeWaveEnemyCount,
   computeWaveMaxHp,
   spawnArenaWaveEnemies,
@@ -72,6 +73,7 @@ describe('Pure Procedural Arena & Wave Loop', () => {
     const w1 = spawnArenaWaveEnemies(1, getArenaGroundHeight);
     const w3 = spawnArenaWaveEnemies(3, getArenaGroundHeight);
 
+    expect(WAVE_CLEAR_DELAY_SEC).toBeGreaterThanOrEqual(60);
     expect(w1.length).toBe(1);
     expect(w3.length).toBe(1);
     expect(w1.length).toBe(computeWaveEnemyCount(1));

@@ -1,6 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getGroundHeight } from '../world/terrain';
 import { Vec3 } from '../domain/math/vec3';
@@ -24,7 +23,10 @@ import {
   sharedAtomicDistortCenterUniform,
   sharedAtomicOriginUniform,
   sharedAtomicShockUniform,
+  sharedIgrisFurnaceUniform,
+  sharedIgrisOriginUniform,
 } from '../vfx/atomicEnvState';
+import { buildSculptedGreatarrowGroup } from '../vfx/IgrisBowChargeVFX';
 import {
   createCrispMagicSealTexture,
   createDarkScorchCraterTexture,
@@ -77,7 +79,8 @@ export interface CombatVFXHandle {
     dir: Vec3,
     power: number,
     charge01: number,
-    searingMult?: number
+    searingMult?: number,
+    muzzlePos?: Vec3
   ) => void;
   castTitanSurge: (origin: Vec3, yaw: number, power: number, searingMult?: number) => void;
   castSearingBrand: (origin: Vec3, yaw: number, power: number) => void;
@@ -246,6 +249,7 @@ interface IgrisFurnaceSlot {
   radius: number;
   charge01: number;
   sparkAccum: number;
+  waveAccum: number;
 }
 
 const SPARK_POOL_SIZE = 128;
@@ -542,28 +546,33 @@ function createFlameSpiralMaterial(): THREE.ShaderMaterial {
 }
 
 /** Sukuna-style Furnace thermobaric crimson-gold firestorm pillar shader. */
-function createIgrisFurnaceMaterial(): THREE.ShaderMaterial {
+function createIgrisFurnaceMaterial(isInnerCore = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     toneMapped: false,
-    blending: THREE.AdditiveBlending,
+    blending: isInnerCore ? THREE.AdditiveBlending : THREE.NormalBlending,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: { value: 0 },
       uProgress: { value: 0 },
       uOpacity: { value: 0 },
+      uIsCore: { value: isInnerCore ? 1 : 0 },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uProgress;
       varying vec2 vUv;
+      varying vec3 vNormalDir;
       void main() {
         vUv = uv;
+        vNormalDir = normalize(normalMatrix * normal);
         vec3 p = position;
-        float twist = sin(vUv.y * 10.0 - uTime * 14.0) * 0.14 * (0.25 + vUv.y);
+        float flare = 1.0 + pow(vUv.y, 1.45) * 0.55;
+        p.xz *= flare;
+        float twist = sin(vUv.y * 9.0 - uTime * 8.5) * 0.14 * (0.2 + vUv.y);
         p.x += twist;
-        p.z += cos(vUv.y * 9.0 - uTime * 12.0) * 0.14 * (0.25 + vUv.y);
+        p.z += cos(vUv.y * 8.0 - uTime * 7.8) * 0.14 * (0.2 + vUv.y);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
       }
     `,
@@ -571,7 +580,9 @@ function createIgrisFurnaceMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       uniform float uProgress;
       uniform float uOpacity;
+      uniform float uIsCore;
       varying vec2 vUv;
+      varying vec3 vNormalDir;
 
       float hash21(vec2 p) {
         p = fract(p * vec2(127.1, 311.7));
@@ -591,17 +602,83 @@ function createIgrisFurnaceMaterial(): THREE.ShaderMaterial {
       }
 
       void main() {
-        float yFade = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.48, vUv.y);
-        float n1 = vnoise(vec2(vUv.x * 10.0 - uTime * 4.5, vUv.y * 7.0 - uTime * 13.0));
-        float n2 = vnoise(vec2(vUv.x * 22.0 + uTime * 6.0, vUv.y * 14.0 - uTime * 20.0));
-        float fire = smoothstep(0.18, 0.85, n1 * 0.65 + n2 * 0.45);
-        vec3 deepRed = vec3(1.15, 0.12, 0.04);
-        vec3 moltenOrange = vec3(1.65, 0.55, 0.08);
-        vec3 coreWhite = vec3(1.85, 1.55, 1.15);
-        vec3 col = mix(deepRed, moltenOrange, fire);
-        col = mix(col, coreWhite, pow(fire * (1.0 - vUv.y * 0.65), 1.8));
-        float alpha = clamp(yFade * (0.45 + fire * 0.65) * uOpacity, 0.0, 0.96);
+        float yFade = smoothstep(0.0, 0.025, vUv.y) * smoothstep(1.0, 0.60, vUv.y);
+        float swirl = vUv.x + vUv.y * 0.65;
+        float n1 = vnoise(vec2(swirl * 10.0 - uTime * 3.4, vUv.y * 5.5 - uTime * 8.5));
+        float n2 = vnoise(vec2(swirl * 22.0 + uTime * 4.6, vUv.y * 12.0 - uTime * 14.0));
+        float rib = 0.5 + 0.5 * sin(swirl * 31.4159 + n1 * 4.5 - uTime * 6.5);
+        float raw = n1 * 0.46 + n2 * 0.28 + rib * 0.30;
+
+        vec3 col;
+        float alpha;
+        if (uIsCore > 0.5) {
+          float coreMask = smoothstep(0.34, 0.90, raw);
+          vec3 coreCrimson = vec3(0.95, 0.12, 0.025);
+          vec3 coreAmber = vec3(1.35, 0.46, 0.07);
+          vec3 coreGold = vec3(1.65, 0.92, 0.24);
+          col = mix(coreCrimson, coreAmber, coreMask);
+          col = mix(col, coreGold, pow(coreMask * (1.0 - vUv.y * 0.3), 1.8));
+          alpha = clamp(yFade * (0.14 + coreMask * 0.52) * uOpacity, 0.0, 0.58);
+        } else {
+          vec3 soot = vec3(0.06, 0.008, 0.008);
+          vec3 bloodRed = vec3(0.76, 0.055, 0.018);
+          vec3 flameOrange = vec3(1.18, 0.34, 0.045);
+          vec3 hotGold = vec3(1.42, 0.78, 0.18);
+          col = mix(soot, bloodRed, smoothstep(0.24, 0.52, raw));
+          col = mix(col, flameOrange, smoothstep(0.50, 0.76, raw));
+          col = mix(col, hotGold, pow(smoothstep(0.74, 0.98, raw), 1.5) * (1.0 - vUv.y * 0.35));
+          float silhouetteFade = 0.28 + 0.72 * abs(vNormalDir.z);
+          alpha = clamp(yFade * smoothstep(0.32, 0.74, raw) * silhouetteFade * 0.84 * uOpacity, 0.0, 0.80);
+        }
         if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** Expanding thermobaric Furnace hemisphere dome & crown flash shader. */
+function createIgrisDomeMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormView;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mv.xyz;
+        vNormView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormView;
+      varying vec3 vViewPos;
+
+      void main() {
+        vec3 N = normalize(vNormView);
+        vec3 V = normalize(vViewPos);
+        float fresnel = pow(1.0 - max(0.0, abs(dot(N, V))), 2.35);
+        float pulse = 0.78 + 0.22 * sin(vUv.y * 22.0 - uTime * 11.0);
+        vec3 cEdge = vec3(1.15, 0.14, 0.03);
+        vec3 cGold = vec3(1.45, 0.65, 0.16);
+        vec3 col = mix(cEdge, cGold, fresnel);
+        float band = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.20, vUv.y);
+        float alpha = clamp((0.06 + fresnel * 0.62) * pulse * band * uOpacity, 0.0, 0.46);
+        if (alpha < 0.01) discard;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -1498,10 +1575,11 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const flameSpiralMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const igrisArrowGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const igrisFurnaceMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
-    const igrisArrowGltf = useGLTF('/models/weapons/igris_flame_arrow.glb');
-    const igrisArrowClones = useMemo(
-      () => Array.from({ length: IGRIS_ARROW_POOL_SIZE }, () => igrisArrowGltf.scene.clone(true)),
-      [igrisArrowGltf.scene]
+    const igrisFurnaceCoreMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const igrisFurnaceDomeMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const igrisArrowBuilds = useMemo(
+      () => Array.from({ length: IGRIS_ARROW_POOL_SIZE }, () => buildSculptedGreatarrowGroup(1.35)),
+      []
     );
     const zoneGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const tetherMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -1732,11 +1810,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () => ({
         active: false,
         life: 0,
-        maxLife: 1.65,
+        maxLife: 11.2,
         pos: new THREE.Vector3(),
-        radius: 10,
+        radius: 12,
         charge01: 1,
         sparkAccum: 0,
+        waveAccum: 0,
       }))
     );
 
@@ -1787,6 +1866,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       flameSpiralMaterials,
       igrisFurnaceGeo,
       igrisFurnaceMaterials,
+      igrisFurnaceCoreMaterials,
+      igrisFurnaceDomeGeo,
+      igrisFurnaceDomeMaterials,
       zoneGeo,
       zoneMaterials,
       decoyHologramGeo,
@@ -1857,9 +1939,16 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       const fsmats = Array.from({ length: FLAME_SPIRAL_POOL_SIZE }, () =>
         createFlameSpiralMaterial()
       );
-      const ifg = createAtomicColumnGeometry(1.0, 0.72, 1.45, 22, 24);
+      const ifg = createAtomicColumnGeometry(1.0, 0.55, 1.38, 1.0, 32);
       const ifmats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
-        createIgrisFurnaceMaterial()
+        createIgrisFurnaceMaterial(false)
+      );
+      const ifCoreMats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
+        createIgrisFurnaceMaterial(true)
+      );
+      const ifDomeGeo = new THREE.SphereGeometry(1, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.56);
+      const ifDomeMats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
+        createIgrisDomeMaterial()
       );
 
       const zg = new THREE.PlaneGeometry(12, 12);
@@ -1976,6 +2065,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         flameSpiralMaterials: fsmats,
         igrisFurnaceGeo: ifg,
         igrisFurnaceMaterials: ifmats,
+        igrisFurnaceCoreMaterials: ifCoreMats,
+        igrisFurnaceDomeGeo: ifDomeGeo,
+        igrisFurnaceDomeMaterials: ifDomeMats,
         zoneGeo: zg,
         zoneMaterials: zmats,
         decoyHologramGeo: dhg,
@@ -2041,6 +2133,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         for (const m of flameSpiralMaterials) m.dispose();
         igrisFurnaceGeo.dispose();
         for (const m of igrisFurnaceMaterials) m.dispose();
+        for (const m of igrisFurnaceCoreMaterials) m.dispose();
+        igrisFurnaceDomeGeo.dispose();
+        for (const m of igrisFurnaceDomeMaterials) m.dispose();
+        for (const ab of igrisArrowBuilds) ab.dispose();
         zoneGeo.dispose();
         for (const m of zoneMaterials) m.dispose();
         decoyHologramGeo.dispose();
@@ -2104,6 +2200,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       flameSpiralMaterials,
       igrisFurnaceGeo,
       igrisFurnaceMaterials,
+      igrisFurnaceCoreMaterials,
+      igrisFurnaceDomeGeo,
+      igrisFurnaceDomeMaterials,
+      igrisArrowBuilds,
       zoneGeo,
       zoneMaterials,
       decoyHologramGeo,
@@ -2521,24 +2621,31 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           }
         },
 
-        castIgrisWrathArrow(origin, dir, power, charge01, searingMult = 1) {
+        castIgrisWrathArrow(origin, dir, power, charge01, searingMult = 1, muzzlePos) {
           const c = Math.max(0, Math.min(1, charge01));
           playIgrisReleaseSound();
           const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
           const dx = dir.x / len;
           const dy = dir.y / len;
           const dz = dir.z / len;
-          const speed = 50 + c * 28;
-          const finalPower = Math.round(power * (0.45 + c * 1.15) * searingMult);
+          const speed = 58 + c * 32;
+          // Single-blow obliteration against the Colossus & arena waves
+          const finalPower = Math.max(Math.round(power * (18 + c * 28) * searingMult), 9999);
 
-          emitShockwave(origin, '#ef4444', 3.4 + c * 2.2);
-          for (let k = 0; k < 12; k++) {
-            const a = (k / 12) * Math.PI * 2;
+          const hasMuzzle = muzzlePos && (muzzlePos.x !== 0 || muzzlePos.y !== 0 || muzzlePos.z !== 0);
+          const startX = hasMuzzle ? muzzlePos.x + dx * 0.45 : origin.x + dx * 1.15;
+          const startY = hasMuzzle ? muzzlePos.y + dy * 0.45 : origin.y + 1.45 + dy * 1.15;
+          const startZ = hasMuzzle ? muzzlePos.z + dz * 0.45 : origin.z + dz * 1.15;
+
+          emitShockwave(origin, '#ef4444', 4.6 + c * 2.8);
+          emitShockwave(origin, '#fde047', 2.8 + c * 1.8);
+          for (let k = 0; k < 20; k++) {
+            const a = (k / 20) * Math.PI * 2;
             emitSlashSpark(
-              { x: origin.x + dx * 0.8, y: origin.y + 1.35 + dy * 0.8, z: origin.z + dz * 0.8 },
-              Math.cos(a) * 3.5 - dx * 4.0,
-              1.0 + Math.random() * 2.2,
-              Math.sin(a) * 3.5 - dz * 4.0,
+              { x: startX, y: startY, z: startZ },
+              Math.cos(a) * 4.5 - dx * 5.5,
+              1.0 + Math.random() * 2.6,
+              Math.sin(a) * 4.5 - dz * 5.5,
               k % 2 === 0 ? '#ef4444' : '#fde047',
               1
             );
@@ -2547,9 +2654,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           for (const slot of igrisArrowsRef.current) {
             if (slot.active) continue;
             slot.active = true;
-            slot.maxLife = 2.0;
+            slot.maxLife = 2.4;
             slot.life = slot.maxLife;
-            slot.pos.set(origin.x + dx * 1.15, origin.y + 1.4 + dy * 1.15, origin.z + dz * 1.15);
+            slot.pos.set(startX, startY, startZ);
             slot.vel.set(dx * speed, dy * speed, dz * speed);
             slot.power = finalPower;
             slot.charge01 = c;
@@ -3262,21 +3369,21 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         slot.life -= dt;
         slot.pos.addScaledVector(slot.vel, dt);
         slot.trailAccum += dt;
-        if (slot.trailAccum >= 0.016) {
+        if (slot.trailAccum >= 0.012) {
           slot.trailAccum = 0;
           emitSlashSpark(
             slot.pos,
-            -slot.vel.x * 0.06,
-            0.8 + Math.random() * 1.4,
-            -slot.vel.z * 0.06,
+            -slot.vel.x * 0.08 + (Math.random() - 0.5) * 3.5,
+            1.2 + Math.random() * 2.4,
+            -slot.vel.z * 0.08 + (Math.random() - 0.5) * 3.5,
             Math.random() > 0.35 ? '#ef4444' : '#fde047',
-            2
+            3
           );
         }
 
         let detonated = slot.life <= 0;
         const groundY = resolveGroundY(slot.pos.x, slot.pos.z);
-        if (!detonated && slot.pos.y <= groundY + 0.25) {
+        if (!detonated && slot.pos.y <= groundY + 0.35) {
           slot.pos.y = groundY + 0.1;
           detonated = true;
         }
@@ -3285,10 +3392,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           for (const enemy of enemies) {
             if (!enemy.alive || enemy.hp <= 0) continue;
             const hitbox = getEnemyHitboxRadius(enemy.species);
+            const hitCenterY = enemy.position.y + (enemy.species === 'colossus' ? 4.2 : 1.0);
+            const vertTol = enemy.species === 'colossus' ? 9.5 : 2.6;
             const dx = enemy.position.x - slot.pos.x;
-            const dy = enemy.position.y + 1.0 - slot.pos.y;
+            const dy = hitCenterY - slot.pos.y;
             const dz = enemy.position.z - slot.pos.z;
-            if (dx * dx + dz * dz <= (1.45 + hitbox) * (1.45 + hitbox) && Math.abs(dy) < 2.6) {
+            if (dx * dx + dz * dz <= (2.2 + hitbox) * (2.2 + hitbox) && Math.abs(dy) < vertTol) {
               detonated = true;
               break;
             }
@@ -3297,7 +3406,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
         if (
           !detonated &&
-          onHitBossLatestRef.current?.(slot.pos, 2.8, slot.power, 'Igris Wrath', true)
+          onHitBossLatestRef.current?.(slot.pos, 3.6, slot.power, 'Igris Wrath', true)
         ) {
           detonated = true;
         }
@@ -3306,31 +3415,40 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           slot.active = false;
           grp.visible = false;
           const blastY = resolveGroundY(slot.pos.x, slot.pos.z) + 0.08;
-          const blastRadius = 5.5 + slot.charge01 * 8.5;
-          playIgrisFurnaceExplosionSound(slot.charge01);
-          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#ef4444', blastRadius * 1.15);
-          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#fde047', blastRadius * 0.72);
-          emitHitImpact({ x: slot.pos.x, y: blastY + 1.0, z: slot.pos.z }, 0, 1, '#ef4444', true);
+          const blastRadius = 15.0 + slot.charge01 * 11.0;
+          playIgrisFurnaceExplosionSound(Math.max(0.65, slot.charge01));
+          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#ef4444', blastRadius * 1.45);
+          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#fb923c', blastRadius * 1.05);
+          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#fef08a', blastRadius * 0.72);
+          emitHitImpact({ x: slot.pos.x, y: blastY + 2.2, z: slot.pos.z }, 0, 1, '#ef4444', true);
 
-          for (let k = 0; k < 26; k++) {
-            const a = (k / 26) * Math.PI * 2;
-            const spd = 4.2 + Math.random() * 6.5 * (0.5 + slot.charge01);
+          for (let k = 0; k < 44; k++) {
+            const a = (k / 44) * Math.PI * 2;
+            const spd = 6.5 + Math.random() * 11.5 * (0.65 + slot.charge01);
             emitSlashSpark(
-              { x: slot.pos.x, y: blastY + 0.5, z: slot.pos.z },
+              { x: slot.pos.x, y: blastY + 0.8 + Math.random() * 2.5, z: slot.pos.z },
               Math.cos(a) * spd,
-              4.5 + Math.random() * 8.0,
+              7.5 + Math.random() * 14.0,
               Math.sin(a) * spd,
               k % 3 === 0 ? '#fef08a' : k % 2 === 0 ? '#f97316' : '#ef4444',
-              1
+              2
             );
           }
 
+          const lethalDmg = Math.max(slot.power, 99999);
           damageRadiusAt(
             { x: slot.pos.x, y: blastY, z: slot.pos.z },
             blastRadius,
-            slot.power,
-            13.5,
+            lethalDmg,
+            18.5,
             '#ef4444',
+            'Igris Wrath',
+            true
+          );
+          onHitBossLatestRef.current?.(
+            { x: slot.pos.x, y: blastY, z: slot.pos.z },
+            blastRadius,
+            lethalDmg,
             'Igris Wrath',
             true
           );
@@ -3338,12 +3456,13 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           for (const furnace of igrisFurnacesRef.current) {
             if (furnace.active) continue;
             furnace.active = true;
-            furnace.maxLife = 1.35 + slot.charge01 * 0.55;
+            furnace.maxLife = 12.2 + slot.charge01 * 2.2;
             furnace.life = furnace.maxLife;
             furnace.pos.set(slot.pos.x, blastY, slot.pos.z);
-            furnace.radius = blastRadius * 0.45;
+            furnace.radius = blastRadius * 0.58;
             furnace.charge01 = slot.charge01;
             furnace.sparkAccum = 0;
+            furnace.waveAccum = 0;
             break;
           }
           continue;
@@ -3354,59 +3473,127 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         tempDir.current.copy(slot.vel).normalize();
         tempQuat.current.setFromUnitVectors(fwdZAxis, tempDir.current);
         grp.quaternion.copy(tempQuat.current);
-        const arrowScale = 1.45 + slot.charge01 * 0.85;
+        const arrowScale = 2.6 + slot.charge01 * 1.4;
         grp.scale.setScalar(arrowScale);
       }
       tempUp.current.set(0, 1, 0);
 
-      // Update pooled Sukuna-style Furnace Thermobaric Pillars
+      // Update pooled Sukuna-style Furnace Thermobaric Pillars (10.6s-12.2s cinematic inferno)
+      let maxFurnaceInferno = 0;
+      let maxFurnaceFlash = 0;
+      let maxFurnaceWaveRadius = -1;
       for (let i = 0; i < IGRIS_FURNACE_POOL_SIZE; i++) {
         const furnace = igrisFurnacesRef.current[i];
         const mesh = igrisFurnaceMeshRefs.current[i];
+        const coreMesh = igrisFurnaceCoreMeshRefs.current[i];
+        const domeMesh = igrisFurnaceDomeMeshRefs.current[i];
         if (!mesh) continue;
         if (!furnace.active) {
           mesh.visible = false;
+          if (coreMesh) coreMesh.visible = false;
+          if (domeMesh) domeMesh.visible = false;
           continue;
         }
         furnace.life -= dt;
         if (furnace.life <= 0) {
           furnace.active = false;
           mesh.visible = false;
+          if (coreMesh) coreMesh.visible = false;
+          if (domeMesh) domeMesh.visible = false;
           continue;
         }
         const p = 1 - furnace.life / furnace.maxLife;
-        const rise = Math.min(1, p * 4.5);
-        const fadeOut = Math.pow(Math.max(0, 1 - Math.max(0, p - 0.35) / 0.65), 1.35);
+        const rise = Math.min(1, p * 11.0);
+        // Sustained 10s+ crimson-gold thermobaric inferno at peak intensity before graceful dissipation
+        const fadeOut =
+          p < 0.80 ? 1.0 : Math.pow(Math.max(0, 1 - (p - 0.80) / 0.20), 1.35);
+        const pulse = 0.94 + 0.06 * Math.sin(tNow * 14.0 + i);
+
         mesh.visible = true;
         mesh.position.copy(furnace.pos);
-        mesh.rotation.y += dt * 4.5;
-        const radScale = furnace.radius * (0.45 + rise * 0.65);
-        const heightScale = (0.55 + furnace.charge01 * 0.95) * (0.35 + rise * 0.65);
+        mesh.rotation.y += dt * 4.2;
+        const radScale = furnace.radius * (0.45 + rise * 0.65) * pulse;
+        const heightScale = (28.0 + furnace.charge01 * 14.0) * (0.28 + rise * 0.72);
         mesh.scale.set(radScale, heightScale, radScale);
 
         const mat = igrisFurnaceMaterials[i];
         mat.uniforms.uTime.value = tNow;
         mat.uniforms.uProgress.value = p;
-        mat.uniforms.uOpacity.value = Math.min(1, p * 8) * fadeOut;
+        mat.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
+
+        if (coreMesh) {
+          coreMesh.visible = true;
+          coreMesh.position.copy(furnace.pos);
+          coreMesh.rotation.y -= dt * 6.2;
+          coreMesh.scale.set(radScale * 0.28, heightScale * 1.12, radScale * 0.28);
+          const cMat = igrisFurnaceCoreMaterials[i];
+          cMat.uniforms.uTime.value = tNow * 1.35 + 2.1;
+          cMat.uniforms.uProgress.value = p;
+          cMat.uniforms.uOpacity.value = Math.min(1, p * 18) * fadeOut * 0.95;
+        }
+
+        if (domeMesh) {
+          const domeP = Math.min(1, p * 4.5);
+          const domeFade = p < 0.26 ? Math.min(1, p * 18) * (1 - p / 0.26) : 0;
+          domeMesh.visible = domeFade > 0.01;
+          domeMesh.position.copy(furnace.pos);
+          const domeRad = furnace.radius * (0.65 + domeP * 1.75);
+          domeMesh.scale.set(domeRad, domeRad * 0.85, domeRad);
+          const dMat = igrisFurnaceDomeMaterials[i];
+          dMat.uniforms.uTime.value = tNow;
+          dMat.uniforms.uOpacity.value = domeFade * 0.82;
+        }
+
+        const infernoVal = Math.min(1, p * 16) * fadeOut;
+        if (infernoVal > maxFurnaceInferno) {
+          maxFurnaceInferno = infernoVal;
+          maxFurnaceWaveRadius = (1 - furnace.life / furnace.maxLife) * 280;
+          sharedIgrisOriginUniform.value.copy(furnace.pos);
+        }
+        const flashVal = p < 0.09 ? Math.sin((p / 0.09) * Math.PI) : 0;
+        if (flashVal > maxFurnaceFlash) maxFurnaceFlash = flashVal;
+
+        furnace.waveAccum += dt;
+        if (furnace.waveAccum >= 0.9 && p < 0.78) {
+          furnace.waveAccum -= 0.9;
+          emitShockwave(furnace.pos, p < 0.35 ? '#fef08a' : '#ef4444', furnace.radius * 2.1);
+        }
 
         furnace.sparkAccum += dt;
-        if (furnace.sparkAccum >= 0.045) {
-          furnace.sparkAccum -= 0.045;
+        if (furnace.sparkAccum >= 0.032) {
+          furnace.sparkAccum -= 0.032;
           const ang = Math.random() * Math.PI * 2;
-          const rr = Math.random() * furnace.radius;
+          const rr = (0.25 + Math.random() * 0.9) * furnace.radius;
           emitSlashSpark(
             {
               x: furnace.pos.x + Math.cos(ang) * rr,
-              y: furnace.pos.y + 0.6 + Math.random() * 5.0,
+              y: furnace.pos.y + 0.8 + Math.random() * 14.0,
               z: furnace.pos.z + Math.sin(ang) * rr,
             },
-            Math.cos(ang) * 2.2,
-            6.5 + Math.random() * 5.5,
-            Math.sin(ang) * 2.2,
-            Math.random() > 0.4 ? '#fb923c' : '#fde047',
+            Math.cos(ang) * 3.4,
+            9.5 + Math.random() * 10.5,
+            Math.sin(ang) * 3.4,
+            Math.random() > 0.38 ? '#fb923c' : '#fde047',
             1
           );
         }
+      }
+      if (maxFurnaceInferno > 0.001) {
+        sharedIgrisFurnaceUniform.value.x = maxFurnaceWaveRadius;
+        sharedIgrisFurnaceUniform.value.y = maxFurnaceInferno;
+        sharedIgrisFurnaceUniform.value.w = maxFurnaceFlash;
+      } else {
+        sharedIgrisFurnaceUniform.value.x = -1;
+        sharedIgrisFurnaceUniform.value.y = THREE.MathUtils.lerp(
+          sharedIgrisFurnaceUniform.value.y,
+          0,
+          Math.min(1, dt * 6.0)
+        );
+        sharedIgrisFurnaceUniform.value.w = THREE.MathUtils.lerp(
+          sharedIgrisFurnaceUniform.value.w,
+          0,
+          Math.min(1, dt * 10.0)
+        );
       }
 
       // Update pooled Zone effects (Gravity Snare, Veil Sanctuary, Mirage Decoy)
@@ -4393,8 +4580,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           />
         ))}
 
-        {/* Pooled Igris Wrath Flame Arrows */}
-        {igrisArrowClones.map((cloneObj, i) => (
+        {/* Pooled Igris Wrath Blazing Greatarrows */}
+        {igrisArrowBuilds.map((arrowBuild, i) => (
           <group
             key={`igris-arrow-${i}`}
             ref={(el) => {
@@ -4402,11 +4589,11 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             }}
             visible={false}
           >
-            <primitive object={cloneObj} />
+            <primitive object={arrowBuild.group} />
           </group>
         ))}
 
-        {/* Pooled Sukuna-style Furnace Thermobaric Pillars */}
+        {/* Pooled Sukuna-style Furnace Thermobaric Pillars + Core + Shock Dome */}
         {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
           <mesh
             key={`igris-furnace-${i}`}
@@ -4415,6 +4602,30 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             }}
             geometry={igrisFurnaceGeo}
             material={igrisFurnaceMaterials[i]}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+        {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`igris-furnace-core-${i}`}
+            ref={(el) => {
+              igrisFurnaceCoreMeshRefs.current[i] = el;
+            }}
+            geometry={igrisFurnaceGeo}
+            material={igrisFurnaceCoreMaterials[i]}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+        {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`igris-furnace-dome-${i}`}
+            ref={(el) => {
+              igrisFurnaceDomeMeshRefs.current[i] = el;
+            }}
+            geometry={igrisFurnaceDomeGeo}
+            material={igrisFurnaceDomeMaterials[i]}
             visible={false}
             frustumCulled={false}
           />
@@ -4741,5 +4952,3 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 );
 
 CombatVFX.displayName = 'CombatVFX';
-
-useGLTF.preload('/models/weapons/igris_flame_arrow.glb');

@@ -423,6 +423,7 @@ export function Player({
     searingMult: 1,
   });
   const igrisCharge01Ref = useRef(0);
+  const igrisMuzzlePosRef = useRef(new THREE.Vector3());
   const [igrisBowMode, setIgrisBowMode] = useState<'idle' | 'charging' | 'releasing'>('idle');
   const lastIgrisUiReportRef = useRef(0);
   const prevPlayerPosForArcherRef = useRef(new THREE.Vector3());
@@ -617,11 +618,12 @@ export function Player({
       dir,
       ig.power,
       ig.charge01,
-      ig.searingMult
+      ig.searingMult,
+      igrisMuzzlePosRef.current
     );
 
-    shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.14 + ig.charge01 * 0.22);
-    fovImpulseRef.current = 5.5 + ig.charge01 * 4.5;
+    shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.24 + ig.charge01 * 0.28);
+    fovImpulseRef.current = 6.5 + ig.charge01 * 5.0;
 
     ig.phase = 'releasing';
     ig.elapsed = 0;
@@ -1396,7 +1398,7 @@ export function Player({
       ig.chargeElapsed += rawDt;
       ig.charge01 = Math.min(1, ig.chargeElapsed / 2.2);
       igrisCharge01Ref.current = ig.charge01;
-      if (ig.phase === 'drawing' && ig.elapsed >= 0.55) {
+      if (ig.phase === 'drawing' && ig.elapsed >= 0.54) {
         ig.phase = 'aiming';
         ig.elapsed = 0;
       }
@@ -1410,7 +1412,7 @@ export function Player({
       }
     } else if (ig.phase === 'releasing') {
       ig.elapsed += rawDt;
-      if (ig.elapsed >= 0.55) {
+      if (ig.elapsed >= 0.70) {
         ig.phase = 'idle';
         ig.elapsed = 0;
         setIgrisBowMode('idle');
@@ -1616,7 +1618,7 @@ export function Player({
     const applyHandFingers = (
       entries: FingerBoneEntry[],
       side: 'R' | 'L',
-      grippingSword: boolean
+      pose: 'open' | 'grip' | 'bowstring'
     ) => {
       if (entries.length === 0) return;
       // Right-hand VRM fingers flex inward with negative Z; left-hand fingers flex inward with positive Z
@@ -1625,9 +1627,9 @@ export function Player({
         Boolean(flickSample && flickSample.armBlend > 0.01) && activeGrim.flickHand === side;
       const fw = isFlickingHand && flickSample ? flickSample.armBlend : 0;
 
-      const baseCurl = grippingSword ? 0.78 : 0.34;
-      const baseThumbRx = grippingSword ? -0.42 : -0.18;
-      const baseThumbRz = grippingSword ? 0.24 : 0.12;
+      const baseCurl = pose === 'bowstring' ? 0.88 : pose === 'grip' ? 0.78 : 0.34;
+      const baseThumbRx = pose === 'bowstring' ? -0.28 : pose === 'grip' ? -0.42 : -0.18;
+      const baseThumbRz = pose === 'bowstring' ? 0.16 : pose === 'grip' ? 0.24 : 0.12;
 
       for (const f of entries) {
         f.bone.quaternion.copy(f.restQuat);
@@ -1645,7 +1647,8 @@ export function Player({
             f.bone.rotateZ(cSign * baseThumbRz);
           }
         } else {
-          let targetCurl = baseCurl;
+          let targetCurl =
+            pose === 'bowstring' && f.kind === 'little' ? 0.52 : baseCurl;
           if (fw > 0 && flickSample) {
             const flickCurl =
               f.kind === 'index'
@@ -1655,7 +1658,7 @@ export function Player({
                   : f.kind === 'ring'
                     ? flickSample.ringCurl
                     : flickSample.littleCurl;
-            targetCurl = THREE.MathUtils.lerp(baseCurl, flickCurl, fw);
+            targetCurl = THREE.MathUtils.lerp(targetCurl, flickCurl, fw);
           }
           f.bone.rotateZ(cSign * targetCurl);
         }
@@ -1664,8 +1667,20 @@ export function Player({
 
     const isTwoHandSlash =
       hasWeapon && (animState === 'Attack1' || animState === 'Attack');
-    applyHandFingers(rightFingersRef.current, 'R', hasWeapon);
-    applyHandFingers(leftFingersRef.current, 'L', isTwoHandSlash);
+    const rightFingerPose: 'open' | 'grip' | 'bowstring' = isIgrisAiming
+      ? 'bowstring'
+      : ig.phase === 'releasing'
+        ? 'open'
+        : hasWeapon
+          ? 'grip'
+          : 'open';
+    const leftFingerPose: 'open' | 'grip' | 'bowstring' = isIgrisAiming
+      ? 'grip'
+      : isTwoHandSlash
+        ? 'grip'
+        : 'open';
+    applyHandFingers(rightFingersRef.current, 'R', rightFingerPose);
+    applyHandFingers(leftFingersRef.current, 'L', leftFingerPose);
 
     // Keep feet grounded on terrain/platforms during grounded animation states
     if (modelRef.current && groupRef.current && step.grounded && step.state !== 'Death') {
@@ -2311,7 +2326,7 @@ export function Player({
       yaw = camYawRef.current;
       pitch = camPitchRef.current;
       camDist = isAimingBowNow
-        ? 2.75
+        ? 3.15
         : isFlying && step.horizSpeed > 18
           ? 4.7
           : isDashingNow
@@ -2346,7 +2361,8 @@ export function Player({
     }
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
-    const shoulderOffset = useCinCam && cinCam ? cinCam.lateralOffset : 0.58; // cinematic: controlled centering
+    const shoulderOffset =
+      useCinCam && cinCam ? cinCam.lateralOffset : isAimingBowNow ? 0.78 : 0.58; // cinematic: controlled centering
 
     const lagLerp = 1 - Math.exp(-9.5 * rawDt);
     camLagRef.current.lerp(ctrl.position, lagLerp);
@@ -2530,6 +2546,8 @@ export function Player({
         playerPosRef={playerPosRef}
         playerYawRef={internalYawRef}
         aimPitchRef={camPitchRef}
+        camYawRef={camYawRef}
+        muzzleWorldPosRef={igrisMuzzlePosRef}
       />
 
       {/* World-Space Living Grimoire Companion (materializes beside shoulder, never held in hand) */}

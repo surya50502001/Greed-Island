@@ -2,7 +2,7 @@ import { MutableRefObject, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { sharedSunDirUniform, sharedWindUniform } from '../components/InstancedGLB';
-import { sharedAtomicShockUniform } from '../vfx/atomicEnvState';
+import { sharedAtomicShockUniform, sharedIgrisFurnaceUniform } from '../vfx/atomicEnvState';
 
 interface WorldAtmosphereProps {
   playerPosRef: MutableRefObject<THREE.Vector3>;
@@ -33,10 +33,13 @@ export function WorldAtmosphere({
   const atomicBlendRef = useRef(0);
   const dayFogCol = useMemo(() => new THREE.Color('#9ec5e6'), []);
   const atomicFogCol = useMemo(() => new THREE.Color('#1d1438'), []);
+  const furnaceFogCol = useMemo(() => new THREE.Color('#7a291e'), []);
   const dayAmbCol = useMemo(() => new THREE.Color('#d2e6f5'), []);
   const atomicAmbCol = useMemo(() => new THREE.Color('#7c5cff'), []);
+  const furnaceAmbCol = useMemo(() => new THREE.Color('#ffa066'), []);
   const daySunCol = useMemo(() => new THREE.Color('#fff1d4'), []);
   const atomicSunCol = useMemo(() => new THREE.Color('#93c5fd'), []);
+  const furnaceSunCol = useMemo(() => new THREE.Color('#ff9d52'), []);
 
   const isMobileGpu =
     typeof window !== 'undefined' &&
@@ -58,6 +61,7 @@ export function WorldAtmosphere({
         uSunDir: { value: SUN_DIR.clone() },
         uAtomicBlend: { value: 0 },
         uAtomicShock: sharedAtomicShockUniform,
+        uIgrisFurnace: sharedIgrisFurnaceUniform,
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -71,6 +75,7 @@ export function WorldAtmosphere({
         uniform vec3 uSunDir;
         uniform float uAtomicBlend;
         uniform vec4 uAtomicShock;
+        uniform vec4 uIgrisFurnace;
         varying vec3 vDir;
 
         float hash(vec2 p) {
@@ -162,6 +167,17 @@ export function WorldAtmosphere({
             col += shockTint * (skyWave * 0.58 + uAtomicShock.y * (1.0 - h) * 0.18);
           }
 
+          // Dramatic Crimson-Gold Furnace Horizon & Storm Sky during 10s+ Igris Wrath Blast
+          float furnaceSky = clamp(uIgrisFurnace.y, 0.0, 1.0);
+          if (furnaceSky > 0.01) {
+            vec3 furnaceZenith = vec3(0.09, 0.04, 0.08);
+            vec3 furnaceEmber = vec3(1.05, 0.34, 0.08);
+            vec3 furnaceTarget = mix(furnaceEmber, furnaceZenith, smoothstep(0.0, 0.58, abs(h)));
+            col = mix(col, furnaceTarget, furnaceSky * 0.72);
+            float rimBand = exp(-abs(h - 0.06) * 10.0) * furnaceSky;
+            col += vec3(0.95, 0.42, 0.11) * rimBand * 0.52;
+          }
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -190,17 +206,34 @@ export function WorldAtmosphere({
 
     const shockPulse = sharedAtomicShockUniform.value.y;
     const chargeTension = sharedAtomicShockUniform.value.z;
+    const furnaceInferno = Math.min(1, sharedIgrisFurnaceUniform.value.y);
+    const furnaceFlash = Math.min(1, sharedIgrisFurnaceUniform.value.w);
 
     if (fogRef.current) {
-      fogRef.current.color.copy(dayFogCol).lerp(atomicFogCol, Math.min(1, b + shockPulse * 0.25));
-      fogRef.current.density = THREE.MathUtils.lerp(0.00022, 0.0018, b) + shockPulse * 0.00035;
+      fogRef.current.color
+        .copy(dayFogCol)
+        .lerp(atomicFogCol, Math.min(1, b + shockPulse * 0.25))
+        .lerp(furnaceFogCol, furnaceInferno * 0.76);
+      fogRef.current.density =
+        THREE.MathUtils.lerp(0.00022, 0.0018, b) +
+        shockPulse * 0.00035 +
+        furnaceInferno * 0.00075;
     }
     if (ambientRef.current) {
-      ambientRef.current.color.copy(dayAmbCol).lerp(atomicAmbCol, b);
-      ambientRef.current.intensity = THREE.MathUtils.lerp(0.22, 0.32, b) + shockPulse * 0.14 - chargeTension * 0.04;
+      ambientRef.current.color
+        .copy(dayAmbCol)
+        .lerp(atomicAmbCol, b)
+        .lerp(furnaceAmbCol, furnaceInferno * 0.68);
+      ambientRef.current.intensity =
+        (THREE.MathUtils.lerp(0.22, 0.32, b) +
+          shockPulse * 0.14 -
+          chargeTension * 0.04) *
+          (1 - furnaceInferno * 0.42);
     }
     if (hemiRef.current) {
-      hemiRef.current.intensity = THREE.MathUtils.lerp(0.72, 0.45, b) + shockPulse * 0.28;
+      hemiRef.current.intensity =
+        (THREE.MathUtils.lerp(0.72, 0.45, b) + shockPulse * 0.28) *
+        (1 - furnaceInferno * 0.36);
     }
 
     if (skyMeshRef.current) {
@@ -209,8 +242,15 @@ export function WorldAtmosphere({
 
     const sun = sunLightRef.current;
     if (sun) {
-      sun.color.copy(daySunCol).lerp(atomicSunCol, Math.min(1, b + shockPulse * 0.65));
-      sun.intensity = THREE.MathUtils.lerp(2.65, 1.35, b) * (1 - chargeTension * 0.22) + shockPulse * 2.85;
+      sun.color
+        .copy(daySunCol)
+        .lerp(atomicSunCol, Math.min(1, b + shockPulse * 0.65))
+        .lerp(furnaceSunCol, Math.min(1, furnaceInferno * 0.82 + furnaceFlash * 0.4));
+      sun.intensity =
+        THREE.MathUtils.lerp(2.65, 1.35, b) * (1 - chargeTension * 0.22) +
+        shockPulse * 2.85 +
+        furnaceInferno * 1.45 +
+        furnaceFlash * 1.95;
       // Snap shadow camera target to texel grid around player to eliminate shadow shimmer;
       // swing key-light angle during detonation shockwave so real shadows sweep across terrain.
       const px = Math.round(playerPosRef.current.x / shadowTexel) * shadowTexel;

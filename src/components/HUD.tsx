@@ -187,7 +187,11 @@ export const HUD: React.FC<HUDProps> = ({
               </span>
               <span style={{ color: '#cbd5e1', fontSize: '10px' }}>
                 {waveStatus.clearingCountdown > 0
-                  ? `SLAIN · NEXT ${waveStatus.clearingCountdown.toFixed(1)}s`
+                  ? `SLAIN · REVIVES IN ${
+                      waveStatus.clearingCountdown >= 60
+                        ? `${Math.floor(waveStatus.clearingCountdown / 60)}:${String(Math.floor(waveStatus.clearingCountdown % 60)).padStart(2, '0')}`
+                        : `${Math.ceil(waveStatus.clearingCountdown)}s`
+                    }`
                   : `${waveStatus.bossHp ?? 0} / ${waveStatus.bossMaxHp}`}
               </span>
             </div>
@@ -245,7 +249,10 @@ export const HUD: React.FC<HUDProps> = ({
             <span style={{ opacity: 0.45 }}>•</span>
             {waveStatus.clearingCountdown > 0 ? (
               <span>
-                CLEARED · NEXT {waveStatus.clearingCountdown.toFixed(1)}s
+                CLEARED · REVIVES IN{' '}
+                {waveStatus.clearingCountdown >= 60
+                  ? `${Math.floor(waveStatus.clearingCountdown / 60)}:${String(Math.floor(waveStatus.clearingCountdown % 60)).padStart(2, '0')}`
+                  : `${Math.ceil(waveStatus.clearingCountdown)}s`}
               </span>
             ) : (
               <span>

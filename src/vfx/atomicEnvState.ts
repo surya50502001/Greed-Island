@@ -24,7 +24,23 @@ export const sharedAtomicDistortCenterUniform = {
   value: new THREE.Vector2(0.5, 0.5),
 };
 
+/** World-space epicenter of the active Igris Wrath Furnace blast. */
+export const sharedIgrisOriginUniform = {
+  value: new THREE.Vector3(),
+};
+
+/**
+ * x = radial furnace blast wave distance in meters (-1 when inactive)
+ * y = sustained 10s+ furnace inferno intensity (0..1)
+ * z = active bow charge heat glow (0..1)
+ * w = peak detonation flash/concussion impulse (0..1)
+ */
+export const sharedIgrisFurnaceUniform = {
+  value: new THREE.Vector4(-1, 0, 0, 0),
+};
+
 export function resetAtomicEnvState(): void {
   sharedAtomicShockUniform.value.set(-1, 0, 0, 0);
   sharedAtomicDistortCenterUniform.value.set(0.5, 0.5);
+  sharedIgrisFurnaceUniform.value.set(-1, 0, 0, 0);
 }

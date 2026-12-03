@@ -201,6 +201,8 @@ export class CharacterAnimationController {
     } else if (isComboAttack && stateDuration && stateDuration > 0) {
       const clipDur = nextAction.getClip().duration;
       nextAction.timeScale = clipDur > 0 ? clipDur / stateDuration : 1.0;
+    } else if (state === 'ArcherDraw') {
+      nextAction.timeScale = 1.85;
     } else {
       nextAction.timeScale = this.currentReverse ? -1.0 : 1.0;
     }

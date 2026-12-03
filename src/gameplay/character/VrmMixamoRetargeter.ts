@@ -73,6 +73,14 @@ const COMBAT_WEIGHT_SHIFT_CLIPS = new Set<string>([
   'Attack5',
   'Attack6',
   'Block',
+  'ArcherDraw',
+  'ArcherAim',
+  'ArcherRelease',
+  'ArcherIdle',
+  'ArcherWalkForward',
+  'ArcherWalkBack',
+  'ArcherWalkLeft',
+  'ArcherWalkRight',
 ]);
 
 /** Maps canonical Mixamo role keys -> ordered alias candidates (Mixamo + UE/Godot UAL/Mesh2Motion). */

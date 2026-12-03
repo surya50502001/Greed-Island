@@ -5,7 +5,7 @@
  * Android/iOS WebGL2 drivers never corrupt screen tiles into black rectangles.
  */
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -16,6 +16,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   sharedAtomicDistortCenterUniform,
   sharedAtomicShockUniform,
+  sharedIgrisFurnaceUniform,
 } from '../vfx/atomicEnvState';
 
 interface CinematicPostProcessingProps {
@@ -30,8 +31,10 @@ const NaNSanitizeShader = {
   uniforms: {
     tDiffuse: { value: null },
     uAtomicShock: { value: new THREE.Vector4(-1, 0, 0, 0) },
+    uIgrisFurnace: { value: new THREE.Vector4(-1, 0, 0, 0) },
     uDistortCenter: { value: new THREE.Vector2(0.5, 0.5) },
     uDistortEnabled: { value: 1 },
+    uTime: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -43,8 +46,10 @@ const NaNSanitizeShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform vec4 uAtomicShock;
+    uniform vec4 uIgrisFurnace;
     uniform vec2 uDistortCenter;
     uniform float uDistortEnabled;
+    uniform float uTime;
     varying vec2 vUv;
 
     vec3 sanitizePixel(vec3 c) {
@@ -80,6 +85,19 @@ const NaNSanitizeShader = {
           sampleUv = clamp(vUv - radialDir * waveDisp, vec2(0.002), vec2(0.998));
           chromaOffset = band * 0.0032;
         }
+
+        // Subtle heat-haze convective shimmer & radial blast ripple during Igris Furnace inferno
+        if (uIgrisFurnace.y > 0.01) {
+          float heatShimmer = sin(vUv.y * 46.0 - uTime * 9.5 + vUv.x * 14.0) * 0.0011 * uIgrisFurnace.y;
+          sampleUv = clamp(sampleUv + vec2(heatShimmer, heatShimmer * 0.45), vec2(0.002), vec2(0.998));
+        }
+        if (uIgrisFurnace.w > 0.01) {
+          float wavePos = clamp(0.06 + (1.0 - uIgrisFurnace.w) * 0.72, 0.06, 0.85);
+          float bandF = exp(-pow((dist - wavePos) / 0.12, 2.0)) * uIgrisFurnace.w;
+          float rippleF = sin((dist - wavePos) * 34.0) * 0.0065 * bandF;
+          sampleUv = clamp(sampleUv - radialDir * rippleF, vec2(0.002), vec2(0.998));
+          chromaOffset = max(chromaOffset, bandF * 0.0026);
+        }
       }
 
       vec4 centerPx = texture2D(tDiffuse, sampleUv);
@@ -109,6 +127,38 @@ const NaNSanitizeShader = {
         }
       }
 
+      // Rich Anime Thermobaric Crimson-Gold Color Grading during 10s+ Igris Furnace Blast
+      float furnaceGrade = clamp(uIgrisFurnace.y, 0.0, 1.0);
+      float furnaceCharge = clamp(uIgrisFurnace.z, 0.0, 1.0);
+      float furnaceFlash = clamp(uIgrisFurnace.w, 0.0, 1.0);
+      if (furnaceGrade > 0.005 || furnaceCharge > 0.04 || furnaceFlash > 0.005) {
+        float lumF = dot(col, vec3(0.299, 0.587, 0.114));
+        float gradeAmt = clamp(furnaceGrade * 0.92 + furnaceCharge * 0.24, 0.0, 1.0);
+
+        // Filmic shadow/midtone/highlight split-toning: obsidian-crimson shadows, molten amber highlights
+        vec3 shadowTint = col * vec3(0.92, 0.58, 0.52) + vec3(0.045, 0.006, 0.012);
+        vec3 midTint = col * vec3(1.18, 0.88, 0.62);
+        vec3 highTint = col * vec3(1.24, 1.05, 0.74);
+        vec3 graded = mix(shadowTint, midTint, smoothstep(0.08, 0.52, lumF));
+        graded = mix(graded, highTint, smoothstep(0.45, 1.15, lumF));
+
+        // Gentle filmic saturation + contrast polish without blowing out
+        float gradedLum = dot(graded, vec3(0.299, 0.587, 0.114));
+        graded = mix(vec3(gradedLum), graded, 1.16);
+        graded = pow(max(graded, vec3(0.0)), vec3(0.96, 1.0, 1.04));
+        col = mix(col, graded, gradeAmt);
+
+        // Warm crimson-amber edge vignette framing the towering pillar
+        float vigDist = length(vUv - vec2(0.5));
+        float vigMask = smoothstep(0.34, 0.92, vigDist);
+        col = mix(col, col * vec3(0.68, 0.36, 0.30), vigMask * gradeAmt * 0.52);
+
+        // Brief golden impact concussion flash (clean, never whiteout)
+        if (furnaceFlash > 0.01) {
+          col += vec3(0.62, 0.28, 0.07) * furnaceFlash * 0.42;
+        }
+      }
+
       gl_FragColor = vec4(col, clamp(centerPx.a, 0.0, 1.0));
     }
   `,
@@ -122,6 +172,9 @@ export function CinematicPostProcessing({
   reducedEffects = false,
 }: CinematicPostProcessingProps) {
   const { gl, scene, camera, size } = useThree();
+  const baseBloomRef = useRef({ strength: bloomStrength, threshold: bloomThreshold });
+  baseBloomRef.current.strength = bloomStrength;
+  baseBloomRef.current.threshold = bloomThreshold;
 
   const isMobileGpu =
     typeof window !== 'undefined' &&
@@ -137,6 +190,7 @@ export function CinematicPostProcessing({
     const renderPass = new RenderPass(scene, camera);
     const sp = new ShaderPass(NaNSanitizeShader);
     sp.uniforms.uAtomicShock = sharedAtomicShockUniform;
+    sp.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
     sp.uniforms.uDistortCenter = sharedAtomicDistortCenterUniform;
     const bloom = new UnrealBloomPass(
       new THREE.Vector2(size.width, size.height),
@@ -176,8 +230,15 @@ export function CinematicPostProcessing({
     };
   }, [composer, renderTarget]);
 
-  useFrame(() => {
+  useFrame(({ clock }) => {
     if (!enabled) return;
+    sanitizePass.uniforms.uTime.value = clock.getElapsedTime();
+    const igY = sharedIgrisFurnaceUniform.value.y;
+    const igZ = sharedIgrisFurnaceUniform.value.z;
+    const igW = sharedIgrisFurnaceUniform.value.w;
+    bloomPass.strength =
+      baseBloomRef.current.strength + igY * 0.06 + igZ * 0.04 + igW * 0.12;
+    bloomPass.threshold = Math.max(1.08, baseBloomRef.current.threshold - igY * 0.14 - igW * 0.12);
     composer.render();
   }, 1);
 

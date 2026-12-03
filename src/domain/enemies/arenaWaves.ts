@@ -16,7 +16,7 @@ export interface ArenaWaveStatus {
   bossMaxHp?: number;
 }
 
-export const WAVE_CLEAR_DELAY_SEC = 3.0;
+export const WAVE_CLEAR_DELAY_SEC = 62.0;
 
 /** Single towering boss monster per encounter so all spells can be showcased cleanly. */
 export function computeWaveEnemyCount(_wave: number): number {
