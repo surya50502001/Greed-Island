@@ -1590,7 +1590,6 @@ export function App() {
             <SafeSanctuaryCity
               playerPosRef={playerPosRef}
               nearbyBuildingId={nearbyBuilding?.id ?? null}
-              claimedBuildings={persistence.claimedBuildings}
               onSelectBuilding={handleOpenBuilding}
             />
           </Suspense>

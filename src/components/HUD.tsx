@@ -14,10 +14,7 @@ import {
   SHOP_ITEM_MAP,
   type PersistedPlayerState,
 } from '../core/playerPersistenceStore';
-import {
-  getSafeCityBuildings,
-  type InteractiveBuildingSpec,
-} from '../world/safeCity';
+import { type InteractiveBuildingSpec } from '../world/safeCity';
 import {
   ChargeIcon,
   EyeIcon,
@@ -139,8 +136,6 @@ export const HUD: React.FC<HUDProps> = ({
   onUsePotion,
   onQuickAccompany,
 }) => {
-  const totalBuildings = getSafeCityBuildings().length;
-  const discoveredCount = persistence?.discoveredBuildings.length ?? 0;
   const activeStyle = deckState ? COMBAT_STYLES[deckState.combatStyle] : null;
   const equippedArmor = persistence?.equippedArmorId
     ? SHOP_ITEM_MAP.get(persistence.equippedArmorId)
@@ -491,7 +486,7 @@ export const HUD: React.FC<HUDProps> = ({
                 fontWeight: 700,
               }}
             >
-              Antokiba Haven · Anti-Magic Dome · {discoveredCount}/{totalBuildings} Buildings
+              Antokiba Haven · Anti-Magic Dome (Walk-In Houses)
             </div>
           )}
 

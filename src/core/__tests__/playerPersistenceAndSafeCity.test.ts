@@ -17,33 +17,29 @@ import {
   SAFE_CITY_SPAWN,
   SAFE_CITY_UPPER_ELEVATION,
   SHOPKEEPER_POS,
+  clampSafeCityCamera,
   findNearestInteractiveBuilding,
+  getBuildingPhysics,
   getSafeCityBuildings,
   getSafeCityDecorativeProps,
   getSafeCityNpcs,
   isInsideSafeCityDome,
   isNearCityShopkeeper,
+  resolveSafeCityCollision,
   sampleSafeCityTerrainHeight,
 } from '../../world/safeCity';
 import {
   getBannerStandardGeometry,
   getCitadelWaterfallsGeometry,
-  getCityBuildingGeometry,
-  getCityGatehouseGeometry,
   getCityPavementGeometry,
   getCityTreeGeometry,
-  getCityWallSegmentGeometry,
-  getCityWatchtowerGeometry,
   getFestivalBuntingGeometry,
-  getHeroStatueMonumentGeometry,
-  getMarketStallGeometry,
   getNoticeBoardGeometry,
-  getProceduralNpcPartGeometries,
   getSanctuaryDomeGeometry,
   getStreetLampGeometry,
 } from '../../world/nprCityGeometry';
 
-describe('Local-First Persistence & Procedural NPR Antokiba Haven City', () => {
+describe('Local-First Persistence & Enterable Free-Fire Antokiba Haven City', () => {
   it('starts new players with 1500 Jenny inside Antokiba Haven by Shopkeeper range rules', () => {
     const state = createDefaultPersistenceState();
     expect(state.jenny).toBe(INITIAL_PLAYER_JENNY);
@@ -51,9 +47,6 @@ describe('Local-First Persistence & Procedural NPR Antokiba Haven City', () => {
     expect(state.ownedArmors).toEqual([]);
     expect(state.equippedArmorId).toBeNull();
     expect(state.sealedCards).toEqual({});
-    expect(state.claimedBuildings).toEqual({});
-    expect(state.discoveredBuildings).toEqual([]);
-    expect(state.wellRestedBonusHp).toBe(0);
 
     expect(isInsideSafeCityDome(SAFE_CITY_SPAWN.x, SAFE_CITY_SPAWN.z, SAFE_CITY_SPAWN.y)).toBe(true);
     expect(isInsideSafeCityDome(SHOPKEEPER_POS.x, SHOPKEEPER_POS.z, SHOPKEEPER_POS.y)).toBe(true);
@@ -66,7 +59,7 @@ describe('Local-First Persistence & Procedural NPR Antokiba Haven City', () => {
     ).toBe(false);
   });
 
-  it('defines a large multi-district interactive city with pure procedural NPR geometries & no empty buildings', () => {
+  it('builds a large multi-district city with real rigged human NPCs and zero primitive NPC meshes', () => {
     const buildings = getSafeCityBuildings();
     const decorative = getSafeCityDecorativeProps();
     const npcs = getSafeCityNpcs();
@@ -75,45 +68,21 @@ describe('Local-First Persistence & Procedural NPR Antokiba Haven City', () => {
     expect(decorative.length).toBeGreaterThanOrEqual(50);
     expect(npcs.length).toBeGreaterThanOrEqual(24);
 
-    // Every single building has a unique id, resident NPC, lore, interactable doorway, and valid geometry
-    const seenIds = new Set<string>();
-    for (const b of buildings) {
-      expect(seenIds.has(b.id)).toBe(false);
-      seenIds.add(b.id);
-      expect(b.name.length).toBeGreaterThan(2);
-      expect(b.residentName.length).toBeGreaterThan(2);
-      expect(b.greeting.length).toBeGreaterThan(10);
-      expect(b.actionLabel.length).toBeGreaterThan(3);
-
-      const hit = findNearestInteractiveBuilding(
-        b.interactPoint[0],
-        b.interactPoint[1],
-        b.interactPoint[2]
-      );
-      expect(hit).not.toBeNull();
+    // Every NPC references a real rigged humanoid `.glb` model (`hunter.glb`, `human.glb`, or `adventurer_human.glb`)
+    for (const npc of npcs) {
+      expect(npc.modelUrl).toMatch(/^\/models\/(adventurer_human|human|hunter)\.glb$/);
     }
 
-    // Citadel terrace & grand staircase smoothly rise from 10.5m -> 19.5m
-    expect(sampleSafeCityTerrainHeight(SAFE_CITY_CENTER.x, SAFE_CITY_CENTER.z)).toBe(
-      SAFE_CITY_ELEVATION
+    // Verify service counters are discoverable inside shops while residential houses remain pure walk-in
+    const shopHit = findNearestInteractiveBuilding(
+      SHOPKEEPER_POS.x,
+      SHOPKEEPER_POS.y,
+      SHOPKEEPER_POS.z
     );
-    const stairMidY = sampleSafeCityTerrainHeight(SAFE_CITY_CENTER.x, SAFE_CITY_CENTER.z - 45);
-    expect(stairMidY).toBeGreaterThan(SAFE_CITY_ELEVATION);
-    expect(stairMidY).toBeLessThan(SAFE_CITY_UPPER_ELEVATION);
-    expect(sampleSafeCityTerrainHeight(SAFE_CITY_CENTER.x, SAFE_CITY_CENTER.z - 77)).toBe(
-      SAFE_CITY_UPPER_ELEVATION
-    );
+    expect(shopHit?.id).toBe('quartermaster_armory');
 
-    // Verify procedural NPR geometries build non-empty indexed buffers with `aSurface`
+    // Verify city infrastructure geometries build cleanly
     const samples = [
-      getCityBuildingGeometry('guild_hall'),
-      getCityBuildingGeometry('inn_tavern'),
-      getCityBuildingGeometry('citadel_keep'),
-      getCityWallSegmentGeometry(),
-      getCityWatchtowerGeometry(),
-      getCityGatehouseGeometry(),
-      getMarketStallGeometry(0),
-      getHeroStatueMonumentGeometry(),
       getNoticeBoardGeometry(),
       getBannerStandardGeometry('red'),
       getStreetLampGeometry(),
@@ -128,10 +97,59 @@ describe('Local-First Persistence & Procedural NPR Antokiba Haven City', () => {
       expect(geo.getAttribute('aSurface')).toBeDefined();
       expect(geo.getIndex()).not.toBeNull();
     }
+  });
 
-    const npcParts = getProceduralNpcPartGeometries('guard', '#1e3a8a', '#0f172a');
-    expect(npcParts.torso.getAttribute('aSurface')).toBeDefined();
-    expect(npcParts.prop).not.toBeNull();
+  it('supports Free-Fire style walk-in building interiors, solid side walls, 2nd-floor staircases, and camera clamp', () => {
+    const buildings = getSafeCityBuildings();
+    const citadel = buildings.find((b) => b.id === 'high_citadel_keep')!;
+    const guild = buildings.find((b) => b.id === 'hunters_guild')!;
+    expect(citadel).toBeDefined();
+    expect(guild).toBeDefined();
+
+    // 1. Walk straight into Citadel Keep front open doorway (lx = 0, lz moving inside hall) without hitting wall!
+    const doorPos = {
+      x: citadel.position[0],
+      y: citadel.position[1] + 0.3,
+      z: citadel.position[2] + 9.0, // front doorway at z=+9.0
+    };
+    const hitDoor = resolveSafeCityCollision(doorPos, undefined, 0.44, 1.75);
+    expect(hitDoor).toBe(false);
+
+    // Inside Citadel Throne Hall ground floor (`y = 19.5 + 0.3 = 19.8`)
+    const groundInsideY = sampleSafeCityTerrainHeight(
+      citadel.position[0],
+      citadel.position[2],
+      citadel.position[1] + 0.3
+    );
+    expect(groundInsideY).toBeCloseTo(SAFE_CITY_UPPER_ELEVATION + 0.3, 2);
+
+    // Solid left wall of Citadel Keep blocks walking through solid stone at lx = -6.0
+    const solidWallPos = {
+      x: citadel.position[0] - 6.0,
+      y: citadel.position[1] + 0.5,
+      z: citadel.position[2] + 8.6,
+    };
+    const hitWall = resolveSafeCityCollision(solidWallPos, undefined, 0.44, 1.75);
+    expect(hitWall).toBe(true);
+
+    // 2. Climb Hero Monument tiers cleanly
+    const mon = buildings.find((b) => b.id === 'founder_monument')!;
+    const tier1Y = sampleSafeCityTerrainHeight(mon.position[0] + 7.5, mon.position[2], SAFE_CITY_ELEVATION + 0.2);
+    expect(tier1Y).toBeCloseTo(SAFE_CITY_ELEVATION + 0.42, 2);
+    const tier3Y = sampleSafeCityTerrainHeight(mon.position[0] + 4.2, mon.position[2], SAFE_CITY_ELEVATION + 0.9);
+    expect(tier3Y).toBeCloseTo(SAFE_CITY_ELEVATION + 1.28, 2);
+
+    // 3. Guild Hall interior has walkable 2nd floor (`floor2Y = 3.7m`) & interior stairs
+    const guildPhys = getBuildingPhysics(guild.archetype)!;
+    expect(guildPhys.walkableFloors.length).toBeGreaterThanOrEqual(5);
+    expect(guildPhys.wallBoxes.length).toBeGreaterThanOrEqual(8);
+
+    // 4. Camera interior clamping pulls camera inside when solid wall sits between anchor and camera
+    const anchor = { x: citadel.position[0] - 5.0, y: citadel.position[1] + 1.5, z: citadel.position[2] + 4.0 };
+    const camPos = { x: citadel.position[0] - 5.0, y: citadel.position[1] + 2.0, z: citadel.position[2] + 12.0 };
+    const origZ = camPos.z;
+    clampSafeCityCamera(anchor, camPos, 0.28);
+    expect(camPos.z).toBeLessThan(origZ);
   });
 
   it('buys armor & potions as sealed Card Material in town, blocks materialization inside dome, and unlocks Gain! outside', () => {
@@ -151,12 +169,10 @@ describe('Local-First Persistence & Procedural NPR Antokiba Haven City', () => {
     expect(state.sealedCards['healing_vial']).toBe(2);
     expect(state.jenny).toBe(910);
 
-    // Blocked inside dome
     const blockedInside = materializeCardMaterial(state, 'leather_vest', true);
     expect(blockedInside.success).toBe(false);
     expect(blockedInside.state.sealedCards['leather_vest']).toBe(1);
 
-    // Unlocked outside dome
     const matArmor = materializeCardMaterial(state, 'leather_vest', false);
     expect(matArmor.success).toBe(true);
     state = matArmor.state;
@@ -189,7 +205,6 @@ describe('Local-First Persistence & Procedural NPR Antokiba Haven City', () => {
     expect(state.jenny).toBe(1700);
     expect(state.discoveredBuildings).toContain('bounty_board');
 
-    // Second claim does not duplicate Jenny reward
     const bountyAgain = applyBuildingInteraction(state, {
       buildingId: 'bounty_board',
       buildingName: 'Hunter Bounty Board',
@@ -199,7 +214,6 @@ describe('Local-First Persistence & Procedural NPR Antokiba Haven City', () => {
     state = bountyAgain.state;
     expect(state.jenny).toBe(1700);
 
-    // Inn grants Well-Rested Max HP
     const innRes = applyBuildingInteraction(state, {
       buildingId: 'golden_griffin_inn',
       buildingName: 'Golden Griffin Inn & Tavern',

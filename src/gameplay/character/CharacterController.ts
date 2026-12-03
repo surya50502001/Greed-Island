@@ -459,7 +459,7 @@ export class CharacterController {
       this.position.z += stepZ;
       this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
     }
-    const groundY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z);
+    const groundY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z, this.position.y);
     if (this.position.y < groundY) {
       this.position.y = groundY;
       this.velocity.y = 0;
@@ -776,7 +776,7 @@ export class CharacterController {
         this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
       }
 
-      const floorY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z) + 0.4;
+      const floorY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z, this.position.y) + 0.4;
       if (this.position.y < floorY) {
         this.position.y = floorY;
         if (this.velocity.y < 0) this.velocity.y = 0;
@@ -815,7 +815,7 @@ export class CharacterController {
       const waterY = this.worldPhysics.getWaterSurfaceY
         ? this.worldPhysics.getWaterSurfaceY(this.position.x, this.position.z, this.elapsedTime)
         : -999;
-      const groundHereY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z);
+      const groundHereY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z, this.position.y);
       const submersion = waterY - this.position.y;
       const waterDepth = waterY - groundHereY;
       inWater = submersion > 0.05 && waterDepth > 0.05;
@@ -1019,7 +1019,7 @@ export class CharacterController {
         this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
       }
 
-      const groundY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z);
+      const groundY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z, this.position.y);
       if (
         this.position.y <= groundY ||
         (isFlashStepping &&

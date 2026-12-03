@@ -1,21 +1,21 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
+import { Html, useGLTF } from '@react-three/drei';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { buildAdventurerAnimationClips } from '../gameplay/character/HumanAnimationClips';
+import { retargetMixamoToVrm } from '../gameplay/character/VrmMixamoRetargeter';
+import { getNprCityAtlasTexture } from '../world/nprCityTextures';
 import {
   getBannerStandardGeometry,
   getCitadelWaterfallsGeometry,
-  getCityBuildingGeometry,
-  getCityGatehouseGeometry,
   getCityPavementGeometry,
   getCityTreeGeometry,
-  getCityWallSegmentGeometry,
-  getCityWatchtowerGeometry,
+  getCityWallSegmentData,
+  getCityWatchtowerData,
+  getEnterableGatehouseData,
   getFestivalBuntingGeometry,
-  getHeroStatueMonumentGeometry,
-  getMarketStallGeometry,
   getNoticeBoardGeometry,
-  getProceduralNpcPartGeometries,
   getSanctuaryDomeGeometry,
   getStreetLampGeometry,
 } from '../world/nprCityGeometry';
@@ -24,6 +24,7 @@ import {
   SAFE_CITY_DOME_RADIUS,
   SAFE_CITY_ELEVATION,
   SAFE_CITY_UPPER_ELEVATION,
+  getBuildingPhysics,
   getSafeCityBuildings,
   getSafeCityDecorativeProps,
   getSafeCityNpcs,
@@ -53,10 +54,10 @@ const NPR_CITY_VERTEX_SHADER = /* glsl */ `
 
     // Gentle wind flutter on hanging cloth banners/buntings (5) and foliage canopy sway (7)
     if (aSurface > 4.5 && aSurface < 5.5) {
-      float wave = sin(uTime * 2.8 + localP.x * 0.9 + localP.y * 0.7) * 0.065;
+      float wave = sin(uTime * 2.8 + localP.x * 0.9 + localP.y * 0.7) * 0.06;
       localP.z += wave * smoothstep(0.5, 4.5, abs(localP.y));
     } else if (aSurface > 6.5) {
-      float sway = sin(uTime * 1.9 + localP.x * 0.55 + localP.z * 0.55) * 0.09;
+      float sway = sin(uTime * 1.9 + localP.x * 0.55 + localP.z * 0.55) * 0.085;
       localP.x += sway * smoothstep(2.0, 6.5, localP.y);
       localP.z += sway * 0.65 * smoothstep(2.0, 6.5, localP.y);
     }
@@ -75,6 +76,7 @@ const NPR_CITY_VERTEX_SHADER = /* glsl */ `
 `;
 
 const NPR_CITY_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uAtlas;
   uniform vec3 uSunDir;
   uniform float uTime;
   uniform vec3 uHighlightPos;
@@ -86,12 +88,6 @@ const NPR_CITY_FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vUv;
   varying float vSurface;
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-
   void main() {
     vec3 N = normalize(vWorldNormal);
     vec3 L = normalize(uSunDir);
@@ -101,98 +97,67 @@ const NPR_CITY_FRAGMENT_SHADER = /* glsl */ `
     float nDotL = dot(N, L);
     float absNDotV = clamp(abs(dot(N, V)), 0.0, 1.0);
 
-    vec3 albedo = vColor;
+    // Sample crisp painted 4x2 architectural texture atlas tile matching aSurface (0..7)
+    float surfClamped = clamp(floor(vSurface + 0.5), 0.0, 7.0);
+    float colIdx = mod(surfClamped, 4.0);
+    float rowIdx = floor(surfClamped / 4.0);
+    vec2 tileUv = vec2(0.025) + fract(vUv) * 0.95;
+    vec2 atlasUv = vec2(
+      (colIdx + tileUv.x) * 0.25,
+      1.0 - (rowIdx + 1.0 - tileUv.y) * 0.5
+    );
+    vec3 texSample = texture2D(uAtlas, atlasUv).rgb;
+
+    int surf = int(surfClamped + 0.1);
+    vec3 albedo = vColor * texSample;
     vec3 emissive = vec3(0.0);
 
-    int surf = int(vSurface + 0.5);
-
-    if (surf == 0) {
-      // Stucco plaster: subtle warm plaster variation
-      float plaster = 0.96 + 0.04 * sin(vWorldPos.x * 5.0) * cos(vWorldPos.y * 6.0);
-      albedo *= plaster;
-    } else if (surf == 1) {
-      // Carved oak timber grain
-      float grain = 0.91 + 0.09 * sin(vWorldPos.y * 16.0 + vWorldPos.x * 4.5 + vWorldPos.z * 4.5);
-      albedo *= grain;
-    } else if (surf == 2) {
-      // Scalloped roof slate / terracotta shingles
-      float row = floor(vUv.y * 4.2);
-      float colShift = mod(row, 2.0) * 0.5;
-      float tileX = fract(vUv.x * 5.5 + colShift);
-      float tileY = fract(vUv.y * 4.2);
-      float mortar = smoothstep(0.0, 0.14, tileY) * smoothstep(0.0, 0.1, tileX) * (1.0 - smoothstep(0.92, 1.0, tileX));
-      float shingleTint = 0.92 + 0.12 * hash21(vec2(floor(vUv.x * 5.5 + colShift), row));
-      albedo *= shingleTint * mix(0.76, 1.06, mortar);
-    } else if (surf == 3) {
-      // Ashlar masonry & courtyard cobblestones
-      float bx = floor(vWorldPos.x * 0.72 + vWorldPos.z * 0.72 + floor(vWorldPos.y * 1.4) * 0.5);
-      float by = floor(vWorldPos.y * 1.4 + vWorldPos.z * 0.72);
-      float brickTone = 0.91 + 0.14 * hash21(vec2(bx, by));
-      float lineY = abs(fract(vWorldPos.y * 1.4) - 0.5);
-      float lineX = abs(fract((vWorldPos.x + vWorldPos.z) * 0.72 + mod(floor(vWorldPos.y * 1.4), 2.0) * 0.5) - 0.5);
-      float seam = smoothstep(0.42, 0.49, max(lineX, lineY));
-      albedo *= brickTone * mix(1.0, 0.78, seam * 0.55);
+    if (surf == 2 || surf == 3 || surf == 5 || surf == 7) {
+      // Slightly lift tintable bright roof/stone/foliage values so atlas pattern pops
+      albedo *= 1.12;
     } else if (surf == 4) {
-      // Warm candlelit windows, lanterns, or bounty flyers with dark iron mullions
-      float mx = abs(fract(vUv.x) - 0.5);
-      float my = abs(fract(vUv.y) - 0.5);
-      float mullion = smoothstep(0.41, 0.48, max(mx, my));
-      float pulse = 0.94 + 0.06 * sin(uTime * 2.2 + vWorldPos.x + vWorldPos.z);
-      albedo = mix(albedo * 1.15, vec3(0.18, 0.14, 0.12), mullion * 0.85);
-      emissive = albedo * (1.0 - mullion * 0.85) * 0.55 * pulse;
-    } else if (surf == 5) {
-      // Heraldic guild cloth banners & striped awnings
-      float weave = 0.95 + 0.05 * sin(vWorldPos.y * 18.0);
-      albedo *= weave;
-    } else if (surf == 6) {
-      // Sculpted heroic marble & citadel ornate stone
-      float vein = 0.95 + 0.08 * sin(vWorldPos.y * 1.8 + sin(vWorldPos.x * 2.3) * 1.4);
-      albedo *= vein;
-    } else if (surf == 7) {
-      // Botanical sakura blossoms & sunlit oak foliage
-      float dapple = 0.92 + 0.12 * sin(vWorldPos.x * 3.8 + vWorldPos.z * 3.4 + vWorldPos.y * 2.2);
-      albedo *= dapple;
+      // Warm candlelit leaded windows & glowing street lamps
+      float pulse = 0.92 + 0.08 * sin(uTime * 2.2 + vWorldPos.x + vWorldPos.z);
+      albedo = mix(vColor, texSample * vColor * 1.18, 0.88);
+      emissive = texSample * vColor * 0.58 * pulse;
     }
 
     // 3-Band Anime NPR Cel Lighting + Warm Sun / Cool Periwinkle Shadow Shift
     float halfLambert = nDotL * 0.5 + 0.5;
-    float shadowMask = smoothstep(0.36, 0.48, halfLambert);
-    float highlightMask = smoothstep(0.76, 0.88, halfLambert);
+    float shadowMask = smoothstep(0.34, 0.46, halfLambert);
+    float highlightMask = smoothstep(0.75, 0.87, halfLambert);
 
-    vec3 shadowTint = vec3(0.56, 0.63, 0.82); // Crisp anime cool cobalt-violet shadow
+    vec3 shadowTint = vec3(0.60, 0.66, 0.85);
     vec3 midTint = vec3(1.0, 0.98, 0.94);
-    vec3 hiTint = vec3(1.16, 1.11, 0.98);
+    vec3 hiTint = vec3(1.15, 1.10, 0.98);
 
     vec3 lightCol = mix(shadowTint, mix(midTint, hiTint, highlightMask), shadowMask);
-    // Warm sunlit sky fill on upward normals
-    float skyFill = smoothstep(-0.2, 0.8, N.y) * 0.12;
-    lightCol += vec3(0.12, 0.15, 0.22) * skyFill;
+    lightCol += vec3(0.14, 0.17, 0.22) * smoothstep(-0.2, 0.85, N.y);
 
     vec3 finalRgb = albedo * lightCol + emissive;
 
-    // Subtle crisp NPR shadow pen hatching (near/mid distance)
-    float distFade = 1.0 - smoothstep(32.0, 145.0, camDist);
-    if (nDotL < -0.1 && distFade > 0.01 && surf != 4) {
-      float diag = sin((gl_FragCoord.x + gl_FragCoord.y) * 0.82);
-      float hatch = smoothstep(0.35, 0.85, diag) * smoothstep(-0.1, -0.65, nDotL) * distFade;
-      finalRgb *= 1.0 - hatch * 0.22;
+    // Subtle crisp NPR ink pen hatching inside deep cast shadows
+    float distFade = 1.0 - smoothstep(34.0, 145.0, camDist);
+    if (nDotL < -0.12 && distFade > 0.01 && surf != 4) {
+      float diag = sin((gl_FragCoord.x + gl_FragCoord.y) * 0.8);
+      float hatch = smoothstep(0.38, 0.85, diag) * smoothstep(-0.12, -0.65, nDotL) * distFade;
+      finalRgb *= 1.0 - hatch * 0.2;
     }
 
-    // Crisp Anime Ink Contour Rim on silhouettes (buildings, characters, roofs)
-    float inkThreshold = surf == 3 ? 0.12 : 0.22;
-    float inkRim = (1.0 - smoothstep(inkThreshold * 0.45, inkThreshold, absNDotV)) * distFade;
-    finalRgb = mix(finalRgb, vec3(0.08, 0.07, 0.11), inkRim * (surf == 4 ? 0.15 : 0.72));
+    // Crisp Anime Ink Contour Rim along building silhouettes
+    float inkThreshold = surf == 3 ? 0.10 : 0.20;
+    float inkRim = (1.0 - smoothstep(inkThreshold * 0.42, inkThreshold, absNDotV)) * distFade;
+    finalRgb = mix(finalRgb, vec3(0.08, 0.07, 0.11), inkRim * (surf == 4 ? 0.15 : 0.65));
 
-    // Gentle golden interaction pulse highlight around the currently targeted building entrance
+    // Gentle highlight around nearby Guild / Shop counter
     if (uHighlightActive > 0.5) {
       float dHigh = length(vWorldPos.xz - uHighlightPos.xz);
-      float aura = (1.0 - smoothstep(3.5, 11.5, dHigh)) * (0.5 + 0.5 * sin(uTime * 4.0));
-      finalRgb += vec3(0.25, 0.18, 0.04) * aura * 0.28;
+      float aura = (1.0 - smoothstep(2.0, 7.5, dHigh)) * (0.5 + 0.5 * sin(uTime * 4.0));
+      finalRgb += vec3(0.24, 0.18, 0.04) * aura * 0.22;
     }
 
-    // Soft atmospheric valley aerial perspective far from town
-    float aerial = 1.0 - exp(-max(0.0, camDist - 240.0) * 0.00055);
-    finalRgb = mix(finalRgb, vec3(0.55, 0.72, 0.90), clamp(aerial * 0.65, 0.0, 0.7));
+    float aerial = 1.0 - exp(-max(0.0, camDist - 250.0) * 0.00052);
+    finalRgb = mix(finalRgb, vec3(0.55, 0.72, 0.90), clamp(aerial * 0.62, 0.0, 0.68));
 
     gl_FragColor = vec4(finalRgb, 1.0);
   }
@@ -271,9 +236,9 @@ const DOME_FRAGMENT_SHADER = /* glsl */ `
     vec3 goldRune = vec3(0.99, 0.82, 0.34);
     vec3 col = mix(cyanCore, goldRune, groundBand * 0.55 + hex * 0.35);
 
-    float alpha = fresnel * 0.22 + hex * (0.09 + 0.12 * sweep) + groundBand * 0.22 + playerProx * (0.30 * hex + 0.12);
+    float alpha = fresnel * 0.20 + hex * (0.08 + 0.10 * sweep) + groundBand * 0.20 + playerProx * (0.30 * hex + 0.12);
     alpha *= smoothstep(1.0, 0.68, heightNorm) * 0.65 + 0.25;
-    alpha = clamp(alpha, 0.018, 0.52);
+    alpha = clamp(alpha, 0.015, 0.50);
 
     gl_FragColor = vec4(col * (1.05 + playerProx * 0.5), alpha);
   }
@@ -306,30 +271,20 @@ const SIGIL_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 function getBuildingGeo(archetype: InteractiveMeshArchetype): THREE.BufferGeometry {
-  switch (archetype) {
-    case 'market_0':
-      return getMarketStallGeometry(0);
-    case 'market_1':
-      return getMarketStallGeometry(1);
-    case 'market_2':
-      return getMarketStallGeometry(2);
-    case 'hero_statue':
-      return getHeroStatueMonumentGeometry();
-    case 'notice_board':
-      return getNoticeBoardGeometry();
-    default:
-      return getCityBuildingGeometry(archetype);
+  if (archetype === 'notice_board') {
+    return getNoticeBoardGeometry();
   }
+  return getBuildingPhysics(archetype)!.geometry;
 }
 
 function getDecorativeGeo(kind: DecorativePropKind): THREE.BufferGeometry {
   switch (kind) {
     case 'wall':
-      return getCityWallSegmentGeometry();
+      return getCityWallSegmentData().geometry;
     case 'watchtower':
-      return getCityWatchtowerGeometry();
+      return getCityWatchtowerData().geometry;
     case 'gatehouse':
-      return getCityGatehouseGeometry();
+      return getEnterableGatehouseData().geometry;
     case 'banner_red':
       return getBannerStandardGeometry('red');
     case 'banner_blue':
@@ -345,7 +300,6 @@ function getDecorativeGeo(kind: DecorativePropKind): THREE.BufferGeometry {
   }
 }
 
-/** Instanced batch for decorative procedural fortress walls, lamps, banners & park sakura trees. */
 const InstancedCityPropBatch: React.FC<{
   geometry: THREE.BufferGeometry;
   material: THREE.ShaderMaterial;
@@ -382,163 +336,220 @@ const InstancedCityPropBatch: React.FC<{
   );
 });
 
-/** Pure Procedural Articulated NPR Humanoid Citizen / Shopkeeper / Guard. */
-const ProceduralCityNpc: React.FC<{
+/**
+ * Real Rigged Human City NPC loaded from `/models/adventurer_human.glb`, `/models/human.glb`,
+ * or `/models/hunter.glb`, animated via Mixamo human mocap clips + role-based clothing tints!
+ */
+const HumanCityNpc: React.FC<{
   spec: SafeCityNpcSpec;
-  material: THREE.ShaderMaterial;
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
-  isNearActiveBuilding: boolean;
+  isNearActiveService: boolean;
+  hasServiceCounter: boolean;
   onSelectBuildingById: (buildingId: string) => void;
-}> = React.memo(({ spec, material, playerPosRef, isNearActiveBuilding, onSelectBuildingById }) => {
-  const parts = useMemo(
-    () => getProceduralNpcPartGeometries(spec.role, spec.shirtColor, spec.hairColor),
-    [spec.role, spec.shirtColor, spec.hairColor]
-  );
+}> = React.memo(
+  ({ spec, playerPosRef, isNearActiveService, hasServiceCounter, onSelectBuildingById }) => {
+    const { scene, animations } = useGLTF(spec.modelUrl);
+    const mixamoGltf = useGLTF('/models/animations_mixamo.glb');
+    const rootRef = useRef<THREE.Group>(null);
+    const mixerRef = useRef<THREE.AnimationMixer | null>(null);
+    const walkActionRef = useRef<THREE.AnimationAction | null>(null);
+    const idleActionRef = useRef<THREE.AnimationAction | null>(null);
+    const isWalkingRef = useRef(false);
 
-  const rootRef = useRef<THREE.Group>(null);
-  const bodyBounceRef = useRef<THREE.Group>(null);
-  const leftArmRef = useRef<THREE.Group>(null);
-  const rightArmRef = useRef<THREE.Group>(null);
-  const leftLegRef = useRef<THREE.Group>(null);
-  const rightLegRef = useRef<THREE.Group>(null);
+    const rigged = useMemo(() => {
+      const clone = cloneSkinned(scene);
+      clone.updateMatrixWorld(true);
+      const isVrm = Boolean(clone.getObjectByName('J_Bip_C_Hips'));
+      const box = new THREE.Box3().setFromObject(clone);
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const targetHeight = spec.role === 'guard' ? 1.78 : spec.role === 'elder' ? 1.64 : 1.70;
+      const nScale = size.y > 0.05 ? targetHeight / size.y : 1;
+      const offsetY = isFinite(box.min.y) ? -box.min.y * nScale : 0;
 
-  const phaseSeed = useMemo(() => {
-    let h = 0;
-    for (let i = 0; i < spec.id.length; i++) h = (h * 31 + spec.id.charCodeAt(i)) | 0;
-    return (Math.abs(h) % 628) / 100;
-  }, [spec.id]);
+      const clonedMats: THREE.Material[] = [];
+      clone.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const isArray = Array.isArray(mesh.material);
+        const rawMats = isArray
+          ? (mesh.material as THREE.Material[])
+          : [mesh.material as THREE.Material];
+        const tuned = rawMats.map((m) => {
+          if (!m) return m;
+          const cm = m.clone();
+          if ((cm as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+            const std = cm as THREE.MeshStandardMaterial;
+            if (/Shirt|Tunic|Torso|Cloth|Armor|Coat|Jacket|Body|Dress|Top/i.test(std.name)) {
+              std.color.multiply(new THREE.Color(spec.shirtColor)).multiplyScalar(1.35);
+            } else if (/Hair/i.test(std.name)) {
+              std.color.lerp(new THREE.Color(spec.hairColor), 0.72);
+            } else if (/Face|Skin/i.test(std.name)) {
+              std.roughness = 0.88;
+              std.envMapIntensity = 0.25;
+            }
+          }
+          clonedMats.push(cm);
+          return cm;
+        });
+        mesh.material = isArray ? tuned : tuned[0];
+      });
 
-  useFrame((state, delta) => {
-    const grp = rootRef.current;
-    if (!grp) return;
+      const mixer = new THREE.AnimationMixer(clone);
+      const mocap = retargetMixamoToVrm(clone, mixamoGltf.scene, mixamoGltf.animations);
+      const hasNative = animations.some((c) => c.name === 'Walk' || c.name === 'Idle');
+      const fallback = hasNative ? animations : buildAdventurerAnimationClips(clone);
 
-    const dxP = grp.position.x - playerPosRef.current.x;
-    const dzP = grp.position.z - playerPosRef.current.z;
-    if (dxP * dxP + dzP * dzP > 155 * 155) return;
-
-    const dt = Math.min(delta, 0.05);
-    const t = state.clock.elapsedTime + phaseSeed;
-
-    let swingAmp = 0;
-    if (spec.patrolRadius > 0.15) {
-      const ang = t * (spec.patrolSpeed / Math.max(1, spec.patrolRadius));
-      const nextX = spec.homeX + Math.cos(ang) * spec.patrolRadius;
-      const nextZ = spec.homeZ + Math.sin(ang) * spec.patrolRadius;
-      const vx = nextX - grp.position.x;
-      const vz = nextZ - grp.position.z;
-      grp.position.set(nextX, spec.homeY, nextZ);
-      if (vx * vx + vz * vz > 1e-6) {
-        const targetYaw = Math.atan2(vx, vz);
-        let diff = targetYaw - grp.rotation.y;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        grp.rotation.y += diff * Math.min(1, dt * 6);
+      const merged = new Map<string, THREE.AnimationClip>();
+      for (const c of fallback) merged.set(c.name, c);
+      for (const mc of mocap) {
+        if (mc.tracks.length > 0) merged.set(mc.name, mc);
       }
-      swingAmp = 0.52;
-    } else {
-      const dToPlayer = Math.hypot(dxP, dzP);
-      if (dToPlayer < 14) {
-        const lookYaw = Math.atan2(
-          playerPosRef.current.x - spec.homeX,
-          playerPosRef.current.z - spec.homeZ
-        );
-        let diff = lookYaw - grp.rotation.y;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        grp.rotation.y += diff * Math.min(1, dt * 5);
-      } else {
-        grp.rotation.y = spec.yaw;
+
+      const actions: Record<string, THREE.AnimationAction> = {};
+      for (const clip of merged.values()) {
+        actions[clip.name] = mixer.clipAction(clip);
       }
-    }
 
-    const walkCycle = Math.sin(t * 5.4) * swingAmp;
-    const idleWave = swingAmp > 0 ? 0 : Math.sin(t * 2.2) * 0.08;
+      return { clone, isVrm, nScale, offsetY, mixer, actions, clonedMats };
+    }, [scene, animations, mixamoGltf, spec.hairColor, spec.role, spec.shirtColor]);
 
-    if (leftLegRef.current && rightLegRef.current) {
-      leftLegRef.current.rotation.x = walkCycle;
-      rightLegRef.current.rotation.x = -walkCycle;
-    }
-    if (leftArmRef.current && rightArmRef.current) {
-      leftArmRef.current.rotation.x = -walkCycle * 0.8 + idleWave;
-      rightArmRef.current.rotation.x = walkCycle * 0.8 - (spec.role === 'guard' ? 0.35 : idleWave);
-    }
-    if (bodyBounceRef.current) {
-      bodyBounceRef.current.position.y =
-        swingAmp > 0 ? Math.abs(Math.sin(t * 5.4)) * 0.045 : Math.sin(t * 2.1) * 0.015;
-    }
-  });
+    useEffect(() => {
+      mixerRef.current = rigged.mixer;
+      walkActionRef.current =
+        rigged.actions['Walk'] ?? rigged.actions['Run'] ?? rigged.actions['Idle'] ?? null;
+      idleActionRef.current =
+        rigged.actions['Idle'] ?? rigged.actions['Walk'] ?? null;
+      idleActionRef.current?.setLoop(THREE.LoopRepeat, Infinity).play();
 
-  const showLabel =
-    spec.role === 'shopkeeper' ||
-    spec.role === 'guildmaster' ||
-    spec.role === 'innkeeper' ||
-    spec.role === 'alchemist' ||
-    spec.role === 'blacksmith';
+      return () => {
+        rigged.mixer.stopAllAction();
+        for (const m of rigged.clonedMats) m.dispose();
+      };
+    }, [rigged]);
 
-  return (
-    <group
-      ref={rootRef}
-      position={[spec.homeX, spec.homeY, spec.homeZ]}
-      rotation={[0, spec.yaw, 0]}
-      onClick={(e) => {
-        const dist = Math.hypot(
-          spec.homeX - playerPosRef.current.x,
-          spec.homeZ - playerPosRef.current.z
-        );
-        if (dist <= 20) {
-          e.stopPropagation();
-          onSelectBuildingById(spec.linkedBuildingId);
+    const phaseSeed = useMemo(() => {
+      let h = 0;
+      for (let i = 0; i < spec.id.length; i++) h = (h * 31 + spec.id.charCodeAt(i)) | 0;
+      return (Math.abs(h) % 628) / 100;
+    }, [spec.id]);
+
+    useFrame((state, delta) => {
+      const grp = rootRef.current;
+      if (!grp) return;
+
+      const dxP = grp.position.x - playerPosRef.current.x;
+      const dzP = grp.position.z - playerPosRef.current.z;
+      if (dxP * dxP + dzP * dzP > 95 * 95) return;
+
+      const dt = Math.min(delta, 0.05);
+      const t = state.clock.elapsedTime + phaseSeed;
+
+      if (spec.patrolRadius > 0.15) {
+        const ang = t * (spec.patrolSpeed / Math.max(1, spec.patrolRadius));
+        const nextX = spec.homeX + Math.cos(ang) * spec.patrolRadius;
+        const nextZ = spec.homeZ + Math.sin(ang) * spec.patrolRadius;
+        const vx = nextX - grp.position.x;
+        const vz = nextZ - grp.position.z;
+        grp.position.set(nextX, spec.homeY, nextZ);
+        if (vx * vx + vz * vz > 1e-6) {
+          const targetYaw = Math.atan2(vx, vz);
+          let diff = targetYaw - grp.rotation.y;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          grp.rotation.y += diff * Math.min(1, dt * 6);
         }
-      }}
-    >
-      <group ref={bodyBounceRef}>
-        <mesh geometry={parts.torso} material={material} position={[0, 0.82, 0]} />
-        <mesh geometry={parts.head} material={material} position={[0, 1.4, 0]} />
-        <group ref={leftArmRef} position={[-0.29, 1.32, 0]}>
-          <mesh geometry={parts.arm} material={material} />
-        </group>
-        <group ref={rightArmRef} position={[0.29, 1.32, 0]}>
-          <mesh geometry={parts.arm} material={material} />
-          {parts.prop && <mesh geometry={parts.prop} material={material} />}
-        </group>
-        <group ref={leftLegRef} position={[-0.11, 0.78, 0]}>
-          <mesh geometry={parts.leg} material={material} />
-        </group>
-        <group ref={rightLegRef} position={[0.11, 0.78, 0]}>
-          <mesh geometry={parts.leg} material={material} />
-        </group>
-      </group>
+        if (!isWalkingRef.current && walkActionRef.current) {
+          idleActionRef.current?.fadeOut(0.2);
+          walkActionRef.current.reset().fadeIn(0.2).play();
+          isWalkingRef.current = true;
+        }
+      } else {
+        const dToPlayer = Math.hypot(dxP, dzP);
+        if (dToPlayer < 12) {
+          const lookYaw = Math.atan2(
+            playerPosRef.current.x - spec.homeX,
+            playerPosRef.current.z - spec.homeZ
+          );
+          let diff = lookYaw - grp.rotation.y;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          grp.rotation.y += diff * Math.min(1, dt * 5);
+        } else {
+          grp.rotation.y = spec.yaw;
+        }
+      }
 
-      {showLabel && (
-        <Html position={[0, 2.25, 0]} center distanceFactor={18} occlude={false}>
-          <div
-            className={`pointer-events-none select-none whitespace-nowrap rounded-lg border px-2.5 py-0.5 text-center shadow-lg transition ${
-              isNearActiveBuilding
-                ? 'border-amber-300 bg-slate-950/95 shadow-amber-400/30'
-                : 'border-cyan-400/40 bg-slate-950/80'
-            }`}
-          >
-            <div className="text-[10.5px] font-bold tracking-wide text-amber-300">{spec.name}</div>
-            <div className="text-[9px] font-medium text-cyan-100">{spec.title}</div>
-          </div>
-        </Html>
-      )}
-    </group>
-  );
-});
+      mixerRef.current?.update(dt);
+    });
+
+    const showLabel =
+      spec.role === 'shopkeeper' ||
+      spec.role === 'guildmaster' ||
+      spec.role === 'innkeeper' ||
+      spec.role === 'alchemist' ||
+      spec.role === 'blacksmith';
+
+    return (
+      <group
+        ref={rootRef}
+        position={[spec.homeX, spec.homeY, spec.homeZ]}
+        rotation={[0, spec.yaw, 0]}
+        onClick={(e) => {
+          if (!hasServiceCounter) return;
+          const dist = Math.hypot(
+            spec.homeX - playerPosRef.current.x,
+            spec.homeZ - playerPosRef.current.z
+          );
+          if (dist <= 16) {
+            e.stopPropagation();
+            onSelectBuildingById(spec.linkedBuildingId);
+          }
+        }}
+      >
+        <group
+          position={[0, rigged.offsetY, 0]}
+          rotation={[0, rigged.isVrm ? Math.PI : 0, 0]}
+          scale={rigged.nScale}
+        >
+          <primitive object={rigged.clone} />
+        </group>
+
+        {showLabel && hasServiceCounter && (
+          <Html position={[0, 2.25, 0]} center distanceFactor={16} occlude={false}>
+            <div
+              className={`pointer-events-none select-none whitespace-nowrap rounded-lg border px-2.5 py-0.5 text-center shadow-lg transition ${
+                isNearActiveService
+                  ? 'border-amber-300 bg-slate-950/95 shadow-amber-400/30'
+                  : 'border-cyan-400/40 bg-slate-950/80'
+              }`}
+            >
+              <div className="text-[10.5px] font-bold tracking-wide text-amber-300">
+                {spec.name}
+              </div>
+              <div className="text-[9px] font-medium text-cyan-100">{spec.title}</div>
+            </div>
+          </Html>
+        )}
+      </group>
+    );
+  }
+);
 
 export interface SafeSanctuaryCityProps {
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
   nearbyBuildingId: string | null;
-  claimedBuildings: Record<string, boolean>;
   onSelectBuilding: (building: InteractiveBuildingSpec) => void;
 }
 
 export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
-  ({ playerPosRef, nearbyBuildingId, claimedBuildings, onSelectBuilding }) => {
+  ({ playerPosRef, nearbyBuildingId, onSelectBuilding }) => {
     const buildings = useMemo(() => getSafeCityBuildings(), []);
     const decorativeProps = useMemo(() => getSafeCityDecorativeProps(), []);
     const cityNpcs = useMemo(() => getSafeCityNpcs(), []);
+    const cityAtlasTex = useMemo(() => getNprCityAtlasTexture(), []);
 
     const buildingById = useMemo(
       () => new Map(buildings.map((b) => [b.id, b])),
@@ -570,12 +581,13 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
 
     const cityUniforms = useMemo(
       () => ({
+        uAtlas: { value: cityAtlasTex },
         uSunDir: { value: new THREE.Vector3(0.55, 0.72, 0.42).normalize() },
         uTime: { value: 0 },
         uHighlightPos: { value: new THREE.Vector3() },
         uHighlightActive: { value: 0 },
       }),
-      []
+      [cityAtlasTex]
     );
 
     const nprCityMaterial = useMemo(
@@ -663,9 +675,9 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
       const nearby = nearbyBuildingId ? buildingById.get(nearbyBuildingId) : null;
       if (nearby) {
         cityUniforms.uHighlightPos.value.set(
-          nearby.position[0],
-          nearby.position[1],
-          nearby.position[2]
+          nearby.interactPoint[0],
+          nearby.interactPoint[1],
+          nearby.interactPoint[2]
         );
         cityUniforms.uHighlightActive.value = 1.0;
       } else {
@@ -678,8 +690,7 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
     });
 
     return (
-      <group name="AntokibaHavenProceduralNprCity">
-        {/* Paved Town Square, Concentric Boulevard, Cardinal Avenues & North Citadel Staircase */}
+      <group name="AntokibaHavenEnterableNprCity">
         <mesh
           geometry={pavementGeo}
           material={nprCityMaterial}
@@ -687,14 +698,13 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
           receiveShadow
         />
 
-        {/* Twin Cascading Citadel Waterfalls */}
         <mesh
           geometry={waterfallGeo}
           material={waterfallMaterial}
           position={[SAFE_CITY_CENTER.x, SAFE_CITY_ELEVATION, SAFE_CITY_CENTER.z]}
         />
 
-        {/* High Citadel Sanctuary Halo Sky-Rings */}
+        {/* High Citadel Halo Sky-Rings */}
         <group
           position={[
             SAFE_CITY_CENTER.x,
@@ -727,21 +737,9 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
           </mesh>
         </group>
 
-        {/* All 33 Interactive Buildings, Stalls, Monument & Notice Board */}
+        {/* All 32 Enterable Multi-Story Buildings, Market Stalls, Monument & Notice Board */}
         {buildings.map((b) => {
           const isNear = nearbyBuildingId === b.id;
-          const isImportantHub =
-            b.kind === 'guild_hall' ||
-            b.kind === 'armory_shop' ||
-            b.kind === 'potion_shop' ||
-            b.kind === 'inn' ||
-            b.kind === 'card_vault' ||
-            b.kind === 'citadel' ||
-            b.kind === 'notice_board' ||
-            b.kind === 'monument';
-          const unclaimed =
-            !claimedBuildings[b.id] &&
-            (Boolean(b.rewardJenny) || Boolean(b.grantPotionCardId));
 
           return (
             <group key={b.id}>
@@ -752,40 +750,33 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
                 rotation={[0, b.rotationY, 0]}
                 castShadow
                 receiveShadow
-                onClick={(e) => {
-                  const p = playerPosRef.current;
-                  if (Math.hypot(p.x - b.interactPoint[0], p.z - b.interactPoint[2]) <= 24) {
-                    e.stopPropagation();
-                    onSelectBuilding(b);
-                  }
-                }}
               />
 
-              {/* Interactive Doorstep / Porch Sigil Ring */}
-              <mesh
-                position={[b.interactPoint[0], b.interactPoint[1] + 0.09, b.interactPoint[2]]}
-                rotation={[-Math.PI / 2, 0, 0]}
-              >
-                <ringGeometry args={[isNear ? 1.5 : 1.0, isNear ? 2.15 : 1.4, 32]} />
-                <meshBasicMaterial
-                  color={isNear ? '#fbbf24' : unclaimed ? '#fde047' : '#38bdf8'}
-                  transparent
-                  opacity={isNear ? 0.85 : isImportantHub ? 0.42 : 0.24}
-                  depthWrite={false}
-                  side={THREE.DoubleSide}
-                />
-              </mesh>
+              {b.hasServiceCounter && (
+                <mesh
+                  position={[b.interactPoint[0], b.interactPoint[1] + 0.09, b.interactPoint[2]]}
+                  rotation={[-Math.PI / 2, 0, 0]}
+                >
+                  <ringGeometry args={[isNear ? 1.35 : 0.85, isNear ? 1.9 : 1.2, 32]} />
+                  <meshBasicMaterial
+                    color={isNear ? '#fbbf24' : '#38bdf8'}
+                    transparent
+                    opacity={isNear ? 0.85 : 0.35}
+                    depthWrite={false}
+                    side={THREE.DoubleSide}
+                  />
+                </mesh>
+              )}
 
-              {/* Floating Interactive Label when Nearby OR Major Landmark */}
-              {(isNear || (isImportantHub && b.kind === 'notice_board')) && (
+              {b.hasServiceCounter && (isNear || b.kind === 'notice_board') && (
                 <Html
                   position={[
                     b.interactPoint[0],
-                    b.interactPoint[1] + (b.kind === 'notice_board' ? 3.8 : 4.2),
+                    b.interactPoint[1] + (b.kind === 'notice_board' ? 3.8 : 3.2),
                     b.interactPoint[2],
                   ]}
                   center
-                  distanceFactor={20}
+                  distanceFactor={18}
                   occlude={false}
                 >
                   <button
@@ -802,7 +793,7 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
                       {b.name}
                     </div>
                     <div className="text-[9.5px] font-semibold text-cyan-200">
-                      {isNear ? 'Press [E] or Click to Enter / Interact' : b.district}
+                      {isNear ? `Press [E] — Talk to ${b.residentName}` : b.district}
                     </div>
                   </button>
                 </Html>
@@ -811,7 +802,7 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
           );
         })}
 
-        {/* Instanced Procedural City Walls, Gatehouses, Watchtowers, Lamps, Banners & Sakura Trees */}
+        {/* Instanced Walls, Climbable Watchtowers, Open-Arch Gatehouses, Lamps, Banners & Trees */}
         {decorativeBuckets.map(([kind, items]) => (
           <InstancedCityPropBatch
             key={kind}
@@ -821,22 +812,25 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
           />
         ))}
 
-        {/* 26 Articulated Procedural NPR Citizens, Merchants, Officers & Guards */}
-        {cityNpcs.map((npc) => (
-          <ProceduralCityNpc
-            key={npc.id}
-            spec={npc}
-            material={nprCityMaterial}
-            playerPosRef={playerPosRef}
-            isNearActiveBuilding={nearbyBuildingId === npc.linkedBuildingId}
-            onSelectBuildingById={(buildingId) => {
-              const b = buildingById.get(buildingId);
-              if (b) onSelectBuilding(b);
-            }}
-          />
-        ))}
+        {/* 26 Real Rigged Human NPCs */}
+        {cityNpcs.map((npc) => {
+          const linked = buildingById.get(npc.linkedBuildingId);
+          return (
+            <HumanCityNpc
+              key={npc.id}
+              spec={npc}
+              playerPosRef={playerPosRef}
+              isNearActiveService={nearbyBuildingId === npc.linkedBuildingId}
+              hasServiceCounter={Boolean(linked?.hasServiceCounter)}
+              onSelectBuildingById={(buildingId) => {
+                const b = buildingById.get(buildingId);
+                if (b && b.hasServiceCounter) onSelectBuilding(b);
+              }}
+            />
+          );
+        })}
 
-        {/* Anti-Magic Sanctuary Dome VFX (Parametric Hemisphere + Ground Rune Ring + Motes) */}
+        {/* Anti-Magic Sanctuary Dome VFX */}
         <group position={[SAFE_CITY_CENTER.x, SAFE_CITY_ELEVATION, SAFE_CITY_CENTER.z]}>
           <mesh geometry={domeGeo} renderOrder={8}>
             <shaderMaterial
@@ -878,3 +872,8 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
     );
   }
 );
+
+useGLTF.preload('/models/adventurer_human.glb');
+useGLTF.preload('/models/human.glb');
+useGLTF.preload('/models/hunter.glb');
+useGLTF.preload('/models/animations_mixamo.glb');

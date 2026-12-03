@@ -23,7 +23,7 @@ import {
 
 export interface WorldPhysicsProvider {
   maxRadius: number;
-  getGroundHeight: (x: number, z: number) => number;
+  getGroundHeight: (x: number, z: number, currentY?: number) => number;
   getTerrainNormal: (x: number, z: number, out?: Vec3) => Vec3;
   getWaterSurfaceY?: (x: number, z: number, timeSec: number) => number;
   resolveCollision: (

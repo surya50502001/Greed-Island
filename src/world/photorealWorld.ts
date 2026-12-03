@@ -15,6 +15,7 @@ import {
   SAFE_CITY_BLEND_RADIUS,
   SAFE_CITY_DOME_RADIUS,
   SAFE_CITY_FLAT_RADIUS,
+  clampSafeCityCamera,
   distanceToSafeCityCenter,
   resolveSafeCityCollision,
   sampleSafeCityTerrainHeight,
@@ -367,9 +368,13 @@ export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample
   };
 }
 
-/** Fast analytical ground height across the entire 1,000 km procedural continent. */
-export function getPhotorealGroundHeight(x: number, z: number): number {
-  return samplePhotorealBiome(x, z).height;
+/** Fast analytical ground height + enterable multi-story Safe City decks across the continent. */
+export function getPhotorealGroundHeight(x: number, z: number, currentY?: number): number {
+  const base = samplePhotorealBiome(x, z).height;
+  if (distanceToSafeCityCenter(x, z) <= SAFE_CITY_FLAT_RADIUS) {
+    return Math.max(base, sampleSafeCityTerrainHeight(x, z, currentY));
+  }
+  return base;
 }
 
 /** Finite-difference unit terrain normal matching `getPhotorealGroundHeight`. */
@@ -441,9 +446,9 @@ function getArchBasePillars(): ArchBasePillar[] {
  */
 export function resolvePhotorealCollision(
   pos: { x: number; y: number; z: number },
-  vel?: { x: number; z: number },
+  vel?: { x: number; y?: number; z: number },
   actorRadius = 0.45,
-  _actorHeight = 1.75
+  actorHeight = 1.75
 ): boolean {
   let hit = false;
   const pillars = getArchBasePillars();
@@ -538,23 +543,25 @@ export function resolvePhotorealCollision(
     }
   }
 
-  if (resolveSafeCityCollision(pos, vel, actorRadius)) {
+  if (resolveSafeCityCollision(pos, vel, actorRadius, actorHeight)) {
     hit = true;
   }
 
   return hit;
 }
 
-/** Prevents the third-person camera from clipping inside arch rock piers, giant boulders, or steep terrain. */
+/** Prevents the third-person camera from clipping inside buildings, arch piers, boulders, or terrain. */
 export function clampPhotorealCameraAgainstColliders(
   anchor: { x: number; y: number; z: number },
   camPos: { x: number; y: number; z: number },
   camRadius = 0.35
 ): void {
-  const groundAtCam = getPhotorealGroundHeight(camPos.x, camPos.z) + camRadius + 0.25;
+  const groundAtCam = getPhotorealGroundHeight(camPos.x, camPos.z, anchor.y) + camRadius + 0.25;
   if (camPos.y < groundAtCam) {
     camPos.y = groundAtCam;
   }
+
+  clampSafeCityCamera(anchor, camPos, camRadius);
 
   const pillars = getArchBasePillars();
   for (let i = 0; i < pillars.length; i++) {
