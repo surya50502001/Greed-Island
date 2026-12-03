@@ -1,12 +1,18 @@
 /**
  * IgrisVortexDebrisVFX.tsx
  *
- * Modular Luminous Anime Magma Vortex + Crater Collapse + Physics Debris System for Igris Wrath:
- *  - 4 twisted, tapered 3D helical flame ribbons + slim inner energy core column, shaded with bright
- *    ufotable-style luminous cel ramps (white-hot -> vivid crimson -> warm gold) and razor-thin ink outlines.
- *  - Fractured ground collapse ring (`InstancedMesh` of angled/sunken stone slabs) + glowing magma fissures.
- *  - Real ballistic rock debris chunks (`InstancedMesh` of faceted rock shards) with velocity, gravity,
- *    angular spin, ground height collision, restitution bounce, friction, and settling.
+ * World-Scale Cataclysm VFX System for Igris Wrath:
+ *  - Gigantic sky-piercing layered energy pillar (~280m tall): bright central plasma beam,
+ *    layered outer energy sheath, 4 towering 3D helical flame ribbons with ink outlines,
+ *    3 orbital arcane rune rings, jagged 3D electrical arcs, and a massive high-altitude
+ *    atmospheric energy vortex crown.
+ *  - Multi-layer world-scale shockwaves: enormous horizontal magical rune rings across the
+ *    landscape, ground-level expanding energy/dust waves, and high-altitude atmospheric
+ *    cloud-piercing shockwaves.
+ *  - Ground cataclysm: expanded glowing magma fissures, collapsed crater slabs (InstancedMesh),
+ *    levitating/orbiting rocks around the epicentre (InstancedMesh), and ballistic rock debris
+ *    with gravity, bounce, and settling (InstancedMesh).
+ *  - Scalable quality via `reducedEffects` for mobile GPUs.
  */
 
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
@@ -15,12 +21,19 @@ import * as THREE from 'three';
 import type { Vec3 } from '../domain/math/vec3';
 import { getGroundHeight } from '../world/terrain';
 import { attachInkOutline, createSketchedCelMaterial } from '../shaders/cleanSketchedNpr';
-import { sharedIgrisFurnaceUniform, sharedIgrisOriginUniform } from './atomicEnvState';
+import {
+  sharedIgrisCataclysmUniform,
+  sharedIgrisFurnaceUniform,
+  sharedIgrisOriginUniform,
+} from './atomicEnvState';
 import { createDarkScorchCraterTexture } from './proceduralVfxTextures';
 
-const VORTEX_POOL_SIZE = 3;
-const SLABS_PER_CRATER = 24;
-const DEBRIS_PER_BLAST = 44;
+const VORTEX_POOL_SIZE = 2;
+const SLABS_PER_CRATER = 28;
+const DEBRIS_PER_BLAST = 52;
+const FLOATING_ROCKS_PER_BLAST = 32;
+const ARCS_PER_BLAST = 18;
+const RUNE_RING_COUNT = 3;
 
 interface VortexSlot {
   active: boolean;
@@ -57,10 +70,34 @@ interface DebrisChunkState {
   scale: number;
 }
 
+interface FloatingRockState {
+  active: boolean;
+  angle: number;
+  orbitSpeed: number;
+  radius: number;
+  baseHeight: number;
+  bobAmp: number;
+  bobPhase: number;
+  rot: THREE.Euler;
+  spin: THREE.Vector3;
+  scale: number;
+}
+
+interface ElectricalArcState {
+  angle: number;
+  heightFrac: number;
+  radius: number;
+  tilt: number;
+  spinOffset: number;
+  scaleY: number;
+  flickerPhase: number;
+}
+
 export interface IgrisVortexDebrisProps {
   getGroundHeightFn?: (x: number, z: number) => number;
   onPulseShockwave?: (pos: Vec3, colorHex: string, maxRadius: number) => void;
   onEmitSpark?: (pos: Vec3, vx: number, vy: number, vz: number, colorHex: string) => void;
+  reducedEffects?: boolean;
 }
 
 export interface IgrisVortexDebrisHandle {
@@ -88,7 +125,7 @@ function createHelicalRibbonGeometry(
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const theta = armPhase + t * Math.PI * 2 * turns;
-    const r = THREE.MathUtils.lerp(baseRadius, topRadius, Math.pow(t, 0.85));
+    const r = THREE.MathUtils.lerp(baseRadius, topRadius, Math.pow(t, 0.82));
     const y = t * height;
 
     const cos = Math.cos(theta);
@@ -96,9 +133,9 @@ function createHelicalRibbonGeometry(
     const cx = cos * r;
     const cz = sin * r;
 
-    const taper = Math.max(0.025, Math.pow(Math.sin(t * Math.PI), 0.72));
+    const taper = Math.max(0.03, Math.pow(Math.sin(t * Math.PI), 0.68));
     const hw = bladeHalfWidth * taper;
-    const ht = Math.max(0.02, hw * bladeThickness);
+    const ht = Math.max(0.04, hw * bladeThickness);
 
     const wx = cos * 0.52;
     const wy = 0.85;
@@ -138,58 +175,301 @@ function createHelicalRibbonGeometry(
   return geo;
 }
 
-/** Slim central Lathe energy core spire (leaves plenty of negative space around the target). */
+/** Towering sky-piercing Lathe energy core spire. */
 function createInnerCoreSpireGeometry(
-  baseRadius = 0.62,
-  waistRadius = 0.34,
-  topRadius = 0.92,
-  height = 24.0
+  baseRadius = 2.6,
+  waistRadius = 1.45,
+  topRadius = 5.4,
+  height = 280.0,
+  radialSegs = 22
 ): THREE.LatheGeometry {
   const pts: THREE.Vector2[] = [];
-  const steps = 12;
+  const steps = 16;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const y = t * height;
     const r =
-      t < 0.22
-        ? THREE.MathUtils.lerp(baseRadius, waistRadius, t / 0.22)
-        : THREE.MathUtils.lerp(waistRadius, topRadius, Math.pow((t - 0.22) / 0.78, 1.4));
-    pts.push(new THREE.Vector2(Math.max(0.08, r), y));
+      t < 0.12
+        ? THREE.MathUtils.lerp(baseRadius, waistRadius, t / 0.12)
+        : THREE.MathUtils.lerp(waistRadius, topRadius, Math.pow((t - 0.12) / 0.88, 1.45));
+    pts.push(new THREE.Vector2(Math.max(0.15, r), y));
   }
-  const geo = new THREE.LatheGeometry(pts, 20);
+  const geo = new THREE.LatheGeometry(pts, radialSegs);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Jagged 3D electrical lightning bolt prism for instanced arcs. */
+function createLightningArcGeometry(): THREE.BufferGeometry {
+  const segs = 7;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const width = 0.24;
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const y = t * 14.0;
+    const jagX = i === 0 || i === segs ? 0 : Math.sin(i * 2.7) * 1.45;
+    const jagZ = i === 0 || i === segs ? 0 : Math.cos(i * 3.1) * 1.25;
+    const w = width * (1.0 - t * 0.45);
+    positions.push(jagX - w, y, jagZ);
+    positions.push(jagX + w, y, jagZ);
+    positions.push(jagX, y, jagZ + w);
+    if (i < segs) {
+      const a = i * 3;
+      const b = (i + 1) * 3;
+      indices.push(a, a + 1, b, a + 1, b + 1, b);
+      indices.push(a + 1, a + 2, b + 1, a + 2, b + 2, b + 1);
+      indices.push(a + 2, a, b + 2, a, b, b + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
 
 /** Faceted irregular stone slab for collapsed crater tiles. */
 function createCraterSlabGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.BoxGeometry(1.75, 0.36, 1.45, 2, 1, 2).toNonIndexed();
+  const geo = new THREE.BoxGeometry(2.6, 0.55, 2.2, 2, 1, 2).toNonIndexed();
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const vx = pos.getX(i);
     const vy = pos.getY(i);
     const vz = pos.getZ(i);
-    const bevel = 1.0 - (vy > 0 ? 0.14 : 0.04);
-    const jag = 1.0 + 0.14 * Math.sin(vx * 3.1 + vz * 2.7);
+    const bevel = 1.0 - (vy > 0 ? 0.16 : 0.04);
+    const jag = 1.0 + 0.16 * Math.sin(vx * 3.1 + vz * 2.7);
     pos.setXYZ(i, vx * bevel * jag, vy, vz * bevel * jag);
   }
   geo.computeVertexNormals();
   return geo;
 }
 
-/** Faceted basalt/obsidian rock chunk geometry for ballistic debris InstancedMesh. */
+/** Faceted basalt/obsidian rock chunk geometry for ballistic & floating debris InstancedMesh. */
 function createDebrisRockGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(0.42, 0).toNonIndexed();
+  const geo = new THREE.IcosahedronGeometry(0.55, 0).toNonIndexed();
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const vx = pos.getX(i);
     const vy = pos.getY(i);
     const vz = pos.getZ(i);
-    const warp = 0.78 + 0.28 * Math.sin(vx * 6.1 + vy * 4.3 - vz * 5.2);
-    pos.setXYZ(i, vx * warp * 1.18, vy * warp * 0.85, vz * warp * 1.05);
+    const warp = 0.76 + 0.30 * Math.sin(vx * 6.1 + vy * 4.3 - vz * 5.2);
+    pos.setXYZ(i, vx * warp * 1.2, vy * warp * 0.85, vz * warp * 1.08);
   }
   geo.computeVertexNormals();
   return geo;
+}
+
+/** Outer volumetric plasma sheath shader around the central beam. */
+function createPillarSheathMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        float ndotv = abs(dot(normalize(vNormalW), normalize(vViewDir)));
+        float fresnel = pow(1.0 - ndotv, 1.35);
+        float coreGlow = pow(ndotv, 2.2);
+
+        float flow1 = vnoise(vec2(vUv.x * 10.0, vUv.y * 18.0 - uTime * 5.8));
+        float flow2 = vnoise(vec2(vUv.x * 22.0 + uTime * 1.4, vUv.y * 36.0 - uTime * 8.2));
+        float streak = smoothstep(0.32, 0.84, flow1 * 0.65 + flow2 * 0.35);
+
+        float vFade = smoothstep(0.0, 0.04, vUv.y) * (1.0 - smoothstep(0.78, 1.0, vUv.y));
+        vec3 col = mix(vec3(0.92, 0.14, 0.08), vec3(1.65, 0.68, 0.18), streak);
+        col = mix(col, vec3(2.2, 1.85, 1.25), coreGlow * 0.65);
+
+        float alpha = (coreGlow * 0.36 + fresnel * 0.42 + streak * 0.25) * vFade * uOpacity;
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
+      }
+    `,
+  });
+}
+
+/** Procedural Arcane Rune Ring shader for both orbital rings and ground-level world rings. */
+function createArcaneRuneRingMaterial(
+  primaryHex: string,
+  secondaryHex: string,
+  runeDensity = 28.0
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uPrimary: { value: new THREE.Color(primaryHex) },
+      uSecondary: { value: new THREE.Color(secondaryHex) },
+      uRuneDensity: { value: runeDensity },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform vec3 uPrimary;
+      uniform vec3 uSecondary;
+      uniform float uRuneDensity;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.5);
+        return fract(p.x * p.y);
+      }
+
+      void main() {
+        vec2 d = vUv - vec2(0.5);
+        float r = length(d) * 2.0;
+        if (r > 1.0 || r < 0.58) discard;
+
+        float ang = atan(d.y, d.x);
+        float ringBand = smoothstep(0.60, 0.65, r) * (1.0 - smoothstep(0.93, 0.99, r));
+
+        // Double concentric crisp border lines
+        float outerLine = exp(-pow((r - 0.93) / 0.018, 2.0));
+        float innerLine = exp(-pow((r - 0.66) / 0.016, 2.0));
+
+        // Procedural segmented arcane rune glyphs between inner and outer lines
+        float cellAng = (ang + 3.14159265) / 6.2831853 * uRuneDensity;
+        float cellId = floor(cellAng);
+        float cellF = fract(cellAng);
+        float rNorm = clamp((r - 0.68) / 0.23, 0.0, 1.0);
+
+        float glyphSeed = hash21(vec2(cellId, floor(rNorm * 3.0)));
+        float glyphBar = step(0.24, cellF) * step(cellF, 0.76);
+        float glyphStroke = step(0.42, glyphSeed) * step(0.18, rNorm) * step(rNorm, 0.84) * glyphBar;
+        float glyphCross = step(0.60, hash21(vec2(cellId + 7.0, 2.0))) * exp(-pow((rNorm - 0.5) / 0.09, 2.0)) * glyphBar;
+        float runes = max(glyphStroke * 0.85, glyphCross) * smoothstep(0.66, 0.71, r) * (1.0 - smoothstep(0.89, 0.93, r));
+
+        float shimmer = 0.78 + 0.22 * sin(ang * 8.0 - uTime * 3.5);
+        float energy = (outerLine * 1.15 + innerLine * 0.95 + runes * 1.1) * shimmer;
+
+        vec3 col = mix(uPrimary, uSecondary, clamp(outerLine + runes * 0.6, 0.0, 1.0));
+        float alpha = clamp(energy * ringBand * uOpacity, 0.0, 0.95);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col * 1.45, alpha);
+      }
+    `,
+  });
+}
+
+/** High-altitude swirling crimson-purple-gold storm vortex crown at the top of the pillar. */
+function createSkyVortexCrownMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        vec2 d = vUv - vec2(0.5);
+        float r = length(d) * 2.0;
+        if (r > 1.0) discard;
+
+        float ang = atan(d.y, d.x);
+        float spiralAng = ang + 5.5 / (r + 0.22) - uTime * 1.35;
+        float swirl1 = vnoise(vec2(cos(spiralAng) * 3.2 + r * 4.5, sin(spiralAng) * 3.2 - uTime * 0.4));
+        float swirl2 = vnoise(vec2(cos(spiralAng * 2.0) * 5.0, sin(spiralAng * 2.0) * 5.0 + r * 7.0));
+
+        float eyeHole = smoothstep(0.06, 0.24, r);
+        float outerFade = 1.0 - smoothstep(0.45, 1.0, r);
+        float eyeRim = exp(-pow((r - 0.16) / 0.065, 2.0));
+
+        float cloudBand = smoothstep(0.28, 0.82, swirl1 * 0.65 + swirl2 * 0.35);
+        vec3 deepPurple = vec3(0.16, 0.04, 0.20);
+        vec3 crimson = vec3(0.95, 0.16, 0.10);
+        vec3 goldFire = vec3(1.85, 0.85, 0.28);
+
+        vec3 col = mix(deepPurple, crimson, cloudBand);
+        col = mix(col, goldFire, clamp(eyeRim * 1.15 + pow(cloudBand, 2.5) * 0.55, 0.0, 1.0));
+
+        float alpha = clamp((cloudBand * 0.78 * eyeHole + eyeRim * 0.92) * outerFade * uOpacity, 0.0, 0.92);
+        if (alpha < 0.01) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
 }
 
 /** Instanced 3-band anime cel + thin dark ink rim material for slabs & rock debris. */
@@ -253,7 +533,6 @@ function createInstancedCelRockMaterial(
           col = uShadow;
         }
 
-        // Thin dark anime ink silhouette contour + warm underside magma glow
         if (ndotv < 0.22) {
           col = vec3(0.06, 0.04, 0.05);
         } else if (N.y < 0.15) {
@@ -261,6 +540,34 @@ function createInstancedCelRockMaterial(
         }
 
         gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+/** Instanced luminous electrical arc material. */
+function createInstancedArcMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uOpacity: { value: 1 },
+    },
+    vertexShader: /* glsl */ `
+      void main() {
+        mat4 instMat = mat4(1.0);
+        #ifdef USE_INSTANCING
+          instMat = instanceMatrix;
+        #endif
+        gl_Position = projectionMatrix * viewMatrix * modelMatrix * instMat * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      void main() {
+        gl_FragColor = vec4(2.1, 1.25, 0.55, uOpacity * 0.85);
       }
     `,
   });
@@ -314,20 +621,20 @@ function createMagmaFissureMaterial(scorchTex: THREE.Texture): THREE.ShaderMater
         float r = length(d) * 2.0;
         if (r > 1.0) discard;
 
-        float n1 = vnoise(d * 26.0 + uTime * 0.20);
-        float n2 = vnoise(d * 54.0 - uTime * 0.42);
-        float radialEdge = 1.0 - smoothstep(0.42, 0.94, r + (n1 - 0.5) * 0.18);
-        float magmaCrack = smoothstep(0.76, 0.92, 1.0 - abs(n1 - n2) * 3.6) * radialEdge;
-        float corePool = exp(-r * r * 5.2);
+        float n1 = vnoise(d * 30.0 + uTime * 0.22);
+        float n2 = vnoise(d * 62.0 - uTime * 0.45);
+        float radialEdge = 1.0 - smoothstep(0.40, 0.95, r + (n1 - 0.5) * 0.18);
+        float magmaCrack = smoothstep(0.75, 0.91, 1.0 - abs(n1 - n2) * 3.6) * radialEdge;
+        float corePool = exp(-r * r * 5.0);
 
-        vec3 ash = vec3(0.08, 0.04, 0.04);
-        vec3 crimson = vec3(1.15, 0.18, 0.03);
-        vec3 gold = vec3(1.85, 1.05, 0.25);
+        vec3 ash = vec3(0.07, 0.03, 0.04);
+        vec3 crimson = vec3(1.25, 0.20, 0.04);
+        vec3 gold = vec3(2.05, 1.15, 0.28);
 
-        vec3 col = mix(ash, crimson, clamp(magmaCrack * 1.2 + corePool * 0.7, 0.0, 1.0));
-        col = mix(col, gold, clamp(pow(magmaCrack, 1.8) + corePool * 0.55, 0.0, 1.0));
+        vec3 col = mix(ash, crimson, clamp(magmaCrack * 1.25 + corePool * 0.72, 0.0, 1.0));
+        col = mix(col, gold, clamp(pow(magmaCrack, 1.75) + corePool * 0.58, 0.0, 1.0));
 
-        float alpha = clamp((radialEdge * 0.72 + tex.a * 0.28 + magmaCrack * 0.45) * (1.0 - smoothstep(0.80, 1.0, r)) * uOpacity, 0.0, 0.92);
+        float alpha = clamp((radialEdge * 0.75 + tex.a * 0.28 + magmaCrack * 0.48) * (1.0 - smoothstep(0.80, 1.0, r)) * uOpacity, 0.0, 0.94);
         if (alpha < 0.015) discard;
         gl_FragColor = vec4(col, alpha);
       }
@@ -336,19 +643,21 @@ function createMagmaFissureMaterial(scorchTex: THREE.Texture): THREE.ShaderMater
 }
 
 export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVortexDebrisProps>(
-  ({ getGroundHeightFn = getGroundHeight, onPulseShockwave, onEmitSpark }, ref) => {
+  ({ getGroundHeightFn = getGroundHeight, onPulseShockwave, onEmitSpark, reducedEffects = false }, ref) => {
     const groundFnRef = useRef(getGroundHeightFn);
     groundFnRef.current = getGroundHeightFn;
     const onShockRef = useRef(onPulseShockwave);
     onShockRef.current = onPulseShockwave;
     const onSparkRef = useRef(onEmitSpark);
     onSparkRef.current = onEmitSpark;
+    const reducedRef = useRef(reducedEffects);
+    reducedRef.current = reducedEffects;
 
     const slotsRef = useRef<VortexSlot[]>(
       Array.from({ length: VORTEX_POOL_SIZE }, () => ({
         active: false,
         life: 0,
-        maxLife: 12.2,
+        maxLife: 13.5,
         pos: new THREE.Vector3(),
         charge01: 1,
         waveAccum: 0,
@@ -389,14 +698,56 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       )
     );
 
+    const floatingRocksRef = useRef<FloatingRockState[][]>(
+      Array.from({ length: VORTEX_POOL_SIZE }, () =>
+        Array.from({ length: FLOATING_ROCKS_PER_BLAST }, () => ({
+          active: false,
+          angle: 0,
+          orbitSpeed: 0.5,
+          radius: 12,
+          baseHeight: 6,
+          bobAmp: 1.5,
+          bobPhase: 0,
+          rot: new THREE.Euler(),
+          spin: new THREE.Vector3(),
+          scale: 1,
+        }))
+      )
+    );
+
+    const arcStates = useMemo<ElectricalArcState[]>(
+      () =>
+        Array.from({ length: ARCS_PER_BLAST }, (_, idx) => ({
+          angle: (idx / ARCS_PER_BLAST) * Math.PI * 2,
+          heightFrac: 0.04 + ((idx * 0.37) % 0.78),
+          radius: 5.5 + (idx % 5) * 3.8,
+          tilt: ((idx % 3) - 1) * 0.32,
+          spinOffset: idx * 1.1,
+          scaleY: 0.7 + (idx % 4) * 0.35,
+          flickerPhase: idx * 2.3,
+        })),
+      []
+    );
+
     const vortexGroupRefs = useRef<Array<THREE.Group | null>>([]);
     const ribbonMeshRefs = useRef<Array<Array<THREE.Mesh | null>>>(
       Array.from({ length: VORTEX_POOL_SIZE }, () => [null, null, null, null])
     );
     const coreMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const sheathMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const orbitalRingRefs = useRef<Array<Array<THREE.Mesh | null>>>(
+      Array.from({ length: VORTEX_POOL_SIZE }, () => [null, null, null])
+    );
+    const worldRing1Refs = useRef<Array<THREE.Mesh | null>>([]);
+    const worldRing2Refs = useRef<Array<THREE.Mesh | null>>([]);
+    const skyShockRingRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const skyVortexCrownRefs = useRef<Array<THREE.Mesh | null>>([]);
     const fissureMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+
     const slabInstancedRef = useRef<THREE.InstancedMesh | null>(null);
     const debrisInstancedRef = useRef<THREE.InstancedMesh | null>(null);
+    const floatingInstancedRef = useRef<THREE.InstancedMesh | null>(null);
+    const arcInstancedRef = useRef<THREE.InstancedMesh | null>(null);
 
     const _dummy = useMemo(() => new THREE.Object3D(), []);
 
@@ -405,6 +756,16 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       ribbonMaterials,
       coreGeo,
       coreMaterials,
+      sheathGeo,
+      sheathMaterials,
+      orbitalRingGeo,
+      orbitalRingMaterials,
+      worldRingGeo,
+      worldRingMaterials1,
+      worldRingMaterials2,
+      skyShockMaterials,
+      skyVortexGeo,
+      skyVortexMaterials,
       scorchTex,
       fissureGeo,
       fissureMaterials,
@@ -412,13 +773,15 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       slabMat,
       debrisGeo,
       debrisMat,
+      arcGeo,
+      arcMat,
     } = useMemo(() => {
-      // 4 twisted, tapered 3D helical flame ribbons with open negative space
+      const segs = reducedEffects ? 48 : 76;
       const rGeos = [
-        createHelicalRibbonGeometry(0, 1.45, 2.95, 22.5, 2.35, 0.72, 0.22, 76),
-        createHelicalRibbonGeometry(Math.PI * 0.5, 1.80, 3.45, 24.5, 2.75, 0.68, 0.20, 76),
-        createHelicalRibbonGeometry(Math.PI, 1.15, 2.50, 20.5, 3.05, 0.62, 0.20, 76),
-        createHelicalRibbonGeometry(Math.PI * 1.5, 2.10, 3.85, 18.0, 2.15, 0.64, 0.20, 76),
+        createHelicalRibbonGeometry(0, 5.2, 24.0, 230, 2.5, 2.4, 0.22, segs),
+        createHelicalRibbonGeometry(Math.PI * 0.5, 7.0, 29.5, 245, 2.8, 2.2, 0.20, segs),
+        createHelicalRibbonGeometry(Math.PI, 4.4, 21.0, 210, 3.1, 2.0, 0.20, segs),
+        createHelicalRibbonGeometry(Math.PI * 1.5, 8.2, 33.0, 195, 2.2, 2.1, 0.20, segs),
       ];
 
       const rMats = Array.from({ length: VORTEX_POOL_SIZE }, () => [
@@ -436,7 +799,7 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           noiseScale: [11, 2.2],
           scrollSpeed: [-2.8, 0.25],
           coreBias: 0.22,
-          emissiveBoost: 1.32,
+          emissiveBoost: 1.38,
           side: THREE.FrontSide,
         }),
         createSketchedCelMaterial({
@@ -453,7 +816,7 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           noiseScale: [10, 2.2],
           scrollSpeed: [-3.2, -0.25],
           coreBias: 0.20,
-          emissiveBoost: 1.28,
+          emissiveBoost: 1.34,
           side: THREE.FrontSide,
         }),
         createSketchedCelMaterial({
@@ -470,7 +833,7 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           noiseScale: [12, 2.3],
           scrollSpeed: [-3.6, 0.35],
           coreBias: 0.18,
-          emissiveBoost: 1.26,
+          emissiveBoost: 1.32,
           side: THREE.FrontSide,
         }),
         createSketchedCelMaterial({
@@ -487,13 +850,13 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           noiseScale: [10, 2.1],
           scrollSpeed: [-2.5, -0.35],
           coreBias: 0.16,
-          emissiveBoost: 1.24,
+          emissiveBoost: 1.30,
           side: THREE.FrontSide,
         }),
       ]);
 
-      // Slim central white-gold -> crimson inner energy core column
-      const cGeo = createInnerCoreSpireGeometry(0.64, 0.34, 0.94, 24.5);
+      // Towering sky-piercing central white-gold -> crimson energy core column (~280m)
+      const cGeo = createInnerCoreSpireGeometry(2.6, 1.45, 5.4, 280.0, reducedEffects ? 14 : 22);
       const cMats = Array.from({ length: VORTEX_POOL_SIZE }, () =>
         createSketchedCelMaterial({
           highlightColor: '#ffffff',
@@ -504,31 +867,70 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           hatchThickness: 0.08,
           useNoiseCutout: true,
           taperRibbonV: false,
-          cutoutThreshold: 0.24,
+          cutoutThreshold: 0.22,
           noiseScale: [14, 1.4],
-          scrollSpeed: [0, -5.2],
-          coreBias: 0.28,
-          emissiveBoost: 1.42,
+          scrollSpeed: [0, -6.4],
+          coreBias: 0.30,
+          emissiveBoost: 1.52,
           side: THREE.FrontSide,
         })
       );
 
-      const sTex = createDarkScorchCraterTexture(1024);
-      const fGeo = new THREE.CircleGeometry(1, 48);
+      // Volumetric outer plasma sheath (~280m)
+      const shGeo = createInnerCoreSpireGeometry(4.8, 3.1, 11.5, 280.0, reducedEffects ? 14 : 20);
+      const shMats = Array.from({ length: VORTEX_POOL_SIZE }, () => createPillarSheathMaterial());
+
+      // Orbital arcane rune rings around pillar + massive landscape rune rings
+      const orbGeo = new THREE.PlaneGeometry(2, 2);
+      const orbMats = Array.from({ length: VORTEX_POOL_SIZE }, () => [
+        createArcaneRuneRingMaterial('#ff4500', '#fef08a', 26),
+        createArcaneRuneRingMaterial('#f97316', '#fde047', 34),
+        createArcaneRuneRingMaterial('#dc2626', '#fbbf24', 42),
+      ]);
+
+      const wRingGeo = new THREE.PlaneGeometry(2, 2);
+      const wMats1 = Array.from({ length: VORTEX_POOL_SIZE }, () =>
+        createArcaneRuneRingMaterial('#ff3b1f', '#fef08a', 52)
+      );
+      const wMats2 = Array.from({ length: VORTEX_POOL_SIZE }, () =>
+        createArcaneRuneRingMaterial('#ea580c', '#fde047', 40)
+      );
+      const skyShockMats = Array.from({ length: VORTEX_POOL_SIZE }, () =>
+        createArcaneRuneRingMaterial('#c026d3', '#fb923c', 36)
+      );
+
+      // High-altitude atmospheric vortex crown
+      const svGeo = new THREE.PlaneGeometry(2, 2);
+      const svMats = Array.from({ length: VORTEX_POOL_SIZE }, () => createSkyVortexCrownMaterial());
+
+      const sTex = createDarkScorchCraterTexture(reducedEffects ? 512 : 1024);
+      const fGeo = new THREE.CircleGeometry(1, reducedEffects ? 32 : 48);
       const fMats = Array.from({ length: VORTEX_POOL_SIZE }, () =>
         createMagmaFissureMaterial(sTex)
       );
 
       const slGeo = createCraterSlabGeometry();
-      const slMat = createInstancedCelRockMaterial('#64748b', '#334155', '#1e293b', 0.42);
+      const slMat = createInstancedCelRockMaterial('#64748b', '#334155', '#1e293b', 0.45);
       const dbGeo = createDebrisRockGeometry();
-      const dbMat = createInstancedCelRockMaterial('#94a3b8', '#475569', '#1e293b', 0.28);
+      const dbMat = createInstancedCelRockMaterial('#94a3b8', '#475569', '#1e293b', 0.34);
+      const aGeo = createLightningArcGeometry();
+      const aMat = createInstancedArcMaterial();
 
       return {
         ribbonGeos: rGeos,
         ribbonMaterials: rMats,
         coreGeo: cGeo,
         coreMaterials: cMats,
+        sheathGeo: shGeo,
+        sheathMaterials: shMats,
+        orbitalRingGeo: orbGeo,
+        orbitalRingMaterials: orbMats,
+        worldRingGeo: wRingGeo,
+        worldRingMaterials1: wMats1,
+        worldRingMaterials2: wMats2,
+        skyShockMaterials: skyShockMats,
+        skyVortexGeo: svGeo,
+        skyVortexMaterials: svMats,
         scorchTex: sTex,
         fissureGeo: fGeo,
         fissureMaterials: fMats,
@@ -536,8 +938,10 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         slabMat: slMat,
         debrisGeo: dbGeo,
         debrisMat: dbMat,
+        arcGeo: aGeo,
+        arcMat: aMat,
       };
-    }, []);
+    }, [reducedEffects]);
 
     // Attach crisp thin ink contours onto all 4 helical ribbons & core spire and clean up on unmount
     useEffect(() => {
@@ -545,14 +949,14 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       for (const slotArms of ribbonMeshRefs.current) {
         for (const m of slotArms) {
           if (m) {
-            const om = attachInkOutline(m, 0.020, '#1c0707');
+            const om = attachInkOutline(m, 0.018, '#1c0707');
             if (om.material instanceof THREE.Material) outlineMats.push(om.material);
           }
         }
       }
       for (const cm of coreMeshRefs.current) {
         if (cm) {
-          const om = attachInkOutline(cm, 0.016, '#2e0707');
+          const om = attachInkOutline(cm, 0.015, '#2e0707');
           if (om.material instanceof THREE.Material) outlineMats.push(om.material);
         }
       }
@@ -565,6 +969,18 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         }
         coreGeo.dispose();
         for (const m of coreMaterials) m.dispose();
+        sheathGeo.dispose();
+        for (const m of sheathMaterials) m.dispose();
+        orbitalRingGeo.dispose();
+        for (const oMats of orbitalRingMaterials) {
+          for (const m of oMats) m.dispose();
+        }
+        worldRingGeo.dispose();
+        for (const m of worldRingMaterials1) m.dispose();
+        for (const m of worldRingMaterials2) m.dispose();
+        for (const m of skyShockMaterials) m.dispose();
+        skyVortexGeo.dispose();
+        for (const m of skyVortexMaterials) m.dispose();
         scorchTex.dispose();
         fissureGeo.dispose();
         for (const m of fissureMaterials) m.dispose();
@@ -572,12 +988,24 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         slabMat.dispose();
         debrisGeo.dispose();
         debrisMat.dispose();
+        arcGeo.dispose();
+        arcMat.dispose();
       };
     }, [
       ribbonGeos,
       ribbonMaterials,
       coreGeo,
       coreMaterials,
+      sheathGeo,
+      sheathMaterials,
+      orbitalRingGeo,
+      orbitalRingMaterials,
+      worldRingGeo,
+      worldRingMaterials1,
+      worldRingMaterials2,
+      skyShockMaterials,
+      skyVortexGeo,
+      skyVortexMaterials,
       scorchTex,
       fissureGeo,
       fissureMaterials,
@@ -585,6 +1013,8 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       slabMat,
       debrisGeo,
       debrisMat,
+      arcGeo,
+      arcMat,
     ]);
 
     useImperativeHandle(
@@ -594,56 +1024,71 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           const c = Math.max(0, Math.min(1, charge01));
           const getY = groundFnRef.current;
           const blastY = getY(pos.x, pos.z);
+          const isReduced = reducedRef.current;
 
           let slotIdx = slotsRef.current.findIndex((s) => !s.active);
           if (slotIdx < 0) slotIdx = 0;
 
           const slot = slotsRef.current[slotIdx];
           slot.active = true;
-          slot.maxLife = 12.2 + c * 2.2;
+          slot.maxLife = 13.5 + c * 2.5;
           slot.life = slot.maxLife;
           slot.pos.set(pos.x, blastY, pos.z);
           slot.charge01 = c;
           slot.waveAccum = 0;
           slot.sparkAccum = 0;
 
-          // Seed fractured ground collapse slabs (inner sunken inward-tilting ring + outer buckled rim)
+          // Seed fractured ground collapse slabs (wider inner & outer buckled rings)
           const slabPool = slabsRef.current[slotIdx];
+          const slabCount = isReduced ? 16 : SLABS_PER_CRATER;
           for (let s = 0; s < SLABS_PER_CRATER; s++) {
-            const isInner = s < 12;
-            const ringIdx = isInner ? s : s - 12;
-            const ang = (ringIdx / 12) * Math.PI * 2 + (isInner ? 0.14 : 0.29) + (Math.random() - 0.5) * 0.16;
-            const rad = isInner ? 2.4 + Math.random() * 1.9 : 4.8 + Math.random() * 2.8;
+            const st = slabPool[s];
+            if (s >= slabCount) {
+              st.active = false;
+              continue;
+            }
+            const half = Math.floor(slabCount / 2);
+            const isInner = s < half;
+            const ringIdx = isInner ? s : s - half;
+            const ang =
+              (ringIdx / Math.max(1, half)) * Math.PI * 2 +
+              (isInner ? 0.14 : 0.29) +
+              (Math.random() - 0.5) * 0.16;
+            const rad = isInner ? 5.5 + Math.random() * 4.5 : 11.5 + Math.random() * 7.5;
             const sx = pos.x + Math.cos(ang) * rad;
             const sz = pos.z + Math.sin(ang) * rad;
-            const st = slabPool[s];
             st.active = true;
             st.baseX = sx;
             st.baseZ = sz;
             st.groundY = getY(sx, sz);
             st.angle = ang;
             st.isInner = isInner;
-            st.targetDrop = isInner ? 0.42 + Math.random() * 0.42 : -(0.16 + Math.random() * 0.24);
-            st.targetTilt = isInner ? -(0.38 + Math.random() * 0.28) : 0.22 + Math.random() * 0.24;
-            st.scaleX = (isInner ? 1.05 : 1.35) + Math.random() * 0.45;
-            st.scaleY = 0.85 + Math.random() * 0.55;
-            st.scaleZ = 1.0 + Math.random() * 0.5;
+            st.targetDrop = isInner ? 0.75 + Math.random() * 0.65 : -(0.35 + Math.random() * 0.45);
+            st.targetTilt = isInner ? -(0.42 + Math.random() * 0.28) : 0.26 + Math.random() * 0.24;
+            st.scaleX = (isInner ? 1.25 : 1.75) + Math.random() * 0.65;
+            st.scaleY = 1.0 + Math.random() * 0.65;
+            st.scaleZ = 1.15 + Math.random() * 0.65;
             st.yawOffset = (Math.random() - 0.5) * 0.4;
           }
 
-          // Spawn ballistic faceted rock debris chunks erupting outward & bouncing back onto terrain
+          // Spawn ballistic faceted rock debris chunks erupting outward
           const debrisPool = debrisRef.current[slotIdx];
+          const debrisCount = isReduced ? 24 : DEBRIS_PER_BLAST;
           for (let d = 0; d < DEBRIS_PER_BLAST; d++) {
-            const ang = (d / DEBRIS_PER_BLAST) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
-            const startR = 0.9 + Math.random() * 4.4;
+            const ch = debrisPool[d];
+            if (d >= debrisCount) {
+              ch.active = false;
+              continue;
+            }
+            const ang = (d / debrisCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+            const startR = 1.5 + Math.random() * 8.5;
             const dx = pos.x + Math.cos(ang) * startR;
             const dz = pos.z + Math.sin(ang) * startR;
-            const upSpeed = (10.5 + Math.random() * 13.5) * (0.72 + c * 0.45);
-            const outSpeed = (3.8 + Math.random() * 9.5) * (0.75 + c * 0.4);
-            const ch = debrisPool[d];
+            const upSpeed = (16.0 + Math.random() * 22.0) * (0.75 + c * 0.45);
+            const outSpeed = (8.0 + Math.random() * 20.0) * (0.75 + c * 0.45);
             ch.active = true;
             ch.settled = false;
-            ch.pos.set(dx, getY(dx, dz) + 0.25 + Math.random() * 0.9, dz);
+            ch.pos.set(dx, getY(dx, dz) + 0.35 + Math.random() * 1.4, dz);
             ch.vel.set(Math.cos(ang) * outSpeed, upSpeed, Math.sin(ang) * outSpeed);
             ch.rot.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
             ch.spin.set(
@@ -651,7 +1096,32 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
               (Math.random() - 0.5) * 14,
               (Math.random() - 0.5) * 14
             );
-            ch.scale = 0.55 + Math.random() * 1.05;
+            ch.scale = 0.75 + Math.random() * 1.45;
+          }
+
+          // Spawn levitating/orbiting boulders suspended around the epicentre
+          const floatPool = floatingRocksRef.current[slotIdx];
+          const floatCount = isReduced ? 14 : FLOATING_ROCKS_PER_BLAST;
+          for (let f = 0; f < FLOATING_ROCKS_PER_BLAST; f++) {
+            const fr = floatPool[f];
+            if (f >= floatCount) {
+              fr.active = false;
+              continue;
+            }
+            fr.active = true;
+            fr.angle = (f / floatCount) * Math.PI * 2 + Math.random() * 0.3;
+            fr.orbitSpeed = (0.35 + Math.random() * 0.55) * (f % 2 === 0 ? 1 : -1);
+            fr.radius = 9.0 + Math.random() * 34.0;
+            fr.baseHeight = 3.5 + Math.random() * 28.0;
+            fr.bobAmp = 0.8 + Math.random() * 1.8;
+            fr.bobPhase = Math.random() * Math.PI * 2;
+            fr.rot.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+            fr.spin.set(
+              (Math.random() - 0.5) * 1.8,
+              (Math.random() - 0.5) * 1.8,
+              (Math.random() - 0.5) * 1.8
+            );
+            fr.scale = 0.85 + Math.random() * 1.9;
           }
         },
       }),
@@ -662,24 +1132,41 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       const dt = Math.min(delta, 0.05);
       const tNow = clock.getElapsedTime();
       const getY = groundFnRef.current;
+      const isReduced = reducedRef.current;
 
       let maxInferno = 0;
       let maxFlash = 0;
       let maxWaveRad = -1;
+      let maxProgress = 0;
+      let maxStorm = 0;
+      let maxCamPullback = 0;
+      let maxImpactShake = 0;
       let slabWriteIdx = 0;
       let debrisWriteIdx = 0;
+      let floatWriteIdx = 0;
+      let arcWriteIdx = 0;
 
       const slabMesh = slabInstancedRef.current;
       const debrisMesh = debrisInstancedRef.current;
+      const floatMesh = floatingInstancedRef.current;
+      const arcMesh = arcInstancedRef.current;
 
       for (let i = 0; i < VORTEX_POOL_SIZE; i++) {
         const slot = slotsRef.current[i];
         const grp = vortexGroupRefs.current[i];
         const fissureMesh = fissureMeshRefs.current[i];
+        const wRing1 = worldRing1Refs.current[i];
+        const wRing2 = worldRing2Refs.current[i];
+        const skyShock = skyShockRingRefs.current[i];
+        const skyVortex = skyVortexCrownRefs.current[i];
 
         if (!slot.active) {
           if (grp) grp.visible = false;
           if (fissureMesh) fissureMesh.visible = false;
+          if (wRing1) wRing1.visible = false;
+          if (wRing2) wRing2.visible = false;
+          if (skyShock) skyShock.visible = false;
+          if (skyVortex) skyVortex.visible = false;
           continue;
         }
 
@@ -688,20 +1175,26 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           slot.active = false;
           if (grp) grp.visible = false;
           if (fissureMesh) fissureMesh.visible = false;
+          if (wRing1) wRing1.visible = false;
+          if (wRing2) wRing2.visible = false;
+          if (skyShock) skyShock.visible = false;
+          if (skyVortex) skyVortex.visible = false;
           for (const st of slabsRef.current[i]) st.active = false;
           for (const ch of debrisRef.current[i]) ch.active = false;
+          for (const fr of floatingRocksRef.current[i]) fr.active = false;
           continue;
         }
 
         const p = 1 - slot.life / slot.maxLife;
-        const rise = Math.min(1, p * 9.5);
-        const fadeOut = p < 0.82 ? 1.0 : Math.pow(Math.max(0, 1 - (p - 0.82) / 0.18), 1.35);
+        const rise = Math.min(1, p * 8.0);
+        const fadeOut = p < 0.78 ? 1.0 : Math.pow(Math.max(0, 1 - (p - 0.78) / 0.22), 1.4);
 
+        // Pillar + Ribbons + Sheath + Orbital Rune Rings
         if (grp) {
           grp.visible = true;
           grp.position.copy(slot.pos);
-          const radScale = (0.9 + slot.charge01 * 0.35) * (0.45 + rise * 0.55);
-          const heightScale = (0.92 + slot.charge01 * 0.22) * (0.28 + rise * 0.72);
+          const radScale = (0.95 + slot.charge01 * 0.35) * (0.4 + rise * 0.6);
+          const heightScale = (0.92 + slot.charge01 * 0.25) * (0.18 + rise * 0.82);
           grp.scale.set(radScale, heightScale, radScale);
 
           const arms = ribbonMeshRefs.current[i];
@@ -709,44 +1202,112 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           for (let a = 0; a < 4; a++) {
             const am = arms[a];
             const amt = armMats[a];
-            if (am) am.rotation.y += dt * (4.2 + a * 0.85);
+            if (am) am.rotation.y += dt * (2.6 + a * 0.55);
             if (amt) {
               amt.uniforms.uTime.value = tNow;
               amt.uniforms.uProgress.value = p;
-              amt.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
+              amt.uniforms.uOpacity.value = Math.min(1, p * 12) * fadeOut;
             }
           }
 
           const coreMesh = coreMeshRefs.current[i];
           const coreMat = coreMaterials[i];
-          if (coreMesh) {
-            coreMesh.rotation.y -= dt * 6.5;
-          }
+          if (coreMesh) coreMesh.rotation.y -= dt * 5.2;
           if (coreMat) {
             coreMat.uniforms.uTime.value = tNow;
             coreMat.uniforms.uProgress.value = p;
-            coreMat.uniforms.uOpacity.value = Math.min(1, p * 16) * fadeOut;
+            coreMat.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
+          }
+
+          const shMesh = sheathMeshRefs.current[i];
+          const shMat = sheathMaterials[i];
+          if (shMesh) shMesh.rotation.y += dt * 3.1;
+          if (shMat) {
+            shMat.uniforms.uTime.value = tNow;
+            shMat.uniforms.uOpacity.value = Math.min(1, p * 12) * fadeOut;
+          }
+
+          const orbRings = orbitalRingRefs.current[i];
+          const orbMats = orbitalRingMaterials[i];
+          const orbHeights = [22, 68, 128];
+          const orbRadii = [18, 28, 38];
+          const orbTilts = [0.18, -0.22, 0.14];
+          for (let r = 0; r < RUNE_RING_COUNT; r++) {
+            const om = orbRings[r];
+            const omt = orbMats[r];
+            if (om) {
+              om.position.set(0, orbHeights[r], 0);
+              om.rotation.set(-Math.PI / 2 + orbTilts[r], 0, tNow * (r % 2 === 0 ? 1.2 : -0.95));
+              om.scale.setScalar(orbRadii[r] * (0.45 + rise * 0.55));
+            }
+            if (omt) {
+              omt.uniforms.uTime.value = tNow;
+              omt.uniforms.uOpacity.value = Math.min(1, p * 10) * fadeOut * 0.88;
+            }
           }
         }
 
+        // World-Scale Expanding Horizontal Magical Rune Rings
+        if (wRing1) {
+          wRing1.visible = true;
+          wRing1.position.set(slot.pos.x, slot.pos.y + 0.85, slot.pos.z);
+          const expand1 = 22 + Math.pow(Math.min(1, p * 1.45), 0.72) * (175 + slot.charge01 * 55);
+          wRing1.scale.setScalar(expand1);
+          wRing1.rotation.z = tNow * 0.28;
+          worldRingMaterials1[i].uniforms.uTime.value = tNow;
+          worldRingMaterials1[i].uniforms.uOpacity.value = Math.min(1, p * 10) * fadeOut * 0.85;
+        }
+        if (wRing2) {
+          wRing2.visible = true;
+          wRing2.position.set(slot.pos.x, slot.pos.y + 2.4, slot.pos.z);
+          const expand2 = 14 + Math.pow(Math.min(1, p * 1.8), 0.78) * (110 + slot.charge01 * 35);
+          wRing2.scale.setScalar(expand2);
+          wRing2.rotation.z = -tNow * 0.42;
+          worldRingMaterials2[i].uniforms.uTime.value = tNow;
+          worldRingMaterials2[i].uniforms.uOpacity.value = Math.min(1, p * 12) * fadeOut * 0.78;
+        }
+
+        // High-Altitude Atmospheric Shockwave Ring visible against storm clouds
+        if (skyShock) {
+          const skyWaveT = Math.min(1, p * 1.6);
+          skyShock.visible = skyWaveT < 0.98;
+          skyShock.position.set(slot.pos.x, slot.pos.y + 155, slot.pos.z);
+          skyShock.scale.setScalar(25 + Math.pow(skyWaveT, 0.7) * 235);
+          skyShock.rotation.z = tNow * 0.18;
+          skyShockMaterials[i].uniforms.uTime.value = tNow;
+          skyShockMaterials[i].uniforms.uOpacity.value =
+            Math.sin(Math.min(1, skyWaveT) * Math.PI) * 0.72 * fadeOut;
+        }
+
+        // Massive High-Altitude Storm Vortex Crown
+        if (skyVortex) {
+          skyVortex.visible = true;
+          skyVortex.position.set(slot.pos.x, slot.pos.y + 215, slot.pos.z);
+          const crownScale = (140 + slot.charge01 * 45) * (0.45 + Math.min(1, p * 4.5) * 0.55);
+          skyVortex.scale.setScalar(crownScale);
+          skyVortexMaterials[i].uniforms.uTime.value = tNow;
+          skyVortexMaterials[i].uniforms.uOpacity.value = Math.min(1, p * 5.0) * fadeOut;
+        }
+
+        // Expanded Sunken Magma Fissure Floor Disc (~34m radius)
         if (fissureMesh) {
           fissureMesh.visible = true;
-          fissureMesh.position.set(slot.pos.x, slot.pos.y + 0.06, slot.pos.z);
-          const fissureRad = (7.8 + slot.charge01 * 2.8) * (0.35 + Math.min(1, p * 8) * 0.65);
+          fissureMesh.position.set(slot.pos.x, slot.pos.y + 0.08, slot.pos.z);
+          const fissureRad = (24.0 + slot.charge01 * 10.0) * (0.35 + Math.min(1, p * 8) * 0.65);
           fissureMesh.scale.setScalar(fissureRad);
           const fm = fissureMaterials[i];
           fm.uniforms.uTime.value = tNow;
           fm.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
         }
 
-        // Update collapsed crater slabs (depressing & tilting on impact)
-        const collapseT = Math.min(1, p * 18.0);
-        const slabSettleScale = p < 0.85 ? 1.0 : Math.max(0.001, 1 - (p - 0.85) / 0.15);
+        // Collapsed crater slabs
+        const collapseT = Math.min(1, p * 16.0);
+        const slabSettleScale = p < 0.84 ? 1.0 : Math.max(0.001, 1 - (p - 0.84) / 0.16);
         for (const st of slabsRef.current[i]) {
           if (!st.active || !slabMesh) continue;
           _dummy.position.set(
             st.baseX,
-            st.groundY - st.targetDrop * collapseT * slabSettleScale + 0.08 * slabSettleScale,
+            st.groundY - st.targetDrop * collapseT * slabSettleScale + 0.12 * slabSettleScale,
             st.baseZ
           );
           _dummy.rotation.set(0, -st.angle + st.yawOffset, 0, 'YXZ');
@@ -760,8 +1321,8 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           slabMesh.setMatrixAt(slabWriteIdx++, _dummy.matrix);
         }
 
-        // Real ballistic physics update on rock debris chunks (gravity, bounce, friction, settle)
-        const debrisShrink = p < 0.86 ? 1.0 : Math.max(0.001, 1 - (p - 0.86) / 0.14);
+        // Ballistic physics rock debris
+        const debrisShrink = p < 0.85 ? 1.0 : Math.max(0.001, 1 - (p - 0.85) / 0.15);
         for (const ch of debrisRef.current[i]) {
           if (!ch.active || !debrisMesh) continue;
           if (!ch.settled) {
@@ -771,10 +1332,10 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
             ch.rot.y += ch.spin.y * dt;
             ch.rot.z += ch.spin.z * dt;
 
-            const groundSurface = getY(ch.pos.x, ch.pos.z) + ch.scale * 0.22;
+            const groundSurface = getY(ch.pos.x, ch.pos.z) + ch.scale * 0.26;
             if (ch.pos.y <= groundSurface) {
               ch.pos.y = groundSurface;
-              if (Math.abs(ch.vel.y) > 0.85) {
+              if (Math.abs(ch.vel.y) > 0.9) {
                 ch.vel.y = Math.abs(ch.vel.y) * 0.42;
                 ch.vel.x *= 0.65;
                 ch.vel.z *= 0.65;
@@ -794,35 +1355,97 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           debrisMesh.setMatrixAt(debrisWriteIdx++, _dummy.matrix);
         }
 
-        const infernoVal = Math.min(1, p * 16) * fadeOut;
+        // Levitating / orbiting rocks suspended around the epicentre
+        const floatEase = Math.min(1, p * 6.5) * fadeOut;
+        for (const fr of floatingRocksRef.current[i]) {
+          if (!fr.active || !floatMesh) continue;
+          fr.angle += fr.orbitSpeed * dt;
+          fr.rot.x += fr.spin.x * dt;
+          fr.rot.y += fr.spin.y * dt;
+          fr.rot.z += fr.spin.z * dt;
+          const bob = Math.sin(tNow * 1.9 + fr.bobPhase) * fr.bobAmp;
+          const fx = slot.pos.x + Math.cos(fr.angle) * fr.radius;
+          const fz = slot.pos.z + Math.sin(fr.angle) * fr.radius;
+          const fy = slot.pos.y + fr.baseHeight * (0.25 + floatEase * 0.75) + bob;
+
+          _dummy.position.set(fx, fy, fz);
+          _dummy.rotation.copy(fr.rot);
+          _dummy.scale.setScalar(fr.scale * Math.max(0.001, floatEase));
+          _dummy.updateMatrix();
+          floatMesh.setMatrixAt(floatWriteIdx++, _dummy.matrix);
+        }
+
+        // Electrical lightning arcs crackling around the pillar
+        if (arcMesh) {
+          const arcCount = isReduced ? 8 : ARCS_PER_BLAST;
+          for (let k = 0; k < arcCount; k++) {
+            const st = arcStates[k];
+            const flicker = Math.sin(tNow * 24.0 + st.flickerPhase);
+            if (flicker < -0.15) continue;
+            const a = st.angle + tNow * 1.4;
+            const ax = slot.pos.x + Math.cos(a) * st.radius;
+            const az = slot.pos.z + Math.sin(a) * st.radius;
+            const ay = slot.pos.y + st.heightFrac * 195 * (0.2 + rise * 0.8);
+            _dummy.position.set(ax, ay, az);
+            _dummy.rotation.set(st.tilt, a, st.tilt * 0.6);
+            _dummy.scale.set(
+              1.0 + 0.35 * flicker,
+              st.scaleY * fadeOut,
+              1.0 + 0.35 * flicker
+            );
+            _dummy.updateMatrix();
+            arcMesh.setMatrixAt(arcWriteIdx++, _dummy.matrix);
+          }
+        }
+
+        // Shared environment & atmospheric cataclysm uniforms
+        const infernoVal = Math.min(1, p * 7.0) * fadeOut;
         if (infernoVal > maxInferno) {
           maxInferno = infernoVal;
-          maxWaveRad = p * 260;
+          maxWaveRad = p * 360;
           sharedIgrisOriginUniform.value.copy(slot.pos);
         }
-        const flashVal = p < 0.08 ? Math.sin((p / 0.08) * Math.PI) : 0;
+        const flashVal = p < 0.07 ? Math.sin((p / 0.07) * Math.PI) : 0;
         if (flashVal > maxFlash) maxFlash = flashVal;
 
+        if (p > maxProgress) maxProgress = p;
+        const stormVal = Math.min(1, p * 3.8) * fadeOut;
+        if (stormVal > maxStorm) maxStorm = stormVal;
+
+        // Cinematic pullback curve: ramps in quickly on impact, holds during eruption, settles cleanly
+        const camCurve =
+          p < 0.14
+            ? THREE.MathUtils.smoothstep(p, 0.0, 0.14)
+            : p < 0.56
+              ? 1.0
+              : 1.0 - THREE.MathUtils.smoothstep(p, 0.56, 0.84);
+        if (camCurve > maxCamPullback) maxCamPullback = camCurve;
+
+        const impactShake = p < 0.12 ? Math.sin((p / 0.12) * Math.PI) : 0;
+        if (impactShake > maxImpactShake) maxImpactShake = impactShake;
+
+        // World-scale shockwave pulses
         slot.waveAccum += dt;
-        if (slot.waveAccum >= 0.95 && p < 0.78) {
-          slot.waveAccum -= 0.95;
-          onShockRef.current?.(slot.pos, p < 0.35 ? '#fef08a' : '#ef4444', 14.5);
+        if (slot.waveAccum >= 0.85 && p < 0.72) {
+          slot.waveAccum -= 0.85;
+          onShockRef.current?.(slot.pos, p < 0.3 ? '#fef08a' : '#ef4444', 58.0);
         }
 
         slot.sparkAccum += dt;
-        if (slot.sparkAccum >= 0.036) {
-          slot.sparkAccum -= 0.036;
+        const sparkRate = isReduced ? 0.065 : 0.032;
+        if (slot.sparkAccum >= sparkRate) {
+          slot.sparkAccum -= sparkRate;
           const ang = Math.random() * Math.PI * 2;
-          const rr = 0.8 + Math.random() * 3.8;
+          const rr = 2.0 + Math.random() * 14.0;
           onSparkRef.current?.(
             {
               x: slot.pos.x + Math.cos(ang) * rr,
-              y: slot.pos.y + 0.5 + Math.random() * 8.0,
+              y: slot.pos.y + 0.8 + Math.random() * 24.0,
               z: slot.pos.z + Math.sin(ang) * rr,
             },
-            Math.cos(ang) * 3.2,
-            9.0 + Math.random() * 10.0,
-            Math.sin(ang) * 3.2,
+            Math.cos(ang) * 5.5,
+            14.0 + Math.random() * 18.0,
+            Math.sin(ang) * 5.5,
             Math.random() > 0.35 ? '#fb923c' : '#fef08a'
           );
         }
@@ -836,29 +1459,53 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         debrisMesh.count = debrisWriteIdx;
         if (debrisWriteIdx > 0) debrisMesh.instanceMatrix.needsUpdate = true;
       }
+      if (floatMesh) {
+        floatMesh.count = floatWriteIdx;
+        if (floatWriteIdx > 0) floatMesh.instanceMatrix.needsUpdate = true;
+      }
+      if (arcMesh) {
+        arcMesh.count = arcWriteIdx;
+        if (arcWriteIdx > 0) arcMesh.instanceMatrix.needsUpdate = true;
+      }
 
       if (maxInferno > 0.001) {
         sharedIgrisFurnaceUniform.value.x = maxWaveRad;
         sharedIgrisFurnaceUniform.value.y = maxInferno;
         sharedIgrisFurnaceUniform.value.w = maxFlash;
+        sharedIgrisCataclysmUniform.value.set(
+          maxProgress,
+          maxStorm,
+          maxCamPullback,
+          maxImpactShake
+        );
       } else {
         sharedIgrisFurnaceUniform.value.x = -1;
         sharedIgrisFurnaceUniform.value.y = THREE.MathUtils.lerp(
           sharedIgrisFurnaceUniform.value.y,
           0,
-          Math.min(1, dt * 6.0)
+          Math.min(1, dt * 4.0)
         );
         sharedIgrisFurnaceUniform.value.w = THREE.MathUtils.lerp(
           sharedIgrisFurnaceUniform.value.w,
           0,
-          Math.min(1, dt * 10.0)
+          Math.min(1, dt * 8.0)
+        );
+        sharedIgrisCataclysmUniform.value.lerp(
+          _dummy.position.set(0, 0, 0) as unknown as THREE.Vector4,
+          0
+        );
+        sharedIgrisCataclysmUniform.value.set(
+          0,
+          THREE.MathUtils.lerp(sharedIgrisCataclysmUniform.value.y, 0, Math.min(1, dt * 3.5)),
+          THREE.MathUtils.lerp(sharedIgrisCataclysmUniform.value.z, 0, Math.min(1, dt * 5.0)),
+          0
         );
       }
     });
 
     return (
       <group>
-        {/* Pooled 4-Ribbon Luminous Helical Magma Vortex + Slim Energy Core Spire */}
+        {/* Pooled World-Scale Cataclysm Pillar + Helical Ribbons + Sheath + Orbital Rune Rings */}
         {Array.from({ length: VORTEX_POOL_SIZE }).map((_, i) => (
           <group
             key={`igris-vortex-${i}`}
@@ -884,6 +1531,71 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
               }}
               geometry={coreGeo}
               material={coreMaterials[i]}
+              frustumCulled={false}
+            />
+            <mesh
+              ref={(el) => {
+                sheathMeshRefs.current[i] = el;
+              }}
+              geometry={sheathGeo}
+              material={sheathMaterials[i]}
+              frustumCulled={false}
+            />
+            {[0, 1, 2].map((r) => (
+              <mesh
+                key={`igris-orb-ring-${i}-${r}`}
+                ref={(el) => {
+                  orbitalRingRefs.current[i][r] = el;
+                }}
+                geometry={orbitalRingGeo}
+                material={orbitalRingMaterials[i][r]}
+                frustumCulled={false}
+              />
+            ))}
+          </group>
+        ))}
+
+        {/* World-Scale Horizontal Magical Rune Rings + High-Altitude Shockwave + Sky Vortex Crown */}
+        {Array.from({ length: VORTEX_POOL_SIZE }).map((_, i) => (
+          <group key={`igris-world-rings-${i}`}>
+            <mesh
+              ref={(el) => {
+                worldRing1Refs.current[i] = el;
+              }}
+              geometry={worldRingGeo}
+              material={worldRingMaterials1[i]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              visible={false}
+              frustumCulled={false}
+            />
+            <mesh
+              ref={(el) => {
+                worldRing2Refs.current[i] = el;
+              }}
+              geometry={worldRingGeo}
+              material={worldRingMaterials2[i]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              visible={false}
+              frustumCulled={false}
+            />
+            <mesh
+              ref={(el) => {
+                skyShockRingRefs.current[i] = el;
+              }}
+              geometry={worldRingGeo}
+              material={skyShockMaterials[i]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              visible={false}
+              frustumCulled={false}
+            />
+            <mesh
+              ref={(el) => {
+                skyVortexCrownRefs.current[i] = el;
+              }}
+              geometry={skyVortexGeo}
+              material={skyVortexMaterials[i]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              visible={false}
               frustumCulled={false}
             />
           </group>
@@ -919,10 +1631,25 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           count={0}
           frustumCulled={false}
         />
+
+        {/* Batched InstancedMesh for Levitating/Orbiting Rocks around Epicentre */}
+        <instancedMesh
+          ref={floatingInstancedRef}
+          args={[debrisGeo, debrisMat, VORTEX_POOL_SIZE * FLOATING_ROCKS_PER_BLAST]}
+          count={0}
+          frustumCulled={false}
+        />
+
+        {/* Batched InstancedMesh for Jagged 3D Electrical Arcs */}
+        <instancedMesh
+          ref={arcInstancedRef}
+          args={[arcGeo, arcMat, VORTEX_POOL_SIZE * ARCS_PER_BLAST]}
+          count={0}
+          frustumCulled={false}
+        />
       </group>
     );
   }
 );
 
 IgrisVortexDebrisVFX.displayName = 'IgrisVortexDebrisVFX';
-

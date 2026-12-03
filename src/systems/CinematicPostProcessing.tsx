@@ -133,30 +133,32 @@ const NaNSanitizeShader = {
         }
       }
 
-      // Luminous Anime Contrast & Subtle Warm-Gold Highlight Grading (zero heavy dark wash)
+      // Controlled Cataclysm Color Grading & Exposure Balance (crimson/orange highlights, deep-purple shadows, no whiteout)
       float furnaceGrade = clamp(uIgrisFurnace.y, 0.0, 1.0);
       float furnaceCharge = clamp(uIgrisFurnace.z, 0.0, 1.0);
       float furnaceFlash = clamp(uIgrisFurnace.w, 0.0, 1.0);
       if (furnaceGrade > 0.005 || furnaceCharge > 0.04 || furnaceFlash > 0.005) {
         float lumF = dot(col, vec3(0.299, 0.587, 0.114));
-        float gradeAmt = clamp(furnaceGrade * 0.65 + furnaceCharge * 0.18, 0.0, 1.0);
+        float gradeAmt = clamp(furnaceGrade * 0.78 + furnaceCharge * 0.22, 0.0, 1.0);
 
-        vec3 shadowTint = col * vec3(0.94, 0.92, 0.96);
-        vec3 midTint = col * vec3(1.05, 0.98, 0.94);
-        vec3 highTint = col * vec3(1.18, 1.04, 0.88);
-        vec3 graded = mix(shadowTint, midTint, smoothstep(0.08, 0.52, lumF));
-        graded = mix(graded, highTint, smoothstep(0.48, 1.15, lumF));
+        vec3 shadowTint = col * vec3(0.86, 0.76, 0.98);
+        vec3 midTint = col * vec3(1.08, 0.94, 0.88);
+        vec3 highTint = col * vec3(1.22, 1.02, 0.82);
+        vec3 graded = mix(shadowTint, midTint, smoothstep(0.06, 0.48, lumF));
+        graded = mix(graded, highTint, smoothstep(0.45, 1.10, lumF));
 
         float gradedLum = dot(graded, vec3(0.299, 0.587, 0.114));
-        graded = mix(vec3(gradedLum), graded, 1.16);
+        graded = mix(vec3(gradedLum), graded, 1.22);
+        // Subtle exposure compression so bright pillar cores stay crisp instead of blowing out
+        graded = graded / (1.0 + max(0.0, gradedLum - 1.15) * 0.22 * furnaceGrade);
         col = mix(col, graded, gradeAmt);
 
         float vigDist = length(vUv - vec2(0.5));
-        float vigMask = smoothstep(0.52, 0.98, vigDist);
-        col = mix(col, col * vec3(0.84, 0.72, 0.70), vigMask * gradeAmt * 0.24);
+        float vigMask = smoothstep(0.46, 0.98, vigDist);
+        col = mix(col, col * vec3(0.76, 0.58, 0.72), vigMask * gradeAmt * 0.34);
 
         if (furnaceFlash > 0.01) {
-          col += vec3(0.42, 0.18, 0.05) * furnaceFlash * 0.30;
+          col += vec3(0.32, 0.12, 0.04) * furnaceFlash * 0.22;
         }
       }
 
@@ -251,8 +253,8 @@ export function CinematicPostProcessing({
     const igZ = sharedIgrisFurnaceUniform.value.z;
     const igW = sharedIgrisFurnaceUniform.value.w;
     bloomPass.strength =
-      baseBloomRef.current.strength + igY * 0.06 + igZ * 0.04 + igW * 0.12;
-    bloomPass.threshold = Math.max(1.08, baseBloomRef.current.threshold - igY * 0.14 - igW * 0.12);
+      baseBloomRef.current.strength + igY * 0.07 + igZ * 0.04 + igW * 0.10;
+    bloomPass.threshold = Math.max(1.12, baseBloomRef.current.threshold - igY * 0.12 - igW * 0.08);
     composer.render();
   }, 1);
 

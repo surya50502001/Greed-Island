@@ -33,13 +33,13 @@ export function WorldAtmosphere({
   const atomicBlendRef = useRef(0);
   const dayFogCol = useMemo(() => new THREE.Color('#9ec5e6'), []);
   const atomicFogCol = useMemo(() => new THREE.Color('#1d1438'), []);
-  const furnaceFogCol = useMemo(() => new THREE.Color('#7a291e'), []);
+  const furnaceFogCol = useMemo(() => new THREE.Color('#4a1426'), []);
   const dayAmbCol = useMemo(() => new THREE.Color('#d2e6f5'), []);
   const atomicAmbCol = useMemo(() => new THREE.Color('#7c5cff'), []);
-  const furnaceAmbCol = useMemo(() => new THREE.Color('#ffa066'), []);
+  const furnaceAmbCol = useMemo(() => new THREE.Color('#ff8a4c'), []);
   const daySunCol = useMemo(() => new THREE.Color('#fff1d4'), []);
   const atomicSunCol = useMemo(() => new THREE.Color('#93c5fd'), []);
-  const furnaceSunCol = useMemo(() => new THREE.Color('#ff9d52'), []);
+  const furnaceSunCol = useMemo(() => new THREE.Color('#ff7b3b'), []);
 
   const isMobileGpu =
     typeof window !== 'undefined' &&
@@ -167,15 +167,58 @@ export function WorldAtmosphere({
             col += shockTint * (skyWave * 0.58 + uAtomicShock.y * (1.0 - h) * 0.18);
           }
 
-          // Crisp luminous twilight-amber horizon accent during Igris Furnace (zero dark murky wash)
+          // Dramatic crimson, orange & deep-purple storm transformation during Igris Wrath Cataclysm
           float furnaceSky = clamp(uIgrisFurnace.y, 0.0, 1.0);
-          if (furnaceSky > 0.01) {
-            vec3 furnaceZenith = vec3(0.22, 0.24, 0.38);
-            vec3 furnaceEmber = vec3(0.88, 0.36, 0.14);
-            vec3 furnaceTarget = mix(furnaceEmber, furnaceZenith, smoothstep(0.0, 0.34, abs(h)));
-            col = mix(col, furnaceTarget, furnaceSky * 0.30);
-            float rimBand = exp(-abs(h - 0.03) * 14.0) * furnaceSky;
-            col += vec3(0.65, 0.25, 0.08) * rimBand * 0.32;
+          if (furnaceSky > 0.005) {
+            float stormT = smoothstep(0.0, 0.85, furnaceSky);
+            vec3 stormZenith = vec3(0.11, 0.03, 0.19);   // deep storm purple
+            vec3 stormMid    = vec3(0.42, 0.07, 0.16);   // dramatic crimson
+            vec3 stormHoriz  = vec3(0.92, 0.34, 0.10);   // fiery orange horizon glow
+            vec3 stormSky = mix(stormHoriz, stormMid, smoothstep(0.0, 0.28, abs(h)));
+            stormSky = mix(stormSky, stormZenith, smoothstep(0.24, 0.82, abs(h)));
+
+            // Swirling heavy storm cloud deck + illuminated ember undersides
+            if (dir.y > 0.01) {
+              vec2 sUv = dir.xz / (dir.y + 0.22) * 1.15;
+              float angS = atan(sUv.y, sUv.x) + uTime * 0.12;
+              float radS = length(sUv);
+              vec2 swirlUv = vec2(cos(angS), sin(angS)) * radS + vec2(uTime * 0.025, -uTime * 0.018);
+              float sCloud1 = fbm(swirlUv * 0.95);
+              float sCloud2 = fbm(swirlUv * 2.15 + vec2(3.7, -2.1));
+              float sDensity = smoothstep(0.32, 0.78, sCloud1 * 0.68 + sCloud2 * 0.32);
+
+              vec3 cloudDark = vec3(0.09, 0.025, 0.14);
+              vec3 cloudCrimson = vec3(0.76, 0.16, 0.12);
+              vec3 cloudEmber = vec3(1.15, 0.46, 0.14);
+              float underLit = clamp(1.0 - sCloud2 * 1.15 + (1.0 - h) * 0.35, 0.0, 1.0);
+              vec3 stormCloudCol = mix(cloudDark, cloudCrimson, sCloud1);
+              stormCloudCol = mix(stormCloudCol, cloudEmber, pow(underLit, 2.2) * 0.65);
+
+              // Distant sheet & bolt lightning flashes in the storm clouds
+              float az = atan(dir.z, dir.x);
+              float flashCell = floor(uTime * 3.4);
+              float flashSeed = hash(vec2(flashCell, 19.3));
+              float flashPulse = smoothstep(0.76, 0.98, flashSeed) * (1.0 - fract(uTime * 3.4));
+              float boltAng = (hash(vec2(flashCell, 7.1)) - 0.5) * 6.28318;
+              float angDiff = abs(atan(sin(az - boltAng), cos(az - boltAng)));
+              float boltLine = exp(-angDiff * 38.0) * smoothstep(0.02, 0.38, h) * (1.0 - smoothstep(0.45, 0.78, h));
+              float sheetGlow = exp(-angDiff * 3.5) * sDensity * 0.45;
+              stormCloudCol += vec3(1.4, 0.68, 0.95) * flashPulse * (boltLine * 1.6 + sheetGlow);
+
+              float sHorizFade = smoothstep(0.01, 0.14, dir.y);
+              stormSky = mix(stormSky, stormCloudCol, sDensity * sHorizFade * 0.92);
+            }
+
+            // Atmospheric haze band near horizon & expanding illumination crest
+            float rimHaze = exp(-abs(h - 0.04) * 9.5);
+            stormSky += vec3(0.85, 0.30, 0.10) * rimHaze * 0.42 * stormT;
+            if (uIgrisFurnace.w > 0.01) {
+              float crestH = clamp(uIgrisFurnace.x * 0.0025, 0.02, 0.85);
+              float waveBand = exp(-pow((h - crestH) * 7.5, 2.0)) * uIgrisFurnace.w;
+              stormSky += vec3(1.1, 0.48, 0.16) * waveBand * 0.45;
+            }
+
+            col = mix(col, stormSky, stormT * 0.88);
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -213,27 +256,27 @@ export function WorldAtmosphere({
       fogRef.current.color
         .copy(dayFogCol)
         .lerp(atomicFogCol, Math.min(1, b + shockPulse * 0.25))
-        .lerp(furnaceFogCol, furnaceInferno * 0.44);
+        .lerp(furnaceFogCol, furnaceInferno * 0.72);
       fogRef.current.density =
         THREE.MathUtils.lerp(0.00022, 0.0018, b) +
         shockPulse * 0.00035 +
-        furnaceInferno * 0.00028;
+        furnaceInferno * 0.00095;
     }
     if (ambientRef.current) {
       ambientRef.current.color
         .copy(dayAmbCol)
         .lerp(atomicAmbCol, b)
-        .lerp(furnaceAmbCol, furnaceInferno * 0.38);
+        .lerp(furnaceAmbCol, furnaceInferno * 0.62);
       ambientRef.current.intensity =
         (THREE.MathUtils.lerp(0.22, 0.32, b) +
           shockPulse * 0.14 -
           chargeTension * 0.04) *
-          (1 - furnaceInferno * 0.12);
+          (1 + furnaceInferno * 0.28);
     }
     if (hemiRef.current) {
       hemiRef.current.intensity =
         (THREE.MathUtils.lerp(0.72, 0.45, b) + shockPulse * 0.28) *
-        (1 - furnaceInferno * 0.10);
+        (1 - furnaceInferno * 0.18);
     }
 
     if (skyMeshRef.current) {

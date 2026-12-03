@@ -31,7 +31,7 @@ export const sharedIgrisOriginUniform = {
 
 /**
  * x = radial furnace blast wave distance in meters (-1 when inactive)
- * y = sustained 10s+ furnace inferno intensity (0..1)
+ * y = sustained 10s+ furnace inferno / storm intensity (0..1)
  * z = active bow charge heat glow (0..1)
  * w = peak detonation flash/concussion impulse (0..1)
  */
@@ -39,8 +39,19 @@ export const sharedIgrisFurnaceUniform = {
   value: new THREE.Vector4(-1, 0, 0, 0),
 };
 
+/**
+ * x = normalized cataclysm progress (0..1, 0 when inactive)
+ * y = atmospheric storm & vortex crown intensity (0..1)
+ * z = camera pullback / framing blend (0..1)
+ * w = impact shake pulse (0..1)
+ */
+export const sharedIgrisCataclysmUniform = {
+  value: new THREE.Vector4(0, 0, 0, 0),
+};
+
 export function resetAtomicEnvState(): void {
   sharedAtomicShockUniform.value.set(-1, 0, 0, 0);
   sharedAtomicDistortCenterUniform.value.set(0.5, 0.5);
   sharedIgrisFurnaceUniform.value.set(-1, 0, 0, 0);
+  sharedIgrisCataclysmUniform.value.set(0, 0, 0, 0);
 }

@@ -38,6 +38,8 @@ import { sharedSunDirUniform, sharedWindUniform } from './InstancedGLB';
 import {
   sharedAtomicOriginUniform,
   sharedAtomicShockUniform,
+  sharedIgrisFurnaceUniform,
+  sharedIgrisOriginUniform,
 } from '../vfx/atomicEnvState';
 
 interface PhotorealProceduralWorldProps {
@@ -717,11 +719,13 @@ function createPhotorealTerrainMaterial(
     envMapIntensity: 0.34,
   });
 
-  mat.customProgramCacheKey = () => 'photoreal_procedural_pbr_terrain_v1';
+  mat.customProgramCacheKey = () => 'photoreal_procedural_pbr_terrain_v2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSunDir = sharedSunDirUniform;
     shader.uniforms.uAtomicOrigin = sharedAtomicOriginUniform;
     shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
+    shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
+    shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -763,6 +767,8 @@ function createPhotorealTerrainMaterial(
         uniform vec3 uSunDir;
         uniform vec3 uAtomicOrigin;
         uniform vec4 uAtomicShock;
+        uniform vec3 uIgrisOrigin;
+        uniform vec4 uIgrisFurnace;
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying float vRiverMask;
@@ -847,6 +853,17 @@ function createPhotorealTerrainMaterial(
           float distA = length(vWPos.xz - uAtomicOrigin.xz);
           float ringA = exp(-pow((distA - uAtomicShock.x) / 14.0, 2.0)) * uAtomicShock.y;
           groundCol += vec3(0.32, 0.58, 1.05) * ringA * 0.45;
+        }
+
+        // Reactive Igris Wrath Cataclysm illumination wave & epicentre heat glow across terrain, hills & mountains
+        if (uIgrisFurnace.y > 0.005) {
+          float distI = length(vWPos.xz - uIgrisOrigin.xz);
+          if (uIgrisFurnace.x >= 0.0) {
+            float ringI = exp(-pow((distI - uIgrisFurnace.x) / 22.0, 2.0)) * uIgrisFurnace.y;
+            groundCol += vec3(1.15, 0.36, 0.10) * ringI * 0.58;
+          }
+          float epicentreGlow = smoothstep(145.0, 12.0, distI) * uIgrisFurnace.y;
+          groundCol += vec3(0.55, 0.14, 0.05) * epicentreGlow * 0.36;
         }
 
         diffuseColor.rgb = groundCol;`
@@ -956,6 +973,8 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uTime: sharedWindUniform,
       uSunDir: sharedSunDirUniform,
+      uIgrisOrigin: sharedIgrisOriginUniform,
+      uIgrisFurnace: sharedIgrisFurnaceUniform,
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -970,6 +989,8 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform vec3 uSunDir;
+      uniform vec3 uIgrisOrigin;
+      uniform vec4 uIgrisFurnace;
       varying vec2 vUv;
       varying vec3 vWPos;
 
@@ -1002,7 +1023,7 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
         float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.2);
         vec3 deepWater = vec3(0.11, 0.27, 0.33);
         vec3 shallowWater = vec3(0.26, 0.44, 0.39);
-        vec3 skyRefl = vec3(0.62, 0.79, 0.93);
+        vec3 skyRefl = mix(vec3(0.62, 0.79, 0.93), vec3(0.92, 0.28, 0.16), clamp(uIgrisFurnace.y * 0.85, 0.0, 1.0));
 
         // Edge shallow bank blend across river ribbon U (0..1)
         float edgeMask = 1.0 - smoothstep(0.0, 0.18, min(vUv.x, 1.0 - vUv.x));
@@ -1013,6 +1034,13 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
         vec3 halfV = normalize(sunDir + viewDir);
         float spec = pow(max(dot(n, halfV), 0.0), 96.0);
         waterCol += vec3(1.0, 0.95, 0.82) * spec * 1.15;
+
+        // Expanding Igris Wrath shockwave ripple across river surface
+        if (uIgrisFurnace.x >= 0.0 && uIgrisFurnace.y > 0.005) {
+          float distW = length(vWPos.xz - uIgrisOrigin.xz);
+          float waveW = exp(-pow((distW - uIgrisFurnace.x) / 20.0, 2.0)) * uIgrisFurnace.y;
+          waterCol += vec3(1.25, 0.48, 0.14) * waveW * 0.65;
+        }
 
         // Soft shoreline foam shimmer
         float foam = edgeMask * smoothstep(0.45, 0.85, rB) * 0.42;
@@ -1038,12 +1066,14 @@ function injectPhotorealFoliageShader(
   isFarSea: boolean
 ): void {
   mat.customProgramCacheKey = () =>
-    `photoreal_foliage_${windAmp.toFixed(2)}_${maxH.toFixed(1)}_${isFarSea ? 1 : 0}`;
+    `photoreal_foliage_v2_${windAmp.toFixed(2)}_${maxH.toFixed(1)}_${isFarSea ? 1 : 0}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
     shader.uniforms.uAtomicOrigin = sharedAtomicOriginUniform;
     shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
+    shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
+    shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1052,6 +1082,9 @@ function injectPhotorealFoliageShader(
         uniform float uWindTime;
         uniform vec3 uAtomicOrigin;
         uniform vec4 uAtomicShock;
+        uniform vec3 uIgrisOrigin;
+        uniform vec4 uIgrisFurnace;
+        varying float vFolHFrac;
         varying vec3 vFolWPos;
         varying float vFolCamDist;`
       )
@@ -1059,6 +1092,7 @@ function injectPhotorealFoliageShader(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         float hFrac = clamp(position.y / ${maxH.toFixed(2)}, 0.0, 1.0);
+        vFolHFrac = hFrac;
         vec3 instOrigin = vec3(0.0);
         #ifdef USE_INSTANCING
           instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
@@ -1072,6 +1106,14 @@ function injectPhotorealFoliageShader(
           float band = exp(-pow((dLen - uAtomicShock.x) / 14.0, 2.0));
           vec2 dir = dLen > 0.1 ? dA / dLen : vec2(1.0, 0.0);
           transformed.xz += dir * band * uAtomicShock.y * 2.0 * hFrac;
+        }
+        if (uIgrisFurnace.y > 0.005 && uIgrisFurnace.x >= 0.0) {
+          vec2 dI = instOrigin.xz - uIgrisOrigin.xz;
+          float dLenI = length(dI);
+          float bandI = exp(-pow((dLenI - uIgrisFurnace.x) / 22.0, 2.0)) * uIgrisFurnace.y;
+          float windPush = smoothstep(140.0, 10.0, dLenI) * uIgrisFurnace.y * 0.55;
+          vec2 dirI = dLenI > 0.1 ? dI / dLenI : vec2(1.0, 0.0);
+          transformed.xz += dirI * (bandI * 2.4 + windPush) * hFrac;
         }`
       )
       .replace(
@@ -1090,6 +1132,9 @@ function injectPhotorealFoliageShader(
         '#include <common>',
         `#include <common>
         uniform vec3 uSunDir;
+        uniform vec3 uIgrisOrigin;
+        uniform vec4 uIgrisFurnace;
+        varying float vFolHFrac;
         varying vec3 vFolWPos;
         varying float vFolCamDist;`
       )
@@ -1099,6 +1144,14 @@ function injectPhotorealFoliageShader(
         vec3 viewD = normalize(cameraPosition - vFolWPos);
         float sss = pow(clamp(dot(viewD, -normalize(uSunDir)), 0.0, 1.0), 3.0);
         gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.55, 0.65, 0.18) * sss * 0.42;
+
+        // Igris Wrath crimson-orange blast illumination on forest canopies & grass
+        if (uIgrisFurnace.y > 0.005) {
+          float distFI = length(vFolWPos.xz - uIgrisOrigin.xz);
+          float waveFI = uIgrisFurnace.x >= 0.0 ? exp(-pow((distFI - uIgrisFurnace.x) / 22.0, 2.0)) * uIgrisFurnace.y : 0.0;
+          float nearGlow = smoothstep(130.0, 12.0, distFI) * uIgrisFurnace.y * 0.35;
+          gl_FragColor.rgb += vec3(1.10, 0.38, 0.10) * (waveFI * 0.55 + nearGlow) * (0.4 + 0.6 * vFolHFrac);
+        }
 
         // Rayleigh blue aerial perspective over vast distant valley forest sea
         float aerialF = 1.0 - exp(-max(0.0, vFolCamDist - 260.0) * 0.00052);

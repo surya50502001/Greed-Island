@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import {
   sharedAtomicOriginUniform,
   sharedAtomicShockUniform,
+  sharedIgrisFurnaceUniform,
+  sharedIgrisOriginUniform,
 } from '../vfx/atomicEnvState';
 
 export interface InstanceTransform {
@@ -101,13 +103,15 @@ function enhanceInstancedMaterial(
   const styleFlag = meta.stylizedNature ? 1 : 0;
 
   cloned.customProgramCacheKey = () =>
-    `inst_glbpbr_${amp}_${spd}_${ux}_${uy}_${uz}_${minH}_${invSpanH}_${worldH}_f${foliageFlag}_c${canopyFlag}_s${styleFlag}`;
+    `inst_glbpbr_v2_${amp}_${spd}_${ux}_${uy}_${uz}_${minH}_${invSpanH}_${worldH}_f${foliageFlag}_c${canopyFlag}_s${styleFlag}`;
 
   cloned.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
     shader.uniforms.uAtomicOrigin = sharedAtomicOriginUniform;
     shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
+    shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
+    shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -117,6 +121,8 @@ function enhanceInstancedMaterial(
         uniform vec3 uSunDir;
         uniform vec3 uAtomicOrigin;
         uniform vec4 uAtomicShock;
+        uniform vec3 uIgrisOrigin;
+        uniform vec4 uIgrisFurnace;
         varying float vStylizedH;
         varying vec3 vStylizedWorldPos;
         varying vec3 vViewSunDir;`
@@ -177,6 +183,16 @@ function enhanceInstancedMaterial(
             float gustAmp = hNorm * waveMask * ${foliageFlag ? '1.15' : '0.42'} * min(4.0, ${worldH});
             worldWindDelta.xz += blastDir * gustAmp;
             worldWindDelta.y += hNorm * waveMask * ${foliageFlag ? '0.18' : '0.04'};
+          }
+          if (uIgrisFurnace.y > 0.01 && uIgrisFurnace.x > 0.1) {
+            vec2 fromIgris = instWorldOrigin.xz - uIgrisOrigin.xz;
+            float distI = length(fromIgris);
+            float waveI = exp(-pow((distI - uIgrisFurnace.x) / 22.0, 2.0)) * uIgrisFurnace.y;
+            float thermalSway = smoothstep(140.0, 12.0, distI) * uIgrisFurnace.y * 0.35;
+            vec2 dirI = distI > 0.05 ? fromIgris / distI : vec2(1.0, 0.0);
+            float gustI = hNorm * (waveI * 1.35 + thermalSway) * ${foliageFlag ? '1.25' : '0.45'} * min(4.0, ${worldH});
+            worldWindDelta.xz += dirI * gustI;
+            worldWindDelta.y += hNorm * waveI * ${foliageFlag ? '0.22' : '0.05'};
           }
         `
             : ''

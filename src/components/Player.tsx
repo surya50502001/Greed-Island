@@ -74,6 +74,7 @@ import {
 } from '../entities/CidCostumeBinder';
 import { AtomicSwordSignVFX } from '../vfx/AtomicSwordSignVFX';
 import { IgrisBowChargeVFX } from '../vfx/IgrisBowChargeVFX';
+import { sharedIgrisCataclysmUniform, sharedIgrisFurnaceUniform } from '../vfx/atomicEnvState';
 import {
   AtomicCinState,
   AtomicPhase,
@@ -425,6 +426,7 @@ export function Player({
   });
   const igrisCharge01Ref = useRef(0);
   const igrisMuzzlePosRef = useRef(new THREE.Vector3());
+  const igrisCharLightRef = useRef<THREE.PointLight>(null);
   const [igrisBowMode, setIgrisBowMode] = useState<'idle' | 'charging' | 'releasing'>('idle');
   const lastIgrisUiReportRef = useRef(0);
   const prevPlayerPosForArcherRef = useRef(new THREE.Vector3());
@@ -2316,6 +2318,24 @@ export function Player({
     const isDashingNow = step.state === 'Dodge' || step.flashStage === 1;
     const isAttackingNow = step.comboStep > 0 || step.flashStage > 1;
     const isAimingBowNow = ig.phase === 'drawing' || ig.phase === 'aiming';
+    const igrisPullback = !useCinCam ? THREE.MathUtils.clamp(sharedIgrisCataclysmUniform.value.z, 0, 1) : 0;
+    const igrisImpactShake = !useCinCam ? THREE.MathUtils.clamp(sharedIgrisCataclysmUniform.value.w, 0, 1) : 0;
+    const igrisCharGlow = Math.max(
+      sharedIgrisFurnaceUniform.value.z * 0.75,
+      sharedIgrisFurnaceUniform.value.y * 0.95
+    );
+    if (igrisCharLightRef.current) {
+      igrisCharLightRef.current.position.set(
+        ctrl.position.x + Math.sin(ctrl.yaw) * 1.6,
+        ctrl.position.y + 2.1,
+        ctrl.position.z + Math.cos(ctrl.yaw) * 1.6
+      );
+      igrisCharLightRef.current.intensity = igrisCharGlow * 4.5;
+    }
+    if (igrisImpactShake > 0.01) {
+      shakeIntensityRef.current = Math.max(shakeIntensityRef.current, igrisImpactShake * 0.48);
+    }
+
     const mangaPunch = consumeMangaCameraPunch();
     if (mangaPunch > 0) {
       shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.36 * mangaPunch);
@@ -2335,7 +2355,7 @@ export function Player({
     } else {
       yaw = camYawRef.current;
       pitch = camPitchRef.current;
-      camDist = isAimingBowNow
+      const baseCamDist = isAimingBowNow
         ? 3.15
         : isFlying && step.horizSpeed > 18
           ? 4.7
@@ -2346,6 +2366,10 @@ export function Player({
               : isAttackingNow
                 ? 3.34
                 : 3.7;
+      camDist = THREE.MathUtils.lerp(baseCamDist, 10.8, igrisPullback);
+      if (igrisPullback > 0.002) {
+        pitch = THREE.MathUtils.lerp(pitch, Math.min(pitch, -0.05), igrisPullback * 0.65);
+      }
     }
 
     if (camera instanceof THREE.PerspectiveCamera) {
@@ -2362,7 +2386,7 @@ export function Player({
                   ? 68
                   : isAttackingNow
                     ? 64.5
-                    : 60;
+                    : 60 + igrisPullback * 8.5;
       const targetFov = THREE.MathUtils.clamp(baseFov + fovImpulseRef.current, 44, 84);
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8.5 * rawDt));
@@ -2383,7 +2407,7 @@ export function Player({
     const lookAtY =
       useCinCam && cinCam
         ? ctrl.position.y + cinCam.lookAtHeight
-        : ctrl.position.y + (isAttackingNow ? 1.32 : 1.45) + lagDy * 0.45;
+        : ctrl.position.y + (isAttackingNow ? 1.32 : 1.45) + lagDy * 0.45 + igrisPullback * 1.45;
     camTargetRef.current.set(
       ctrl.position.x + lagDx * 0.35 + rightX * (shoulderOffset * 0.65),
       lookAtY,
@@ -2543,6 +2567,15 @@ export function Player({
         isFlying={isFlying}
         headBone={boneSockets?.head ?? null}
         reducedEffects={reducedEffects ?? isMobileGpu}
+      />
+
+      {/* Subtle warm rim light keeping player character clearly visible during Igris Wrath */}
+      <pointLight
+        ref={igrisCharLightRef}
+        color="#ff7a3c"
+        intensity={0}
+        distance={12}
+        decay={1.6}
       />
 
       {/* Igris Wrath Crimson Warbow & Flame Arrow Charge VFX */}

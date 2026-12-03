@@ -4426,6 +4426,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           getGroundHeightFn={getGroundHeightFn}
           onPulseShockwave={emitShockwave}
           onEmitSpark={(p, vx, vy, vz, color) => emitSlashSpark(p, vx, vy, vz, color, 1)}
+          reducedEffects={useReducedFx}
         />
 
         {/* Pooled Zone Spells (Gravity Snare, Veil Sanctuary, Mirage Decoy) */}

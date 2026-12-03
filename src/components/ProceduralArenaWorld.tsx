@@ -14,6 +14,8 @@ import { sharedWindUniform } from './InstancedGLB';
 import {
   sharedAtomicOriginUniform,
   sharedAtomicShockUniform,
+  sharedIgrisFurnaceUniform,
+  sharedIgrisOriginUniform,
 } from '../vfx/atomicEnvState';
 import { createCrispMagicSealTexture } from '../vfx/proceduralVfxTextures';
 
@@ -94,13 +96,17 @@ function injectFoliageSwayAndAtomicShock(
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uAtomicOrigin = sharedAtomicOriginUniform;
     shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
+    shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
+    shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform float uWindTime;
         uniform vec3 uAtomicOrigin;
-        uniform vec4 uAtomicShock;`
+        uniform vec4 uAtomicShock;
+        uniform vec3 uIgrisOrigin;
+        uniform vec4 uIgrisFurnace;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -120,6 +126,14 @@ function injectFoliageSwayAndAtomicShock(
           vec2 dir = dLen > 0.1 ? dA / dLen : vec2(1.0, 0.0);
           transformed.xz += dir * band * uAtomicShock.y * 1.8 * hFrac;
           transformed.y -= band * uAtomicShock.y * 0.45 * hFrac;
+        }
+        if (uIgrisFurnace.x >= 0.0 && uIgrisFurnace.y > 0.005) {
+          vec2 dI = instWorld.xz - uIgrisOrigin.xz;
+          float dLenI = length(dI);
+          float bandI = exp(-pow((dLenI - uIgrisFurnace.x) / 18.0, 2.0));
+          vec2 dirI = dLenI > 0.1 ? dI / dLenI : vec2(1.0, 0.0);
+          transformed.xz += dirI * bandI * uIgrisFurnace.y * 2.2 * hFrac;
+          transformed.y -= bandI * uIgrisFurnace.y * 0.55 * hFrac;
         }`
       );
   };
@@ -253,6 +267,8 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
     tMat.onBeforeCompile = (shader) => {
       shader.uniforms.uAtomicOrigin = sharedAtomicOriginUniform;
       shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
+      shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
+      shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vWorldPos;`)
         .replace(
@@ -265,7 +281,9 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
           `#include <common>
           varying vec3 vWorldPos;
           uniform vec3 uAtomicOrigin;
-          uniform vec4 uAtomicShock;`
+          uniform vec4 uAtomicShock;
+          uniform vec3 uIgrisOrigin;
+          uniform vec4 uIgrisFurnace;`
         )
         .replace(
           '#include <color_fragment>',
@@ -278,6 +296,15 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
           if (uAtomicShock.x >= 0.0 && uAtomicShock.y > 0.005) {
             float waveBand = exp(-pow((dRing - uAtomicShock.x) / 3.8, 2.0)) * uAtomicShock.y;
             diffuseColor.rgb += vec3(0.55, 0.32, 1.1) * waveBand * 1.3;
+          }
+          if (uIgrisFurnace.y > 0.005) {
+            float dIgris = length(vWorldPos.xz - uIgrisOrigin.xz);
+            if (uIgrisFurnace.x >= 0.0) {
+              float waveI = exp(-pow((dIgris - uIgrisFurnace.x) / 14.0, 2.0)) * uIgrisFurnace.y;
+              diffuseColor.rgb += vec3(1.15, 0.38, 0.10) * waveI * 0.85;
+            }
+            float epI = smoothstep(75.0, 8.0, dIgris) * uIgrisFurnace.y;
+            diffuseColor.rgb += vec3(0.52, 0.14, 0.04) * epI * 0.38;
           }`
         );
     };
