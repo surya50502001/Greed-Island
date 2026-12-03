@@ -69,6 +69,7 @@ export interface CharacterStepResult {
   fallImpactSpeed: number;
   fallDamage: number;
   slopePitch: number;
+  isFlashStepping: boolean;
 }
 
 export class CharacterController {
@@ -85,6 +86,8 @@ export class CharacterController {
   private touchJump = false;
   private touchDescend = false;
   private touchBlock = false;
+  private touchFlashStep = false;
+  private flashStepBurstTimer = 0;
   private prevIsFlying = false;
   private pendingFlightLand = false;
   private wasMoving = false;
@@ -156,6 +159,7 @@ export class CharacterController {
     fallImpactSpeed: 0,
     fallDamage: 0,
     slopePitch: 0,
+    isFlashStepping: false,
   };
 
   constructor(
@@ -199,13 +203,22 @@ export class CharacterController {
   }
 
   public setTouchAction(
-    action: 'sprint' | 'jump' | 'descend' | 'block',
+    action: 'sprint' | 'jump' | 'descend' | 'block' | 'flashStep',
     pressed: boolean
   ): void {
     if (action === 'sprint') this.touchSprint = pressed;
     else if (action === 'jump') this.touchJump = pressed;
     else if (action === 'descend') this.touchDescend = pressed;
     else if (action === 'block') this.touchBlock = pressed;
+    else if (action === 'flashStep') this.touchFlashStep = pressed;
+  }
+
+  public triggerFlashStep(): boolean {
+    if (this.isDead || this.hitReactionTimer > 0) return false;
+    this.attackTimer = 0;
+    this.attackQueued = false;
+    this.flashStepBurstTimer = 0.36;
+    return true;
   }
 
   public clearInputs(): void {
@@ -216,6 +229,8 @@ export class CharacterController {
     this.touchJump = false;
     this.touchDescend = false;
     this.touchBlock = false;
+    this.touchFlashStep = false;
+    this.flashStepBurstTimer = 0;
   }
 
   private pendingAssistTarget: { x: number; z: number } | null = null;
@@ -669,6 +684,9 @@ export class CharacterController {
     if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - safeDt);
     if (this.dodgeTimer > 0) this.dodgeTimer = Math.max(0, this.dodgeTimer - safeDt);
     if (this.spellDashTimer > 0) this.spellDashTimer = Math.max(0, this.spellDashTimer - safeDt);
+    if (this.flashStepBurstTimer > 0) {
+      this.flashStepBurstTimer = Math.max(0, this.flashStepBurstTimer - safeDt);
+    }
     if (this.hitReactionTimer > 0) this.hitReactionTimer = Math.max(0, this.hitReactionTimer - safeDt);
     if (this.jumpStartHoldTimer > 0) {
       this.jumpStartHoldTimer = Math.max(0, this.jumpStartHoldTimer - safeDt);
@@ -700,6 +718,14 @@ export class CharacterController {
     const isBlocking = Boolean(
       hasWeapon && input.block && !isFlying && this.grounded && this.attackTimer <= 0
     );
+    const isFlashStepping = Boolean(
+      !isPositionLocked &&
+        !this.isDead &&
+        this.hitReactionTimer <= 0 &&
+        !isBlocking &&
+        this.flashStage <= 0 &&
+        (this.touchFlashStep || this.flashStepBurstTimer > 0)
+    );
 
     let flightTiltX = 0;
     let flightRollZ = 0;
@@ -727,14 +753,28 @@ export class CharacterController {
 
       if (this.moveDir.lengthSq() > 1) {
         this.moveDir.normalize();
+      } else if (isFlashStepping && this.moveDir.lengthSq() <= 0.01) {
+        this.moveDir.copy(this.forwardVec);
       }
 
-      const flySpeed = (input.sprint ? 26 : 13.5) * flightSpeedMultiplier;
+      const flySpeed = isFlashStepping
+        ? 54 * flightSpeedMultiplier
+        : (input.sprint ? 26 : 13.5) * flightSpeedMultiplier;
       const targetVel = this.moveDir.multiplyScalar(flySpeed);
-      const accel = this.moveDir.lengthSq() > 0.01 ? 6.5 : 4.5;
+      const accel = isFlashStepping ? 20.0 : this.moveDir.lengthSq() > 0.01 ? 6.5 : 4.5;
       this.velocity.lerp(targetVel, 1 - Math.exp(-accel * safeDt));
-      this.position.addScaledVector(this.velocity, safeDt);
-      this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
+      if (isFlashStepping) {
+        const disp = this.velocity.length() * safeDt;
+        const steps = Math.max(1, Math.min(6, Math.ceil(disp / 0.35)));
+        const subDt = safeDt / steps;
+        for (let s = 0; s < steps; s++) {
+          this.position.addScaledVector(this.velocity, subDt);
+          this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
+        }
+      } else {
+        this.position.addScaledVector(this.velocity, safeDt);
+        this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
+      }
 
       const floorY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z) + 0.4;
       if (this.position.y < floorY) {
@@ -751,11 +791,13 @@ export class CharacterController {
         yawDelta = targetFlightYaw - this.yaw;
         while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
         while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
-        this.rotateTowards(targetFlightYaw, 7.5, safeDt);
+        this.rotateTowards(targetFlightYaw, isFlashStepping ? 16.0 : 7.5, safeDt);
       }
 
       const pitchFactor = THREE.MathUtils.clamp(this.velocity.y / 14, -0.35, 0.35);
-      flightTiltX = (horizSpeed > 1.5 ? 0.65 : 0.2) - pitchFactor * 0.52;
+      flightTiltX = isFlashStepping
+        ? 0.82 - pitchFactor * 0.45
+        : (horizSpeed > 1.5 ? 0.65 : 0.2) - pitchFactor * 0.52;
       const bankFromTurn = THREE.MathUtils.clamp(-yawDelta * 0.45, -0.35, 0.35);
       flightRollZ = THREE.MathUtils.clamp(-strafeInput * 0.2 + bankFromTurn, -0.4, 0.4);
     } else {
@@ -797,6 +839,8 @@ export class CharacterController {
       if (this.flashTimer > 0 && this.flashStage > 0) {
         const fp = 1 - this.flashTimer / this.flashDuration;
         targetSpeed = this.flashSpeed * (this.flashStage === 1 ? 1.0 - fp * 0.25 : 1.0 - fp * 0.65);
+      } else if (isFlashStepping) {
+        targetSpeed = 34 * groundSpeedMultiplier;
       } else if (this.spellDashTimer > 0) {
         targetSpeed = this.spellDashSpeed;
       } else if (isSwimming) {
@@ -838,11 +882,15 @@ export class CharacterController {
       }
 
       const dodgeDirX =
-        this.flashTimer > 0 || this.spellDashTimer > 0 || (this.dodgeTimer > 0 && !hasMoveInput)
+        this.flashTimer > 0 ||
+        this.spellDashTimer > 0 ||
+        ((isFlashStepping || this.dodgeTimer > 0) && !hasMoveInput)
           ? Math.sin(this.yaw)
           : this.moveDir.x;
       const dodgeDirZ =
-        this.flashTimer > 0 || this.spellDashTimer > 0 || (this.dodgeTimer > 0 && !hasMoveInput)
+        this.flashTimer > 0 ||
+        this.spellDashTimer > 0 ||
+        ((isFlashStepping || this.dodgeTimer > 0) && !hasMoveInput)
           ? Math.cos(this.yaw)
           : this.moveDir.z;
 
@@ -867,8 +915,10 @@ export class CharacterController {
       const accelRate =
         this.flashTimer > 0
           ? 24.0
-          : this.spellDashTimer > 0
-            ? 28.0
+          : isFlashStepping
+            ? 26.0
+            : this.spellDashTimer > 0
+              ? 28.0
             : isSwimming
               ? 4.2
               : this.grounded
@@ -949,15 +999,35 @@ export class CharacterController {
         this.velocity.y += (-EARTH_GRAVITY + dragY) * safeDt;
       }
 
-      this.position.x += this.velocity.x * safeDt;
-      this.position.z += this.velocity.z * safeDt;
-      this.position.y += this.velocity.y * safeDt;
+      const wasGroundedBeforeMove = this.grounded;
+      if (isFlashStepping) {
+        const dispXZ = Math.hypot(this.velocity.x, this.velocity.z) * safeDt;
+        const steps = Math.max(1, Math.min(6, Math.ceil(dispXZ / 0.35)));
+        const subDt = safeDt / steps;
+        for (let s = 0; s < steps; s++) {
+          this.position.x += this.velocity.x * subDt;
+          this.position.z += this.velocity.z * subDt;
+          this.position.y += this.velocity.y * subDt;
+          this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
+        }
+      } else {
+        this.position.x += this.velocity.x * safeDt;
+        this.position.z += this.velocity.z * safeDt;
+        this.position.y += this.velocity.y * safeDt;
 
-      // Solid O(1) spatial-hash collision against arena / world props
-      this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
+        // Solid O(1) spatial-hash collision against arena / world props
+        this.worldPhysics.resolveCollision(this.position, this.velocity, 0.44, 1.82);
+      }
 
       const groundY = this.worldPhysics.getGroundHeight(this.position.x, this.position.z);
-      if (this.position.y <= groundY) {
+      if (
+        this.position.y <= groundY ||
+        (isFlashStepping &&
+          wasGroundedBeforeMove &&
+          !this.pendingJump &&
+          !isSwimming &&
+          this.position.y - groundY <= 0.85)
+      ) {
         this.jumpStartHoldTimer = 0;
         if (!this.grounded && !isSwimming && waterY - groundY < 1.2) {
           const impactV = Math.max(0, -this.velocity.y);
@@ -990,10 +1060,10 @@ export class CharacterController {
         }
       } else if (hasMoveInput) {
         if (isPureBackward || isPureStrafe) {
-          this.rotateTowards(camForwardYaw, 8.5, safeDt);
+          this.rotateTowards(camForwardYaw, isFlashStepping ? 15.0 : 8.5, safeDt);
         } else {
           const moveYaw = Math.atan2(this.moveDir.x, this.moveDir.z);
-          this.rotateTowards(moveYaw, 9.0, safeDt);
+          this.rotateTowards(moveYaw, isFlashStepping ? 16.0 : 9.0, safeDt);
         }
       }
 
@@ -1017,7 +1087,7 @@ export class CharacterController {
       horizSpeed,
       forwardInput,
       strafeInput,
-      input.sprint
+      input.sprint || isFlashStepping
     );
 
     const isFlashActive = this.flashTimer > 0 && this.flashStage > 0;
@@ -1060,6 +1130,7 @@ export class CharacterController {
     this.stepResult.fallImpactSpeed = fallImpactSpeed;
     this.stepResult.fallDamage = fallDamage;
     this.stepResult.slopePitch = slopePitch;
+    this.stepResult.isFlashStepping = isFlashStepping;
 
     return this.stepResult;
   }

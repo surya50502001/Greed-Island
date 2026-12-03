@@ -114,9 +114,10 @@ export interface FloatingDamageEvent {
 
 export interface PlayerTouchBridge {
   setMove: (x: number, y: number) => void;
-  setAction: (action: 'sprint' | 'jump' | 'descend' | 'block', pressed: boolean) => void;
+  setAction: (action: 'sprint' | 'jump' | 'descend' | 'block' | 'flashStep', pressed: boolean) => void;
   triggerAttack: () => void;
   triggerDodge: () => void;
+  triggerFlashStep?: () => void;
   triggerSignatureArt?: () => void;
 }
 
@@ -403,6 +404,7 @@ export function Player({
   const lastTravelArrivalIdRef = useRef<string | null>(null);
   const lastTravelIgniteIdRef = useRef<string | null>(null);
   const prevStateRef = useRef<string>('Idle');
+  const prevFlashStepRef = useRef<boolean>(false);
   const internalYawRef = useRef<number>(0);
   /** Single authoritative cinematic state machine — null when idle. */
   const atomicCinRef = useRef<AtomicCinState | null>(null);
@@ -715,6 +717,10 @@ export function Player({
           if (isCinematicLocked(atomicCinRef.current)) return;
           controllerRef.current.triggerDodge(isFlying, isGrimoireOpen);
         },
+        triggerFlashStep: () => {
+          if (isDead || isGrimoireOpen || isCinematicLocked(atomicCinRef.current)) return;
+          controllerRef.current.triggerFlashStep();
+        },
         triggerSignatureArt: () => {
           tryStartFlashAssault();
         },
@@ -729,6 +735,7 @@ export function Player({
     touchBridgeRef,
     hasWeapon,
     isFlying,
+    isDead,
     isGrimoireOpen,
     isCardCastingLocked,
     activeTravel,
@@ -1770,6 +1777,19 @@ export function Player({
     if (step.state === 'Dodge' && prevStateRef.current !== 'Dodge') {
       vfxRef?.current?.spawnShockwave(ctrl.position, '#7dd3fc', 2.6);
     }
+    if (step.isFlashStepping && !prevFlashStepRef.current) {
+      playFlashAssaultSound(1);
+      vfxRef?.current?.spawnShockwave(
+        ctrl.position,
+        isShadowSovereign ? '#c084fc' : '#38bdf8',
+        isFlying ? 4.2 : 3.2
+      );
+      if (step.grounded) {
+        vfxRef?.current?.spawnGroundDust(ctrl.position, -Math.sin(ctrl.yaw), -Math.cos(ctrl.yaw), 4);
+      }
+      fovImpulseRef.current = Math.max(fovImpulseRef.current, 4.5);
+    }
+    prevFlashStepRef.current = step.isFlashStepping;
     prevStateRef.current = step.state;
 
     // ── SINGLE AUTHORITATIVE ATOMIC CINEMATIC STATE MACHINE ───────────────────
@@ -1969,8 +1989,9 @@ export function Player({
       }
     }
 
-    // Spawn & decay pooled Ghost Afterimages during FlashDash, FlashThrust, Dodge & Combo 6 Leap Finisher
+    // Spawn & decay pooled Ghost Afterimages during FlashStep, FlashDash, FlashThrust, Dodge & Combo 6 Leap Finisher
     if (
+      step.isFlashStepping ||
       step.flashStage === 1 ||
       step.flashStage === 4 ||
       step.state === 'Dodge' ||
@@ -2402,15 +2423,17 @@ export function Player({
           ? cinCam.fov
           : isAimingBowNow
             ? 52 - ig.charge01 * 5
-            : isFlying && step.horizSpeed > 18
-              ? 72
-              : isDashingNow
-                ? 71
-                : isSprintingNow
-                  ? 68
-                  : isAttackingNow
-                    ? 64.5
-                    : 60 + igrisPullback * 8.5;
+            : step.isFlashStepping
+              ? 75
+              : isFlying && step.horizSpeed > 18
+                ? 72
+                : isDashingNow
+                  ? 71
+                  : isSprintingNow
+                    ? 68
+                    : isAttackingNow
+                      ? 64.5
+                      : 60 + igrisPullback * 8.5;
       const targetFov = THREE.MathUtils.clamp(baseFov + fovImpulseRef.current, 44, 84);
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8.5 * rawDt));

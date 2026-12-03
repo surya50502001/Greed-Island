@@ -81,7 +81,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
 
   if (hidden) return null;
 
-  const size = isCompact ? 88 : 134;
+  const size = isCompact ? 66 : 134;
   const half = size / 2;
   const activeRaids = raids.filter(
     (r) => r.status === 'Upcoming' || r.status === 'Gathering' || r.status === 'InProgress'
@@ -114,13 +114,17 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     <div
       style={{
         position: 'fixed',
-        top: 'calc(12px + env(safe-area-inset-top, 0px))',
-        left: 'calc(12px + env(safe-area-inset-left, 0px))',
+        top: isCompact
+          ? 'calc(8px + env(safe-area-inset-top, 0px))'
+          : 'calc(12px + env(safe-area-inset-top, 0px))',
+        left: isCompact
+          ? 'calc(8px + env(safe-area-inset-left, 0px))'
+          : 'calc(12px + env(safe-area-inset-left, 0px))',
         zIndex: 23,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-start',
-        gap: '5px',
+        gap: isCompact ? '3px' : '5px',
         pointerEvents: 'none',
       }}
     >
@@ -370,15 +374,15 @@ export const MiniMap: React.FC<MiniMapProps> = ({
           onClick={onOpenFullMap}
           style={{
             position: 'absolute',
-            right: '10px',
-            bottom: '10px',
-            width: '22px',
-            height: '22px',
+            right: isCompact ? '4px' : '10px',
+            bottom: isCompact ? '4px' : '10px',
+            width: isCompact ? '18px' : '22px',
+            height: isCompact ? '18px' : '22px',
             borderRadius: '50%',
             border: '1px solid rgba(212, 175, 55, 0.45)',
             background: 'rgba(11, 14, 21, 0.92)',
             color: '#f3e8c8',
-            fontSize: '11px',
+            fontSize: isCompact ? '9.5px' : '11px',
             fontWeight: 700,
             lineHeight: 1,
             display: 'flex',
@@ -398,16 +402,16 @@ export const MiniMap: React.FC<MiniMapProps> = ({
           onClick={onOpenFullMap}
           style={{
             pointerEvents: 'auto',
-            padding: '4px 9px',
-            borderRadius: '8px',
-            background: 'rgba(10, 14, 22, 0.86)',
+            padding: isCompact ? '2px 6px' : '4px 9px',
+            borderRadius: '6px',
+            background: 'rgba(10, 14, 22, 0.72)',
             border: `1px solid ${
               focusRaid.status === 'InProgress'
                 ? 'rgba(220, 38, 38, 0.55)'
                 : 'rgba(217, 119, 6, 0.5)'
             }`,
             color: '#f8fafc',
-            fontSize: '10px',
+            fontSize: isCompact ? '9px' : '10px',
             fontWeight: 700,
             letterSpacing: '0.02em',
             cursor: 'pointer',

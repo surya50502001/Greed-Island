@@ -69,6 +69,9 @@ interface HUDProps {
   castBanner?: string | null;
   igrisCharge?: { charging: boolean; charge01: number };
   waveStatus?: ArenaWaveStatus | null;
+  showInlineFlashStep?: boolean;
+  onFlashStepStart?: () => void;
+  onFlashStepEnd?: () => void;
 }
 
 export const HUD: React.FC<HUDProps> = ({
@@ -110,6 +113,9 @@ export const HUD: React.FC<HUDProps> = ({
   castBanner = null,
   igrisCharge,
   waveStatus = null,
+  showInlineFlashStep = true,
+  onFlashStepStart,
+  onFlashStepEnd,
 }) => {
   const activeStyle = deckState ? COMBAT_STYLES[deckState.combatStyle] : null;
   void onOpenSettings;
@@ -128,7 +134,7 @@ export const HUD: React.FC<HUDProps> = ({
         flexDirection: 'column',
         justifyContent: 'space-between',
         alignItems: 'center',
-        padding: hideKeyboardHints ? '10px 12px 10px' : '18px 24px 24px',
+        padding: hideKeyboardHints ? '6px 8px 6px' : '18px 24px 24px',
         zIndex: 10,
         boxShadow:
           atomicDomainTimer > 0
@@ -152,13 +158,13 @@ export const HUD: React.FC<HUDProps> = ({
           <div
             style={{
               position: 'fixed',
-              top: '14px',
+              top: hideKeyboardHints ? 'calc(44px + env(safe-area-inset-top, 0px))' : '14px',
               left: '50%',
               transform: 'translateX(-50%)',
-              width: hideKeyboardHints ? 'min(260px, 62vw)' : 'min(420px, 46vw)',
-              padding: '7px 14px 8px',
+              width: hideKeyboardHints ? 'min(220px, 56vw)' : 'min(420px, 46vw)',
+              padding: hideKeyboardHints ? '4px 9px 5px' : '7px 14px 8px',
               borderRadius: '8px',
-              background: 'rgba(12, 14, 22, 0.86)',
+              background: hideKeyboardHints ? 'rgba(12, 14, 22, 0.68)' : 'rgba(12, 14, 22, 0.86)',
               border:
                 waveStatus.clearingCountdown > 0
                   ? '1px solid rgba(52, 211, 153, 0.75)'
@@ -219,27 +225,29 @@ export const HUD: React.FC<HUDProps> = ({
           <div
             style={{
               position: 'fixed',
-              top: '14px',
+              top: hideKeyboardHints ? 'calc(44px + env(safe-area-inset-top, 0px))' : '14px',
               left: '50%',
               transform: 'translateX(-50%)',
-              padding: '6px 14px',
+              padding: hideKeyboardHints ? '3px 9px' : '6px 14px',
               borderRadius: '999px',
               background:
                 waveStatus.clearingCountdown > 0
-                  ? 'linear-gradient(135deg, rgba(16, 42, 34, 0.92), rgba(20, 83, 45, 0.88))'
-                  : 'rgba(15, 23, 42, 0.88)',
+                  ? 'linear-gradient(135deg, rgba(16, 42, 34, 0.85), rgba(20, 83, 45, 0.82))'
+                  : hideKeyboardHints
+                    ? 'rgba(15, 23, 42, 0.68)'
+                    : 'rgba(15, 23, 42, 0.88)',
               border:
                 waveStatus.clearingCountdown > 0
                   ? '1px solid rgba(52, 211, 153, 0.82)'
                   : '1px solid rgba(56, 189, 248, 0.52)',
               color: waveStatus.clearingCountdown > 0 ? '#a7f3d0' : '#e0f2fe',
-              fontSize: '11px',
+              fontSize: hideKeyboardHints ? '9.5px' : '11px',
               fontWeight: 800,
               letterSpacing: '0.07em',
               fontVariantNumeric: 'tabular-nums',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '10px',
+              gap: hideKeyboardHints ? '6px' : '10px',
               boxShadow: '0 4px 16px rgba(0, 0, 0, 0.45)',
               backdropFilter: 'blur(8px)',
               whiteSpace: 'nowrap',
@@ -268,14 +276,14 @@ export const HUD: React.FC<HUDProps> = ({
         <div
           style={{
             position: hideKeyboardHints ? 'fixed' : 'static',
-            top: hideKeyboardHints ? 'calc(12px + env(safe-area-inset-top, 0px))' : undefined,
-            left: hideKeyboardHints ? 'calc(104px + env(safe-area-inset-left, 0px))' : undefined,
+            top: hideKeyboardHints ? 'calc(8px + env(safe-area-inset-top, 0px))' : undefined,
+            left: hideKeyboardHints ? 'calc(80px + env(safe-area-inset-left, 0px))' : undefined,
             alignSelf: 'flex-start',
             marginTop: hideKeyboardHints ? undefined : '0px',
-            width: hideKeyboardHints ? '128px' : '168px',
-            padding: hideKeyboardHints ? '5px 8px' : '6px 10px',
+            width: hideKeyboardHints ? '114px' : '168px',
+            padding: hideKeyboardHints ? '4px 6px' : '6px 10px',
             borderRadius: '4px',
-            background: 'rgba(20, 18, 16, 0.82)',
+            background: hideKeyboardHints ? 'rgba(20, 18, 16, 0.66)' : 'rgba(20, 18, 16, 0.82)',
             border: '1px solid rgba(212, 184, 128, 0.36)',
             boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
             display: 'flex',
@@ -377,12 +385,12 @@ export const HUD: React.FC<HUDProps> = ({
         <div
           style={{
             display: 'flex',
-            gap: '6px',
+            gap: hideKeyboardHints ? '4px' : '6px',
             flexWrap: 'wrap',
             justifyContent: 'flex-start',
             alignSelf: 'flex-start',
-            maxWidth: '280px',
-            marginTop: hideKeyboardHints ? '48px' : undefined,
+            maxWidth: hideKeyboardHints ? '200px' : '280px',
+            marginTop: hideKeyboardHints ? '36px' : undefined,
           }}
         >
 
@@ -925,10 +933,11 @@ export const HUD: React.FC<HUDProps> = ({
           <div
             style={{
               display: 'flex',
-              gap: hideKeyboardHints ? '6px' : '8px',
+              gap: hideKeyboardHints ? '5px' : '8px',
               pointerEvents: 'auto',
               flexWrap: 'wrap',
               justifyContent: 'center',
+              alignItems: 'center',
             }}
           >
             {loadout.slots.map((cardId, idx) => {
@@ -964,8 +973,8 @@ export const HUD: React.FC<HUDProps> = ({
                   onClick={() => !isDisabled && cardId && onActivateSlotCard?.(cardId)}
                   style={{
                     position: 'relative',
-                    width: hideKeyboardHints ? '64px' : '82px',
-                    height: hideKeyboardHints ? '64px' : '74px',
+                    width: hideKeyboardHints ? '46px' : '82px',
+                    height: hideKeyboardHints ? '46px' : '74px',
                     padding: 0,
                     borderRadius: '6px',
                     border: `${isCardActive ? '1.5px' : '1px'} solid ${
@@ -977,7 +986,7 @@ export const HUD: React.FC<HUDProps> = ({
                             ? '#967c4b'
                             : 'rgba(150, 124, 75, 0.25)'
                     }`,
-                    background: '#121116',
+                    background: hideKeyboardHints ? 'rgba(18, 17, 22, 0.76)' : '#121116',
                     boxShadow: isCardActive
                       ? '0 0 14px rgba(247, 201, 72, 0.48)'
                       : '0 4px 12px rgba(0, 0, 0, 0.52), inset 0 0 0 1px rgba(212, 175, 55, 0.14)',
@@ -996,7 +1005,7 @@ export const HUD: React.FC<HUDProps> = ({
                         cardId={cardId}
                         category={masterDef?.category ?? def?.category ?? 'Vanguard'}
                         rarity={masterDef?.rarity ?? def?.rarity ?? 'Common'}
-                        iconSize={hideKeyboardHints ? 28 : 32}
+                        iconSize={hideKeyboardHints ? 20 : 32}
                       />
                     </div>
                   ) : null}
@@ -1009,7 +1018,7 @@ export const HUD: React.FC<HUDProps> = ({
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                      padding: '4px 5px 0',
+                      padding: hideKeyboardHints ? '2px 3px 0' : '4px 5px 0',
                       width: '100%',
                     }}
                   >
@@ -1018,9 +1027,9 @@ export const HUD: React.FC<HUDProps> = ({
                         background: '#181920',
                         border: '1px solid rgba(150, 124, 75, 0.45)',
                         color: '#f1f5f9',
-                        padding: '0 4.5px',
+                        padding: hideKeyboardHints ? '0 3px' : '0 4.5px',
                         borderRadius: '3px',
-                        fontSize: '8.5px',
+                        fontSize: hideKeyboardHints ? '7.5px' : '8.5px',
                         fontWeight: 700,
                         lineHeight: 1.3,
                       }}
@@ -1032,18 +1041,18 @@ export const HUD: React.FC<HUDProps> = ({
                         <span
                           style={{
                             color: charges > 0 ? '#7dd3fc' : '#f87171',
-                            fontSize: '8px',
+                            fontSize: hideKeyboardHints ? '7px' : '8px',
                             fontWeight: 700,
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '1px',
                           }}
                         >
-                          <ChargeIcon size={7} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
+                          <ChargeIcon size={hideKeyboardHints ? 6 : 7} color={charges > 0 ? '#7dd3fc' : '#f87171'} />
                           {charges}
                         </span>
                       )}
-                      {owned && (
+                      {owned && !hideKeyboardHints && (
                         <span
                           style={{
                             fontSize: '8.5px',
@@ -1067,7 +1076,7 @@ export const HUD: React.FC<HUDProps> = ({
                     style={{
                       position: 'relative',
                       zIndex: 2,
-                      padding: '0 4px 4px',
+                      padding: hideKeyboardHints ? '0 2px 2px' : '0 4px 4px',
                       width: '100%',
                       display: 'flex',
                       justifyContent: 'center',
@@ -1076,7 +1085,7 @@ export const HUD: React.FC<HUDProps> = ({
                     <span
                       style={{
                         color: outOfCharges ? '#fca5a5' : cardId ? '#f5efe2' : '#78716c',
-                        fontSize: hideKeyboardHints ? '8.5px' : '9.5px',
+                        fontSize: hideKeyboardHints ? '7.5px' : '9.5px',
                         fontWeight: 600,
                         maxWidth: '100%',
                         overflow: 'hidden',
@@ -1104,7 +1113,7 @@ export const HUD: React.FC<HUDProps> = ({
                     >
                       <span
                         className="gi-serif"
-                        style={{ color: '#f7c948', fontSize: '14px', fontWeight: 700 }}
+                        style={{ color: '#f7c948', fontSize: hideKeyboardHints ? '11px' : '14px', fontWeight: 700 }}
                       >
                         {Math.ceil(cd)}s
                       </span>
@@ -1113,6 +1122,45 @@ export const HUD: React.FC<HUDProps> = ({
                 </button>
               );
             })}
+
+            {showInlineFlashStep && onFlashStepStart && (
+              <button
+                type="button"
+                aria-label="Flash Step"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onFlashStepStart();
+                }}
+                onPointerUp={() => onFlashStepEnd?.()}
+                onPointerCancel={() => onFlashStepEnd?.()}
+                onPointerLeave={() => onFlashStepEnd?.()}
+                style={{
+                  position: 'relative',
+                  width: hideKeyboardHints ? '46px' : '82px',
+                  height: hideKeyboardHints ? '46px' : '74px',
+                  padding: hideKeyboardHints ? '2px' : '6px',
+                  borderRadius: '6px',
+                  border: '1.5px solid rgba(56, 189, 248, 0.7)',
+                  background: 'linear-gradient(160deg, rgba(14, 30, 52, 0.88), rgba(15, 23, 42, 0.88))',
+                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.5), 0 0 12px rgba(56, 189, 248, 0.22)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: hideKeyboardHints ? '2px' : '4px',
+                  color: '#e0f2fe',
+                  touchAction: 'manipulation',
+                }}
+              >
+                <span style={{ fontSize: hideKeyboardHints ? '14px' : '18px', lineHeight: 1 }}>💨</span>
+                <span style={{ fontSize: hideKeyboardHints ? '7.5px' : '9.5px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                  Flash Step
+                </span>
+              </button>
+            )}
           </div>
         )}
 

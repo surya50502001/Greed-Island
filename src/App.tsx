@@ -1821,6 +1821,14 @@ export function App() {
         castBanner={castBanner}
         igrisCharge={igrisChargeUi}
         waveStatus={waveStatus}
+        showInlineFlashStep={!isTouchVisible}
+        onFlashStepStart={() => {
+          touchBridgeRef.current?.setAction('flashStep', true);
+          touchBridgeRef.current?.triggerFlashStep?.();
+        }}
+        onFlashStepEnd={() => {
+          touchBridgeRef.current?.setAction('flashStep', false);
+        }}
       />
       <IslandMapModal
         isOpen={isMapOpen && !isDead}

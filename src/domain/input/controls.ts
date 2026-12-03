@@ -9,6 +9,7 @@ export type GameActionId =
   | 'flashAssault'
   | 'block'
   | 'dodge'
+  | 'flashStep'
   | 'toggleGrimoire'
   | 'interactGrimoire'
   | 'toggleMap'
@@ -76,6 +77,12 @@ export const PC_TO_MOBILE_CONTROLS: readonly ControlMappingEntry[] = [
     pcInput: 'Q',
     description: 'Quick evade / dodge roll',
     mobileEquivalent: 'Dodge button (when grounded)',
+  },
+  {
+    action: 'flashStep',
+    pcInput: 'Click Flash Step Button',
+    description: 'High-speed Shunpo movement while walking or flying (active only while clicking)',
+    mobileEquivalent: 'Flash Step button (walk or fly)',
   },
   {
     action: 'toggleGrimoire',
