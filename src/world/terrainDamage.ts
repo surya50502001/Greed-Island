@@ -7,12 +7,13 @@ import {
 /**
  * Real Physical Terrain Damage & Environmental Scar System for Igris Wrath.
  *
- * - Carves persistent, walkable, collision-accurate 3D volcanic blast craters directly
+ * - Carves colossal, walkable, collision-accurate 3D nuclear blast craters directly
  *   into world heightmaps (`photorealWorld.ts`, `terrain.ts`, `proceduralArena.ts`).
- * - Incinerates flora inside the crater core and scorches/tilts trees & grass across a
- *   wide radial wasteland (~80m–130m radius).
- * - Sustains molten crater fissures, crimson storm skies, and volcanic ash aftermath
- *   for 76 seconds (> 1 full minute) after every detonation.
+ * - Vaporizes flora inside the fireball core (`~42m–64m` radius) and snaps/tilts
+ *   outer forest trunks radially away from ground zero across a massive wasteland
+ *   (`185m–290m` radius = `370m–580m` across).
+ * - Sustains glowing magma caldera veins, scorched ash earth, and apocalyptic fallout
+ *   skies for 76 seconds (> 1 full minute) after detonation.
  */
 
 /** Full environmental storm & sky transformation lasts 76s (> 1 full minute: 62s full hold + 14s gradual clearing). */
@@ -21,7 +22,7 @@ export const IGRIS_ENV_AFTERMATH_TOTAL_SEC = 76.0;
 
 /** Molten magma veins inside carved craters burn bright for 65s before cooling to smoldering obsidian embers. */
 export const IGRIS_CRATER_MOLTEN_HOLD_SEC = 65.0;
-export const IGRIS_CRATER_MOLTEN_COOL_SEC = 90.0;
+export const IGRIS_CRATER_MOLTEN_COOL_SEC = 92.0;
 
 export const MAX_TERRAIN_CRATERS = 8;
 
@@ -39,14 +40,14 @@ export interface TerrainCraterRecord {
 }
 
 export interface BlastFloraSample {
-  /** True when direct crater blast vaporizes trees/grass/wildflowers completely. */
+  /** True when fireball/mach-stem core vaporizes trees/grass/wildflowers completely. */
   obliterated: boolean;
-  /** 0..1 ash/charcoal scorching intensity across surrounding wasteland. */
+  /** 0..1 ash/charcoal scorching intensity across the wide horizontal wasteland. */
   scorchFactor: number;
-  /** Outward radial unit vector away from nearest blast epicenter. */
+  /** Outward radial unit vector away from nearest blast hypocenter. */
   pushDirX: number;
   pushDirZ: number;
-  /** Permanent outward trunk tilt in radians for shockwave-blasted trees. */
+  /** Permanent radial shockwave blowdown lean in radians for surviving outer trees. */
   leanAngle: number;
 }
 
@@ -72,10 +73,9 @@ export function getActiveTerrainCraters(): ReadonlyArray<TerrainCraterRecord> {
   return activeCraters;
 }
 
-/** Syncs the top `MAX_SHADER_CRATERS` craters into shared zero-allocation WebGL uniforms. */
+/** Syncs the newest `MAX_SHADER_CRATERS` craters into shared zero-allocation WebGL uniforms. */
 export function syncCraterShaderUniforms(): void {
   const count = activeCraters.length;
-  // Prefer the newest craters so fresh impacts always appear immediately in shader slots
   const startIdx = Math.max(0, count - MAX_SHADER_CRATERS);
   for (let slot = 0; slot < MAX_SHADER_CRATERS; slot++) {
     const srcIdx = startIdx + slot;
@@ -111,8 +111,8 @@ export function syncCraterShaderUniforms(): void {
 }
 
 /**
- * Carves a real 3D physical blast crater & radial scorched wasteland at world `(x, z)`.
- * Immediately increments `terrainDamageRevision` so clipmap meshes & flora update on the impact frame.
+ * Carves a colossal real 3D nuclear blast crater & wide horizontal scorched wasteland at `(x, z)`.
+ * Immediately increments `terrainDamageRevision` so terrain clipmap meshes & flora update on impact.
  */
 export function carveIgrisTerrainCrater(
   x: number,
@@ -121,17 +121,17 @@ export function carveIgrisTerrainCrater(
 ): TerrainCraterRecord {
   const c = clamp(charge01, 0, 1);
 
-  // If impacting very close (< 8m) to an existing crater, deepen/expand & refresh it in place
+  // If impacting near an existing hypocenter (< 14m), deepen & widen that caldera in place
   for (let i = activeCraters.length - 1; i >= 0; i--) {
     const existing = activeCraters[i];
-    if (Math.hypot(x - existing.x, z - existing.z) < 8.0) {
+    if (Math.hypot(x - existing.x, z - existing.z) < 14.0) {
       existing.x = (existing.x + x) * 0.5;
       existing.z = (existing.z + z) * 0.5;
       existing.charge01 = Math.max(existing.charge01, c);
-      existing.craterRadius = Math.min(38, Math.max(existing.craterRadius, 21 + c * 13) + 2.2);
-      existing.scorchRadius = Math.min(145, Math.max(existing.scorchRadius, 82 + c * 52) + 8.0);
-      existing.depth = Math.min(9.2, Math.max(existing.depth, 4.5 + c * 3.1) + 0.85);
-      existing.rimHeight = Math.min(2.6, Math.max(existing.rimHeight, 1.1 + c * 0.95) + 0.2);
+      existing.craterRadius = Math.min(56, Math.max(existing.craterRadius, 30 + c * 18) + 3.5);
+      existing.scorchRadius = Math.min(340, Math.max(existing.scorchRadius, 185 + c * 105) + 14.0);
+      existing.depth = Math.min(12.0, Math.max(existing.depth, 5.6 + c * 3.8) + 1.1);
+      existing.rimHeight = Math.min(3.6, Math.max(existing.rimHeight, 1.5 + c * 1.25) + 0.3);
       existing.ageSec = 0;
       terrainDamageRevision++;
       syncCraterShaderUniforms();
@@ -148,10 +148,10 @@ export function carveIgrisTerrainCrater(
     id: nextCraterId++,
     x,
     z,
-    craterRadius: 21.0 + c * 13.0, // 21m..34m physical bowl radius (42m..68m across!)
-    scorchRadius: 82.0 + c * 52.0, // 82m..134m scorched wasteland radius!
-    depth: 4.5 + c * 3.1, // 4.5m..7.6m deep sunken caldera (walkable slope!)
-    rimHeight: 1.1 + c * 0.95, // 1.1m..2.05m uplifted fractured ejecta rim
+    craterRadius: 30.0 + c * 18.0, // 30m..48m radius (60m..96m wide nuclear caldera!)
+    scorchRadius: 185.0 + c * 105.0, // 185m..290m radius (370m..580m wide thermal wasteland!)
+    depth: 5.6 + c * 3.8, // 5.6m..9.4m deep sunken caldera (walkable slopes!)
+    rimHeight: 1.5 + c * 1.25, // 1.5m..2.75m uplifted fractured ejecta rim
     charge01: c,
     ageSec: 0,
     seed,
@@ -165,7 +165,7 @@ export function carveIgrisTerrainCrater(
 
 /**
  * Evaluates cumulative vertical terrain height displacement `dy` (in meters) at world `(x, z)`
- * from all carved Igris Wrath craters. Fast O(1) early-out when outside crater bounds.
+ * from all carved nuclear craters. Fast O(1) early-out when outside crater bounds.
  */
 export function getTerrainDamageDisplacement(x: number, z: number): number {
   const len = activeCraters.length;
@@ -174,7 +174,7 @@ export function getTerrainDamageDisplacement(x: number, z: number): number {
   let totalDy = 0;
   for (let i = 0; i < len; i++) {
     const c = activeCraters[i];
-    const outerLimit = c.craterRadius * 1.56;
+    const outerLimit = c.craterRadius * 1.58;
     const dx = x - c.x;
     if (dx > outerLimit || dx < -outerLimit) continue;
     const dz = z - c.z;
@@ -185,35 +185,34 @@ export function getTerrainDamageDisplacement(x: number, z: number): number {
 
     const dist = Math.sqrt(distSq);
     const ang = Math.atan2(dz, dx);
-    // Natural jagged angular crater contour so blast rims feel organically shattered, never circular cookie-cutters
+    // Natural jagged asymmetric nuclear crater contour
     const jag =
       1.0 +
-      0.085 * Math.sin(ang * 5.0 + c.seed) +
-      0.055 * Math.cos(ang * 9.0 - c.seed * 1.7);
+      0.095 * Math.sin(ang * 5.0 + c.seed) +
+      0.06 * Math.cos(ang * 9.0 - c.seed * 1.7);
     const u = dist / (c.craterRadius * jag);
 
     let dy = 0;
     if (u < 1.0) {
-      // Deep sunken caldera bowl with flat-ish molten floor & walkable walls
       const bowl = 1.0 - u * u;
-      dy -= c.depth * bowl * (0.72 + 0.28 * bowl);
+      dy -= c.depth * bowl * (0.70 + 0.30 * bowl);
 
-      // Radial tectonic fracture gullies etched along inner crater walls
+      // Radial tectonic fracture gullies etched down crater slopes
       const gully = Math.pow(Math.max(0, Math.sin(ang * 7.0 + c.seed * 2.1)), 4.0);
-      dy -= gully * c.depth * 0.12 * Math.sin(u * Math.PI);
+      dy -= gully * c.depth * 0.13 * Math.sin(u * Math.PI);
     }
 
-    // Uplifted volcanic ejecta berm encircling the crater rim (u in ~0.78..1.52)
-    if (u > 0.74 && u < 1.54) {
-      const rimOffset = (u - 1.06) / 0.29;
-      const rimWave = 0.82 + 0.30 * Math.sin(ang * 6.0 - c.seed * 1.3);
-      dy += c.rimHeight * Math.exp(-rimOffset * rimOffset * 2.1) * rimWave;
+    // Uplifted volcanic ejecta berm encircling the crater rim
+    if (u > 0.74 && u < 1.56) {
+      const rimOffset = (u - 1.06) / 0.30;
+      const rimWave = 0.80 + 0.32 * Math.sin(ang * 6.0 - c.seed * 1.3);
+      dy += c.rimHeight * Math.exp(-rimOffset * rimOffset * 2.0) * rimWave;
     }
 
     totalDy += dy;
   }
 
-  return clamp(totalDy, -13.5, 4.2);
+  return clamp(totalDy, -15.5, 5.2);
 }
 
 const _floraScratch: BlastFloraSample = {
@@ -225,8 +224,7 @@ const _floraScratch: BlastFloraSample = {
 };
 
 /**
- * Samples blast destruction & scorching at `(x, z)` for procedural trees, shrubs, grass, and wildflowers.
- * Reuses a module scratch struct by default for zero GC churn during streaming rebuilds.
+ * Samples nuclear blast destruction, scorching, and radial Tunguska-style tree blowdown at `(x, z)`.
  */
 export function sampleTerrainBlastFlora(
   x: number,
@@ -252,23 +250,27 @@ export function sampleTerrainBlastFlora(
     const dist = Math.hypot(dx, dz);
     if (dist >= c.scorchRadius) continue;
 
-    // Delicate grass/wildflowers vaporize across a wider blast zone than deep-rooted tree trunks
-    const vaporizeR = isDelicateGroundCover ? c.craterRadius * 1.48 : c.craterRadius * 1.18;
+    // Ground-zero thermal fireball vaporizes trees out to ~1.35 * craterRadius (40..65m),
+    // and incinerates delicate meadow grass/wildflowers out to ~0.48 * scorchRadius (90..140m).
+    const vaporizeR = isDelicateGroundCover
+      ? Math.max(c.craterRadius * 1.7, c.scorchRadius * 0.45)
+      : c.craterRadius * 1.35;
     if (dist < vaporizeR) {
       out.obliterated = true;
       out.scorchFactor = 1;
       return out;
     }
 
-    const scorch = 1.0 - smoothstep(c.craterRadius * 0.95, c.scorchRadius, dist);
+    const scorch = 1.0 - smoothstep(c.craterRadius * 1.05, c.scorchRadius, dist);
     if (scorch > out.scorchFactor) {
       out.scorchFactor = scorch;
       if (dist > 0.01) {
         out.pushDirX = dx / dist;
         out.pushDirZ = dz / dist;
       }
-      const treeShock = 1.0 - smoothstep(c.craterRadius * 1.15, c.craterRadius * 2.55, dist);
-      out.leanAngle = Math.max(out.leanAngle, treeShock * (0.22 + c.charge01 * 0.2));
+      // Strong radial shockwave blowdown leaning outer surviving trees away from hypocenter (up to ~48 deg)
+      const treeShock = 1.0 - smoothstep(c.craterRadius * 1.35, c.scorchRadius * 0.85, dist);
+      out.leanAngle = Math.max(out.leanAngle, treeShock * (0.48 + c.charge01 * 0.36));
     }
   }
 
@@ -276,7 +278,7 @@ export function sampleTerrainBlastFlora(
 }
 
 export interface TerrainAftermathSummary {
-  /** 0..1 sustained environmental storm / crimson sky intensity (lasts 76s > 1 min after impact). */
+  /** 0..1 sustained environmental storm / nuclear fallout sky intensity (lasts 76s > 1 min after impact). */
   aftermathEnvIntensity: number;
   /** 0..1 hottest active crater magma intensity. */
   maxMoltenHeat: number;
@@ -291,7 +293,7 @@ const _aftermathScratch: TerrainAftermathSummary = {
 };
 
 /**
- * Advances crater thermal aging & computes the sustained (>= 1 minute) environmental storm intensity.
+ * Advances crater thermal cooling & computes the sustained (>= 1 minute) environmental storm intensity.
  */
 export function tickTerrainDamage(dt: number): TerrainAftermathSummary {
   const len = activeCraters.length;
@@ -311,9 +313,6 @@ export function tickTerrainDamage(dt: number): TerrainAftermathSummary {
     c.ageSec += dt;
     if (c.ageSec < minAge) minAge = c.ageSec;
 
-    // Sustained >= 1 minute environmental transformation:
-    //  - 0..62s: rich crimson-obsidian volcanic storm holds strong (1.0 -> 0.88)
-    //  - 62..76s: smooth 14s atmospheric clearing back to natural sky
     if (c.ageSec < IGRIS_ENV_AFTERMATH_TOTAL_SEC) {
       const envVal =
         c.ageSec <= IGRIS_ENV_AFTERMATH_HOLD_SEC
@@ -362,4 +361,3 @@ export function resetTerrainDamage(): void {
   }
   syncCraterShaderUniforms();
 }
-

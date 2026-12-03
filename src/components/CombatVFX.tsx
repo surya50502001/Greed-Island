@@ -26,6 +26,13 @@ import {
   sharedIgrisArrowInFlightState,
   sharedIgrisOriginUniform,
 } from '../vfx/atomicEnvState';
+import {
+  computeBlastOverpressure,
+  computeSedovBlastRadius,
+  getActiveNuclearDetonations,
+  registerNuclearDetonation,
+  resetNuclearBlastPhysics,
+} from '../vfx/nuclearBlastPhysics';
 import { carveIgrisTerrainCrater } from '../world/terrainDamage';
 import { buildSculptedGreatarrowGroup } from '../vfx/IgrisBowChargeVFX';
 import {
@@ -2130,6 +2137,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         dustGeo.dispose();
         for (const m of dustMaterials) m.dispose();
         resetAtomicEnvState();
+        resetNuclearBlastPhysics();
       };
     }, [
       sparkGeo,
@@ -3368,23 +3376,19 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           slot.active = false;
           grp.visible = false;
           triggerMangaImpactFrame(75, 0.065);
-          // Carve real physical 3D blast crater & scorched wasteland into world terrain heightmap!
+          // Carve colossal real 3D nuclear blast crater & wide scorched wasteland into terrain heightmap
           carveIgrisTerrainCrater(slot.pos.x, slot.pos.z, slot.charge01);
           const blastY = resolveGroundY(slot.pos.x, slot.pos.z) + 0.08;
-          const blastRadius = 18.0 + slot.charge01 * 14.0;
-          playIgrisFurnaceExplosionSound(Math.max(0.65, slot.charge01));
-          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#ef4444', blastRadius * 1.45);
-          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#fb923c', blastRadius * 1.05);
-          emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#fef08a', blastRadius * 0.72);
-          emitHitImpact({ x: slot.pos.x, y: blastY + 2.2, z: slot.pos.z }, 0, 1, '#ef4444', true);
+          const coreVaporizeRadius = 32.0 + slot.charge01 * 18.0;
+          playIgrisFurnaceExplosionSound(Math.max(0.75, slot.charge01));
 
-          for (let k = 0; k < 44; k++) {
-            const a = (k / 44) * Math.PI * 2;
-            const spd = 6.5 + Math.random() * 11.5 * (0.65 + slot.charge01);
+          for (let k = 0; k < 56; k++) {
+            const a = (k / 56) * Math.PI * 2;
+            const spd = 10.5 + Math.random() * 18.5 * (0.7 + slot.charge01);
             emitSlashSpark(
-              { x: slot.pos.x, y: blastY + 0.8 + Math.random() * 2.5, z: slot.pos.z },
+              { x: slot.pos.x, y: blastY + 0.8 + Math.random() * 3.2, z: slot.pos.z },
               Math.cos(a) * spd,
-              7.5 + Math.random() * 14.0,
+              8.5 + Math.random() * 16.0,
               Math.sin(a) * spd,
               k % 3 === 0 ? '#fef08a' : k % 2 === 0 ? '#f97316' : '#ef4444',
               2
@@ -3392,18 +3396,25 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           }
 
           const lethalDmg = Math.max(slot.power, 99999);
+          registerNuclearDetonation(
+            slot.pos.x,
+            blastY,
+            slot.pos.z,
+            slot.charge01,
+            lethalDmg
+          );
           damageRadiusAt(
             { x: slot.pos.x, y: blastY, z: slot.pos.z },
-            blastRadius,
+            coreVaporizeRadius,
             lethalDmg,
-            18.5,
+            34.0,
             '#ef4444',
             'Igris Wrath',
             true
           );
           onHitBossLatestRef.current?.(
             { x: slot.pos.x, y: blastY, z: slot.pos.z },
-            blastRadius,
+            coreVaporizeRadius,
             lethalDmg,
             'Igris Wrath',
             true
@@ -3431,6 +3442,31 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       }
       sharedIgrisArrowInFlightState.active = anyIgrisArrowActive;
       sharedIgrisArrowInFlightState.charge01 = anyIgrisArrowActive ? Math.max(0.65, maxFlyingCharge) : 0;
+
+      // Progressive Sedov-Taylor shockwave blast damage & radial knockback across up to 240m!
+      const detEvents = getActiveNuclearDetonations();
+      if (detEvents.length > 0 && enemies) {
+        for (let di = 0; di < detEvents.length; di++) {
+          const ev = detEvents[di];
+          const shockR = Math.min(240.0, computeSedovBlastRadius(ev.ageSec, ev.charge01));
+          if (shockR <= 20.0) continue;
+          for (const enemy of enemies) {
+            if (!enemy.alive || enemy.hp <= 0 || ev.hitEnemyIds.has(enemy.id)) continue;
+            const dx = enemy.position.x - ev.x;
+            const dz = enemy.position.z - ev.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist <= shockR) {
+              ev.hitEnemyIds.add(enemy.id);
+              const atten = computeBlastOverpressure(dist, ev.charge01);
+              const inv = dist > 0.01 ? 1 / dist : 0;
+              const nx = dist > 0.01 ? dx * inv : 0;
+              const nz = dist > 0.01 ? dz * inv : 1;
+              const waveDmg = Math.max(85, Math.round(ev.power * (0.18 + atten * 0.82)));
+              damageEnemy(enemy, waveDmg, nx, nz, 18.0 + atten * 36.0, '#fb923c', atten > 0.45);
+            }
+          }
+        }
+      }
       tempUp.current.set(0, 1, 0);
 
       // Update pooled Zone effects (Gravity Snare, Veil Sanctuary, Mirage Decoy)

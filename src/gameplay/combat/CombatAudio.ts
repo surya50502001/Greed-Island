@@ -762,3 +762,67 @@ export function playIgrisFurnaceExplosionSound(charge01 = 1): void {
     // Ignore audio errors
   }
 }
+
+/**
+ * Solid-earth seismic P/S-wave ground tremor arriving ahead of the airborne blast wave.
+ */
+export function playIgrisSeismicRumbleSound(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const sub = ctx.createOscillator();
+    const g = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(52, now);
+    sub.frequency.exponentialRampToValueAtTime(21, now + 0.85);
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(0.32, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    sub.connect(g);
+    g.connect(ctx.destination);
+    sub.start(now);
+    sub.stop(now + 0.92);
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+/**
+ * Supersonic atmospheric blast-wave slam when the Sedov-Taylor shock front hits the observer.
+ */
+export function playIgrisShockwaveHitSound(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const crack = ctx.createBufferSource();
+    crack.buffer = getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'lowpass';
+    bp.frequency.setValueAtTime(2200, now);
+    bp.frequency.exponentialRampToValueAtTime(140, now + 0.65);
+    const cGain = ctx.createGain();
+    cGain.gain.setValueAtTime(0.38, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+    crack.connect(bp);
+    bp.connect(cGain);
+    cGain.connect(ctx.destination);
+    crack.start(now);
+    crack.stop(now + 0.7);
+
+    const boom = ctx.createOscillator();
+    const bGain = ctx.createGain();
+    boom.type = 'triangle';
+    boom.frequency.setValueAtTime(98, now);
+    boom.frequency.exponentialRampToValueAtTime(24, now + 0.55);
+    bGain.gain.setValueAtTime(0.36, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    boom.connect(bGain);
+    bGain.connect(ctx.destination);
+    boom.start(now);
+    boom.stop(now + 0.6);
+  } catch {
+    // Ignore audio errors
+  }
+}

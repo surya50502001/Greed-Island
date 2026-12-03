@@ -175,6 +175,20 @@ export class CharacterController {
     this.worldPhysics = worldPhysics;
   }
 
+  /**
+   * Applies an external physical velocity impulse (e.g., supersonic nuclear shockwave wind).
+   * Launches character smoothly into ballistic motion under gravity and air drag.
+   */
+  public applyExternalImpulse(vx: number, vy: number, vz: number): void {
+    if (this.isDead) return;
+    this.velocity.x += vx;
+    this.velocity.y += vy;
+    this.velocity.z += vz;
+    if (vy > 0.35) {
+      this.grounded = false;
+    }
+  }
+
   public setKey(code: string, pressed: boolean): void {
     this.keys[code] = pressed;
   }

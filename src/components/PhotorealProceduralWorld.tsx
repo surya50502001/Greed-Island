@@ -42,6 +42,7 @@ import { sharedSunDirUniform, sharedWindUniform } from './InstancedGLB';
 import {
   sharedAtomicOriginUniform,
   sharedAtomicShockUniform,
+  sharedIgrisCataclysmUniform,
   sharedIgrisCraterGeomUniform,
   sharedIgrisCraterStateUniform,
   sharedIgrisFurnaceUniform,
@@ -911,17 +912,24 @@ function createPhotorealTerrainMaterial(
           }
         }
 
-        // Reactive Igris Wrath Cataclysm shockwave crest & atmospheric ember wash across the landscape
+        // Reactive Igris Wrath Nuclear Blast Wave, Thermal Flash & Volcanic Environment Wash across terrain
         if (uIgrisFurnace.y > 0.005) {
           float distI = length(vWPos.xz - uIgrisOrigin.xz);
           if (uIgrisFurnace.x >= 0.0) {
-            float ringI = exp(-pow((distI - uIgrisFurnace.x) / 28.0, 2.0)) * uIgrisFurnace.y;
-            groundCol += vec3(1.15, 0.36, 0.10) * ringI * 0.62;
+            float frontDiff = distI - uIgrisFurnace.x;
+            float shockCrest = exp(-pow(frontDiff / 16.0, 2.0)) * uIgrisFurnace.y;
+            float blastDirDot = clamp(dot(wn, normalize(vec3(uIgrisOrigin.x - vWPos.x, 12.0, uIgrisOrigin.z - vWPos.z))), 0.0, 1.0);
+            groundCol += vec3(1.55, 0.52, 0.14) * shockCrest * (0.38 + blastDirDot * 0.65);
           }
-          float epicentreGlow = smoothstep(210.0, 12.0, distI) * uIgrisFurnace.y;
-          groundCol += vec3(0.42, 0.10, 0.035) * epicentreGlow * 0.34;
-          // Subtle warm volcanic sky bounce across the entire open world while Igris environment is active
-          groundCol = mix(groundCol, groundCol * vec3(1.14, 0.84, 0.78), clamp(uIgrisFurnace.y * 0.45, 0.0, 0.45));
+          float epicentreGlow = smoothstep(260.0, 14.0, distI) * uIgrisFurnace.y;
+          groundCol += vec3(0.46, 0.11, 0.035) * epicentreGlow * 0.36;
+          if (uIgrisFurnace.w > 0.01) {
+            vec3 toFireball = normalize(vec3(uIgrisOrigin.x - vWPos.x, 26.0, uIgrisOrigin.z - vWPos.z));
+            float facing = clamp(dot(wn, toFireball), 0.0, 1.0);
+            float radAtten = smoothstep(520.0, 20.0, distI);
+            groundCol += vec3(1.45, 0.68, 0.24) * facing * radAtten * uIgrisFurnace.w * 0.85;
+          }
+          groundCol = mix(groundCol, groundCol * vec3(1.14, 0.80, 0.72), clamp(uIgrisFurnace.y * 0.50, 0.0, 0.50));
         }
 
         diffuseColor.rgb = groundCol;`
@@ -1027,7 +1035,7 @@ function createStratifiedRockMaterial(
   return mat;
 }
 
-/** Photoreal animated winding river PBR water shader (Fresnel reflections, scrolling wave ripples, sun glitter). */
+/** Photoreal animated winding river PBR water shader (Fresnel reflections, scrolling wave ripples, nuclear shockwave heave). */
 function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
@@ -1039,11 +1047,24 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
       uIgrisFurnace: sharedIgrisFurnaceUniform,
     },
     vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uIgrisOrigin;
+      uniform vec4 uIgrisFurnace;
       varying vec2 vUv;
       varying vec3 vWPos;
+      varying float vShockHeave;
       void main() {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
+        float heave = 0.0;
+        if (uIgrisFurnace.x >= 0.0 && uIgrisFurnace.y > 0.005) {
+          float distW = length(wp.xz - uIgrisOrigin.xz);
+          float crest = exp(-pow((distW - uIgrisFurnace.x) / 15.0, 2.0)) * uIgrisFurnace.y;
+          float chop = sin(distW * 0.55 - uTime * 9.5) * exp(-max(0.0, uIgrisFurnace.x - distW) * 0.015) * step(distW, uIgrisFurnace.x) * uIgrisFurnace.y;
+          heave = clamp(crest * 2.35 + chop * 0.65, -0.45, 2.6);
+          wp.y += heave;
+        }
+        vShockHeave = heave;
         vWPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -1055,6 +1076,7 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
       uniform vec4 uIgrisFurnace;
       varying vec2 vUv;
       varying vec3 vWPos;
+      varying float vShockHeave;
 
       float wHash(vec2 p) {
         p = fract(p * vec2(127.1, 311.7));
@@ -1097,11 +1119,12 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
         float spec = pow(max(dot(n, halfV), 0.0), 96.0);
         waterCol += vec3(1.0, 0.95, 0.82) * spec * 1.15;
 
-        // Expanding Igris Wrath shockwave ripple across river surface
+        // Expanding Igris Wrath nuclear shockwave crest, churned foam & boiling water reflections
         if (uIgrisFurnace.x >= 0.0 && uIgrisFurnace.y > 0.005) {
           float distW = length(vWPos.xz - uIgrisOrigin.xz);
-          float waveW = exp(-pow((distW - uIgrisFurnace.x) / 20.0, 2.0)) * uIgrisFurnace.y;
-          waterCol += vec3(1.25, 0.48, 0.14) * waveW * 0.65;
+          float waveW = exp(-pow((distW - uIgrisFurnace.x) / 16.0, 2.0)) * uIgrisFurnace.y;
+          waterCol = mix(waterCol, vec3(0.95, 0.88, 0.82), clamp(vShockHeave * 0.45 + waveW * 0.48, 0.0, 0.82));
+          waterCol += vec3(1.35, 0.45, 0.12) * waveW * 0.55;
         }
 
         // Soft shoreline foam shimmer
@@ -1126,10 +1149,11 @@ function injectPhotorealFoliageShader(
   mat: THREE.MeshStandardMaterial,
   windAmp: number,
   maxH: number,
-  isFarSea: boolean
+  isFarSea: boolean,
+  isBark = false
 ): void {
   mat.customProgramCacheKey = () =>
-    `photoreal_foliage_v3_${windAmp.toFixed(2)}_${maxH.toFixed(1)}_${isFarSea ? 1 : 0}`;
+    `photoreal_foliage_v4_${windAmp.toFixed(2)}_${maxH.toFixed(1)}_${isFarSea ? 1 : 0}_${isBark ? 1 : 0}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
@@ -1137,6 +1161,7 @@ function injectPhotorealFoliageShader(
     shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
     shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
     shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
+    shader.uniforms.uIgrisCataclysm = sharedIgrisCataclysmUniform;
     shader.uniforms.uIgrisCraterGeom = sharedIgrisCraterGeomUniform;
     shader.uniforms.uIgrisCraterState = sharedIgrisCraterStateUniform;
 
@@ -1149,6 +1174,7 @@ function injectPhotorealFoliageShader(
         uniform vec4 uAtomicShock;
         uniform vec3 uIgrisOrigin;
         uniform vec4 uIgrisFurnace;
+        uniform vec4 uIgrisCataclysm;
         varying float vFolHFrac;
         varying vec3 vFolWPos;
         varying float vFolCamDist;`
@@ -1163,8 +1189,8 @@ function injectPhotorealFoliageShader(
           instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         #endif
         float phase = instOrigin.x * 0.17 + instOrigin.z * 0.21;
-        float stormGust = 1.0 + clamp(uIgrisFurnace.y, 0.0, 1.0) * 1.55;
-        float gustFreq = 1.0 + clamp(uIgrisFurnace.y, 0.0, 1.0) * 0.85;
+        float stormGust = 1.0 + clamp(uIgrisFurnace.y, 0.0, 1.0) * 1.65;
+        float gustFreq = 1.0 + clamp(uIgrisFurnace.y, 0.0, 1.0) * 0.95;
         transformed.x += sin(uWindTime * 1.9 * gustFreq + phase + hFrac * 1.3) * ${windAmp.toFixed(3)} * stormGust * hFrac;
         transformed.z += cos(uWindTime * 1.5 * gustFreq + phase * 1.15) * ${(windAmp * 0.72).toFixed(3)} * stormGust * hFrac;
         if (uAtomicShock.x >= 0.0 && uAtomicShock.y > 0.005) {
@@ -1174,13 +1200,19 @@ function injectPhotorealFoliageShader(
           vec2 dir = dLen > 0.1 ? dA / dLen : vec2(1.0, 0.0);
           transformed.xz += dir * band * uAtomicShock.y * 2.0 * hFrac;
         }
+        // Two-Phase Nuclear Blast Wind: outward Positive-Phase shock front followed by inward Negative-Phase afterwind
         if (uIgrisFurnace.y > 0.005 && uIgrisFurnace.x >= 0.0) {
           vec2 dI = instOrigin.xz - uIgrisOrigin.xz;
           float dLenI = length(dI);
-          float bandI = exp(-pow((dLenI - uIgrisFurnace.x) / 22.0, 2.0)) * uIgrisFurnace.y;
-          float windPush = smoothstep(140.0, 10.0, dLenI) * uIgrisFurnace.y * 0.55;
           vec2 dirI = dLenI > 0.1 ? dI / dLenI : vec2(1.0, 0.0);
-          transformed.xz += dirI * (bandI * 2.4 + windPush) * hFrac;
+          float distFromFront = dLenI - uIgrisFurnace.x;
+          float posFront = exp(-pow(distFromFront / 20.0, 2.0)) * uIgrisFurnace.y;
+          float posTail = smoothstep(55.0, 0.0, -distFromFront) * step(distFromFront, 0.0) * uIgrisFurnace.y;
+          float afterwind = step(distFromFront, -48.0) * smoothstep(260.0, 24.0, dLenI) * smoothstep(0.05, 0.45, uIgrisCataclysm.x) * (1.0 - smoothstep(0.65, 1.0, uIgrisCataclysm.x));
+          float flutter = 0.82 + 0.18 * sin(uWindTime * 16.0 + phase);
+          float bend = (posFront * 4.4 + posTail * 1.6 - afterwind * 1.35) * flutter * hFrac;
+          transformed.xz += dirI * bend;
+          transformed.y -= abs(bend) * 0.24 * hFrac;
         }`
       )
       .replace(
@@ -1210,11 +1242,11 @@ function injectPhotorealFoliageShader(
       .replace(
         '#include <dithering_fragment>',
         `// Warm sunlit leaf subsurface scattering translucency
-        vec3 viewD = normalize(cameraPosition - vFolWPos);
+        ${isBark ? '' : `vec3 viewD = normalize(cameraPosition - vFolWPos);
         float sss = pow(clamp(dot(viewD, -normalize(uSunDir)), 0.0, 1.0), 3.0);
-        gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.55, 0.65, 0.18) * sss * 0.42;
+        gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.55, 0.65, 0.18) * sss * 0.42;`}
 
-        // Persistent scorched canopy char & smoldering ember tips near carved blast craters
+        // Persistent scorched canopy/trunk char & smoldering ember tips near carved nuclear craters
         for (int ci = 0; ci < 4; ci++) {
           vec4 cg = uIgrisCraterGeom[ci];
           if (cg.z > 0.1) {
@@ -1222,9 +1254,9 @@ function injectPhotorealFoliageShader(
             if (dC < cg.w) {
               vec4 cs = uIgrisCraterState[ci];
               float sAmt = (1.0 - smoothstep(cg.z, cg.w, dC)) * cs.x;
-              gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.055, 0.038, 0.034), clamp(sAmt * 0.82, 0.0, 0.86));
+              gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.045, 0.032, 0.028), clamp(sAmt * 0.86, 0.0, 0.90));
               float emberRim = smoothstep(0.55, 0.98, vFolHFrac) * sAmt * cs.y;
-              gl_FragColor.rgb += vec3(1.35, 0.36, 0.06) * emberRim * 0.55;
+              gl_FragColor.rgb += vec3(1.35, 0.36, 0.06) * emberRim * 0.52;
             }
           }
         }
@@ -1317,6 +1349,7 @@ export function PhotorealProceduralWorld({
       metalness: 0.02,
       envMapIntensity: 0.25,
     });
+    injectPhotorealFoliageShader(barkMat, 0.04, 6.0, false, true);
 
     const decidCrownGeo = createDeciduousCrownGeometry();
     const decidCrownMat = new THREE.MeshStandardMaterial({

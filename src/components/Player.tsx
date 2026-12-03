@@ -56,10 +56,13 @@ import {
   playAtomicTransformAudio,
   playFlashAssaultSound,
   playIgrisChargeAudio,
+  playIgrisSeismicRumbleSound,
+  playIgrisShockwaveHitSound,
   playSwordHitSound,
   playSwordSwingSound,
   stopAtomicAudio,
 } from '../gameplay/combat/CombatAudio';
+import { samplePlayerNuclearReaction } from '../vfx/nuclearBlastPhysics';
 import { CharacterAppearanceConfig } from '../core/characterConfig';
 import { COMBAT_STYLES, CombatStyleId } from '../core/combatStyles';
 import {
@@ -1427,6 +1430,46 @@ export function Player({
     }
 
     const cinLockedBeforeStep = isCinematicLocked(atomicCinRef.current);
+    const nuclearReaction = !cinLockedBeforeStep
+      ? samplePlayerNuclearReaction(ctrl.position)
+      : null;
+    if (nuclearReaction) {
+      if (nuclearReaction.triggeredSeismicAudio) {
+        playIgrisSeismicRumbleSound();
+        vfxRef?.current?.spawnGroundDust(ctrl.position, 0, 1, 6);
+      }
+      if (nuclearReaction.triggeredShockAudio) {
+        playIgrisShockwaveHitSound();
+        vfxRef?.current?.spawnGroundDust(ctrl.position, 1, 0, 8);
+      }
+      if (nuclearReaction.seismicJolt > 0.01) {
+        shakeIntensityRef.current = Math.max(
+          shakeIntensityRef.current,
+          nuclearReaction.seismicJolt * 0.45
+        );
+      }
+      if (nuclearReaction.shockSlam > 0.01) {
+        shakeIntensityRef.current = Math.max(
+          shakeIntensityRef.current,
+          nuclearReaction.shockSlam * 0.78
+        );
+      }
+      if (nuclearReaction.fovPunch > 0.05) {
+        fovImpulseRef.current = Math.max(fovImpulseRef.current, nuclearReaction.fovPunch);
+      }
+      if (
+        nuclearReaction.impulseVx !== 0 ||
+        nuclearReaction.impulseVy !== 0 ||
+        nuclearReaction.impulseVz !== 0
+      ) {
+        ctrl.applyExternalImpulse(
+          nuclearReaction.impulseVx,
+          nuclearReaction.impulseVy,
+          nuclearReaction.impulseVz
+        );
+      }
+    }
+
     prevPlayerPosForArcherRef.current.copy(ctrl.position);
     const effectiveMoveMult = isIgrisAiming ? moveSpeedMultiplier * 0.42 : moveSpeedMultiplier;
     const step = ctrl.update(

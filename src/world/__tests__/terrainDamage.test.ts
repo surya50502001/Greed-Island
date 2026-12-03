@@ -37,13 +37,13 @@ describe('Igris Wrath Real Terrain Damage & 1m+ Environmental Aftermath', () => 
 
     const crater = carveIgrisTerrainCrater(x, z, 1.0);
     expect(getTerrainDamageRevision()).toBeGreaterThan(revBefore);
-    expect(crater.craterRadius).toBeGreaterThanOrEqual(33);
-    expect(crater.scorchRadius).toBeGreaterThan(120);
+    expect(crater.craterRadius).toBeGreaterThanOrEqual(45);
+    expect(crater.scorchRadius).toBeGreaterThanOrEqual(280);
 
     const afterCenter = getPhotorealGroundHeight(x, z);
-    expect(beforePhotoreal - afterCenter).toBeGreaterThan(6.5);
-    expect(beforeIsland - getGroundHeight(x, z)).toBeGreaterThan(6.5);
-    expect(beforeArena - getArenaGroundHeight(x, z)).toBeGreaterThan(5.5);
+    expect(beforePhotoreal - afterCenter).toBeGreaterThan(8.5);
+    expect(beforeIsland - getGroundHeight(x, z)).toBeGreaterThan(8.5);
+    expect(beforeArena - getArenaGroundHeight(x, z)).toBeGreaterThan(6.5);
 
     // Uplifted ejecta berm peaks just outside craterRadius (~1.06 * R)
     let foundRaisedRim = false;
@@ -110,8 +110,8 @@ describe('Igris Wrath Real Terrain Damage & 1m+ Environmental Aftermath', () => 
       false
     );
     expect(ringSample.obliterated).toBe(false);
-    expect(ringSample.scorchFactor).toBeGreaterThan(0.4);
-    expect(ringSample.leanAngle).toBeGreaterThan(0.1);
+    expect(ringSample.scorchFactor).toBeGreaterThan(0.5);
+    expect(ringSample.leanAngle).toBeGreaterThan(0.3);
     expect(ringSample.pushDirX).toBeGreaterThan(0.95);
   });
 
