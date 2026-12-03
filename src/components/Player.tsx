@@ -2366,9 +2366,9 @@ export function Player({
               : isAttackingNow
                 ? 3.34
                 : 3.7;
-      camDist = THREE.MathUtils.lerp(baseCamDist, 10.8, igrisPullback);
+      camDist = THREE.MathUtils.lerp(baseCamDist, 6.2, igrisPullback);
       if (igrisPullback > 0.002) {
-        pitch = THREE.MathUtils.lerp(pitch, Math.min(pitch, -0.05), igrisPullback * 0.65);
+        pitch = THREE.MathUtils.lerp(pitch, -0.14, igrisPullback * 0.72);
       }
     }
 
@@ -2395,8 +2395,11 @@ export function Player({
     }
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
-    const shoulderOffset =
+    const baseShoulderOffset =
       useCinCam && cinCam ? cinCam.lateralOffset : isAimingBowNow ? 0.78 : 0.58; // cinematic: controlled centering
+    const shoulderOffset = useCinCam
+      ? baseShoulderOffset
+      : THREE.MathUtils.lerp(baseShoulderOffset, 0.92, igrisPullback);
 
     const lagLerp = 1 - Math.exp(-9.5 * rawDt);
     camLagRef.current.lerp(ctrl.position, lagLerp);
@@ -2407,7 +2410,7 @@ export function Player({
     const lookAtY =
       useCinCam && cinCam
         ? ctrl.position.y + cinCam.lookAtHeight
-        : ctrl.position.y + (isAttackingNow ? 1.32 : 1.45) + lagDy * 0.45 + igrisPullback * 1.45;
+        : ctrl.position.y + (isAttackingNow ? 1.32 : 1.45) + lagDy * 0.45 + igrisPullback * 1.15;
     camTargetRef.current.set(
       ctrl.position.x + lagDx * 0.35 + rightX * (shoulderOffset * 0.65),
       lookAtY,

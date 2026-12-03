@@ -149,17 +149,13 @@ const NaNSanitizeShader = {
 
         float gradedLum = dot(graded, vec3(0.299, 0.587, 0.114));
         graded = mix(vec3(gradedLum), graded, 1.22);
-        // Subtle exposure compression so bright pillar cores stay crisp instead of blowing out
-        graded = graded / (1.0 + max(0.0, gradedLum - 1.15) * 0.22 * furnaceGrade);
+        // Highlight roll-off so central energy pillar structure stays crisp without whiteout
+        graded = graded / (1.0 + max(0.0, gradedLum - 0.88) * 0.48 * furnaceGrade);
         col = mix(col, graded, gradeAmt);
 
         float vigDist = length(vUv - vec2(0.5));
         float vigMask = smoothstep(0.46, 0.98, vigDist);
         col = mix(col, col * vec3(0.76, 0.58, 0.72), vigMask * gradeAmt * 0.34);
-
-        if (furnaceFlash > 0.01) {
-          col += vec3(0.32, 0.12, 0.04) * furnaceFlash * 0.22;
-        }
       }
 
       // High-Contrast Black & White Manga Impact Frame (triggered by triggerMangaImpactFrame)
@@ -253,8 +249,8 @@ export function CinematicPostProcessing({
     const igZ = sharedIgrisFurnaceUniform.value.z;
     const igW = sharedIgrisFurnaceUniform.value.w;
     bloomPass.strength =
-      baseBloomRef.current.strength + igY * 0.07 + igZ * 0.04 + igW * 0.10;
-    bloomPass.threshold = Math.max(1.12, baseBloomRef.current.threshold - igY * 0.12 - igW * 0.08);
+      baseBloomRef.current.strength + igY * 0.03 + igZ * 0.03 + igW * 0.04;
+    bloomPass.threshold = Math.max(1.24, baseBloomRef.current.threshold - igY * 0.06 - igW * 0.04);
     composer.render();
   }, 1);
 

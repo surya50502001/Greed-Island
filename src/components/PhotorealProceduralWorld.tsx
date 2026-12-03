@@ -855,26 +855,35 @@ function createPhotorealTerrainMaterial(
           groundCol += vec3(0.32, 0.58, 1.05) * ringA * 0.45;
         }
 
-        // Reactive Igris Wrath Cataclysm illumination wave & epicentre heat glow across terrain, hills & mountains
+        // Reactive Igris Wrath Cataclysm illumination wave & glowing magma ground fissure veins across terrain
         if (uIgrisFurnace.y > 0.005) {
           float distI = length(vWPos.xz - uIgrisOrigin.xz);
           if (uIgrisFurnace.x >= 0.0) {
-            float ringI = exp(-pow((distI - uIgrisFurnace.x) / 22.0, 2.0)) * uIgrisFurnace.y;
-            groundCol += vec3(1.15, 0.36, 0.10) * ringI * 0.58;
+            float ringI = exp(-pow((distI - uIgrisFurnace.x) / 28.0, 2.0)) * uIgrisFurnace.y;
+            groundCol += vec3(1.15, 0.36, 0.10) * ringI * 0.62;
           }
-          float epicentreGlow = smoothstep(145.0, 12.0, distI) * uIgrisFurnace.y;
-          groundCol += vec3(0.55, 0.14, 0.05) * epicentreGlow * 0.36;
+          float epicentreGlow = smoothstep(180.0, 10.0, distI) * uIgrisFurnace.y;
+          groundCol += vec3(0.48, 0.12, 0.04) * epicentreGlow * 0.38;
+
+          // World-scale glowing ground fissure veins radiating from epicentre
+          if (distI < 105.0) {
+            float veinA = phFbm(vWPos.xz * 0.12);
+            float veinB = phFbm(vWPos.xz * 0.24 + vec2(4.2, -3.1));
+            float crack = smoothstep(0.84, 0.96, 1.0 - abs(veinA - veinB) * 4.2);
+            float crackFalloff = smoothstep(105.0, 12.0, distI) * uIgrisFurnace.y;
+            groundCol += vec3(1.55, 0.45, 0.08) * crack * crackFalloff * 1.15;
+          }
         }
 
         diffuseColor.rgb = groundCol;`
       )
       .replace(
         '#include <dithering_fragment>',
-        `// Physical Rayleigh blue aerial perspective over towering distant mountain ranges
-        float aerialT = 1.0 - exp(-max(0.0, vCamDist - 260.0) * 0.00052);
+        `// Physical Rayleigh blue aerial perspective (transitions to crimson-purple storm haze during Igris Wrath)
+        float aerialT = 1.0 - exp(-max(0.0, vCamDist - 220.0) * 0.00058);
         float altClear = 1.0 - smoothstep(90.0, 420.0, vWPos.y) * 0.28;
-        vec3 mountainHaze = vec3(0.46, 0.62, 0.80);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, mountainHaze, clamp(aerialT * altClear * 0.72, 0.0, 0.78));
+        vec3 mountainHaze = mix(vec3(0.46, 0.62, 0.80), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, mountainHaze, clamp(aerialT * altClear * 0.76, 0.0, 0.82));
         #include <dithering_fragment>`
       );
   };
@@ -1046,10 +1055,11 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
         float foam = edgeMask * smoothstep(0.45, 0.85, rB) * 0.42;
         waterCol = mix(waterCol, vec3(0.92, 0.96, 0.98), foam);
 
-        // Distance atmospheric blend
+        // Distance atmospheric blend (transitions to crimson-purple storm haze during Igris Wrath)
         float camDist = length(cameraPosition - vWPos);
-        float haze = 1.0 - exp(-max(0.0, camDist - 220.0) * 0.00055);
-        waterCol = mix(waterCol, vec3(0.52, 0.68, 0.84), clamp(haze * 0.65, 0.0, 0.7));
+        float haze = 1.0 - exp(-max(0.0, camDist - 200.0) * 0.00060);
+        vec3 riverHaze = mix(vec3(0.52, 0.68, 0.84), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
+        waterCol = mix(waterCol, riverHaze, clamp(haze * 0.70, 0.0, 0.78));
 
         float alpha = smoothstep(0.0, 0.09, min(vUv.x, 1.0 - vUv.x)) * 0.92;
         gl_FragColor = vec4(waterCol, alpha);
@@ -1153,9 +1163,10 @@ function injectPhotorealFoliageShader(
           gl_FragColor.rgb += vec3(1.10, 0.38, 0.10) * (waveFI * 0.55 + nearGlow) * (0.4 + 0.6 * vFolHFrac);
         }
 
-        // Rayleigh blue aerial perspective over vast distant valley forest sea
-        float aerialF = 1.0 - exp(-max(0.0, vFolCamDist - 260.0) * 0.00052);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.46, 0.62, 0.80), clamp(aerialF * 0.68, 0.0, 0.72));
+        // Rayleigh blue aerial perspective (transitions to crimson-purple storm haze during Igris Wrath)
+        float aerialF = 1.0 - exp(-max(0.0, vFolCamDist - 220.0) * 0.00058);
+        vec3 folHaze = mix(vec3(0.46, 0.62, 0.80), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, folHaze, clamp(aerialF * 0.72, 0.0, 0.78));
         #include <dithering_fragment>`
       );
   };
