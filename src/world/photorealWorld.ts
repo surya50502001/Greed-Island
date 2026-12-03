@@ -14,10 +14,10 @@ import {
 import {
   SAFE_CITY_BLEND_RADIUS,
   SAFE_CITY_DOME_RADIUS,
-  SAFE_CITY_ELEVATION,
   SAFE_CITY_FLAT_RADIUS,
   distanceToSafeCityCenter,
   resolveSafeCityCollision,
+  sampleSafeCityTerrainHeight,
 } from './safeCity';
 import {
   getTerrainDamageDisplacement,
@@ -331,12 +331,13 @@ export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample
     h = afterBank * (1 - channelT * carveStrength) + channelTargetY * (channelT * carveStrength);
   }
 
-  // 4b. Safe Sanctuary City (Antokiba Haven) flattened terrace
+  // 4b. Safe Sanctuary City (Antokiba Haven) flattened lower & raised Citadel terrace
   const cityDist = distanceToSafeCityCenter(x, z);
   const cityMask =
     1 - smoothstep(SAFE_CITY_FLAT_RADIUS, SAFE_CITY_BLEND_RADIUS, cityDist);
   if (cityMask > 0.001) {
-    h = h * (1 - cityMask) + SAFE_CITY_ELEVATION * cityMask;
+    const cityH = sampleSafeCityTerrainHeight(x, z);
+    h = h * (1 - cityMask) + cityH * cityMask;
   }
 
   // 5. Real physical blast craters carved by Igris Wrath (blocked inside Safe City)

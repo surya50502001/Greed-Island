@@ -38,8 +38,9 @@ import {
 } from './core/playerPersistenceStore';
 import {
   SAFE_CITY_SPAWN,
+  findNearestInteractiveBuilding,
   isInsideSafeCityDome,
-  isNearCityShopkeeper,
+  type InteractiveBuildingSpec,
 } from './world/safeCity';
 import { getTerrainHeight } from './world/terrain';
 import {
@@ -50,7 +51,7 @@ import {
 import { PHOTOREAL_WORLD_PHYSICS } from './systems/worldPhysics';
 import { PhotorealProceduralWorld } from './components/PhotorealProceduralWorld';
 import { SafeSanctuaryCity } from './components/SafeSanctuaryCity';
-import { CityShopModal } from './components/CityShopModal';
+import { CityBuildingModal } from './components/CityBuildingModal';
 import { EnemyEntity } from './components/Enemies';
 import { ProceduralEnemies } from './components/ProceduralEnemies';
 import {
@@ -166,6 +167,8 @@ export function App() {
     buyItem,
     materializeItem,
     useBestPotion,
+    interactWithBuilding,
+    markBuildingDiscovered,
     equipArmor,
     addJenny,
     savePosition,
@@ -176,7 +179,10 @@ export function App() {
     [persistence.equippedArmorId]
   );
 
-  const styledMaxHp = computeStyledMaxHp(deckState.combatStyle, 1) + armorBonuses.hpBonus;
+  const styledMaxHp =
+    computeStyledMaxHp(deckState.combatStyle, 1) +
+    armorBonuses.hpBonus +
+    persistence.wellRestedBonusHp;
   const [playerHp, setPlayerHp] = useState(styledMaxHp);
   const [isFlying, setIsFlying] = useState(false);
   const [hasWeapon, setHasWeapon] = useState(false);
@@ -189,14 +195,17 @@ export function App() {
   const [searingBuffTimer, setSearingBuffTimer] = useState(0);
   const stoneBulwarkPowerRef = useRef(0);
   const [stoneBulwarkActive, setStoneBulwarkActive] = useState(false);
-  const [isShopOpen, setIsShopOpen] = useState(false);
+  const [activeBuildingModal, setActiveBuildingModal] = useState<InteractiveBuildingSpec | null>(
+    null
+  );
+  const isShopOpen = activeBuildingModal !== null;
   const [isInSafeDome, setIsInSafeDome] = useState<boolean>(() => {
     const sp = persistence.lastPosition ?? SAFE_CITY_SPAWN;
     return isInsideSafeCityDome(sp.x, sp.z, sp.y);
   });
-  const [isNearShop, setIsNearShop] = useState<boolean>(() => {
+  const [nearbyBuilding, setNearbyBuilding] = useState<InteractiveBuildingSpec | null>(() => {
     const sp = persistence.lastPosition ?? SAFE_CITY_SPAWN;
-    return isNearCityShopkeeper(sp.x, sp.z);
+    return findNearestInteractiveBuilding(sp.x, sp.y, sp.z);
   });
   const [atomicPhase, setAtomicPhase] = useState<AtomicPhase>('idle');
   const [atomicSubPhase, setAtomicSubPhase] = useState<TransformSubPhase | null>(null);
@@ -607,7 +616,7 @@ export function App() {
     vfxRef.current?.clearAtomicDomain();
   }, []);
 
-  // Poll Safe City Anti-Magic Dome, Quartermaster Shopkeeper proximity & position persistence
+  // Poll Safe City Anti-Magic Dome, interactive building proximity & position persistence
   const lastSavedPosRef = useRef<{ x: number; y: number; z: number; t: number }>({
     x: initialSpawnPoint.x,
     y: initialSpawnPoint.y,
@@ -619,7 +628,7 @@ export function App() {
     const interval = window.setInterval(() => {
       const p = playerPosRef.current;
       const inside = isInsideSafeCityDome(p.x, p.z, p.y);
-      const nearShop = isNearCityShopkeeper(p.x, p.z);
+      const nearBldg = findNearestInteractiveBuilding(p.x, p.y, p.z);
 
       if (inside !== wasInDomeRef.current) {
         wasInDomeRef.current = inside;
@@ -637,10 +646,7 @@ export function App() {
         setIsFlying(false);
       }
 
-      setIsNearShop((prev) => (prev === nearShop ? prev : nearShop));
-      if (!nearShop) {
-        setIsShopOpen(false);
-      }
+      setNearbyBuilding((prev) => (prev?.id === nearBldg?.id ? prev : nearBldg));
 
       const now = performance.now();
       const prev = lastSavedPosRef.current;
@@ -652,6 +658,47 @@ export function App() {
     }, 150);
     return () => window.clearInterval(interval);
   }, [isAtomicActive, isFlying, cancelAtomicCinematic, savePosition, showCastBanner]);
+
+  const handleOpenBuilding = useCallback(
+    (building: InteractiveBuildingSpec) => {
+      markBuildingDiscovered(building.id);
+      setActiveBuildingModal(building);
+    },
+    [markBuildingDiscovered]
+  );
+
+  const handlePerformBuildingAction = useCallback(
+    (building: InteractiveBuildingSpec) => {
+      const res = interactWithBuilding({
+        buildingId: building.id,
+        buildingName: building.name,
+        rewardJenny: building.rewardJenny,
+        grantPotionCardId: building.grantPotionCardId,
+        wellRestedBonusHp: building.wellRestedBonusHp,
+        healAmount: building.healAmount,
+      });
+      if (building.healAmount && building.healAmount > 0) {
+        const nextMax =
+          styledMaxHp +
+          (building.wellRestedBonusHp &&
+          building.wellRestedBonusHp > persistence.wellRestedBonusHp
+            ? building.wellRestedBonusHp - persistence.wellRestedBonusHp
+            : 0);
+        setPlayerHp((prev) => Math.min(nextMax, prev + building.healAmount!));
+        vfxRef.current?.castMendPulse(playerPosRef.current);
+      } else {
+        playSpellCastSound('shield');
+      }
+      showCastBanner(`✦ ${building.name}: ${res.message}`);
+      return { success: res.success, message: res.message };
+    },
+    [
+      interactWithBuilding,
+      persistence.wellRestedBonusHp,
+      styledMaxHp,
+      showCastBanner,
+    ]
+  );
 
   const handleMaterializeCard = useCallback(
     (itemId: string) => {
@@ -1344,19 +1391,19 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape' && isShopOpen) {
         e.preventDefault();
-        setIsShopOpen(false);
+        setActiveBuildingModal(null);
         return;
       }
       if (e.code === 'KeyE' && !e.repeat && !isDead && !isGrimoireOpen && !isMapOpen && !isAtomicCinematicLocked) {
         if (isShopOpen) {
           e.preventDefault();
-          setIsShopOpen(false);
+          setActiveBuildingModal(null);
           return;
         }
-        if (isNearShop) {
+        if (nearbyBuilding) {
           e.preventDefault();
           e.stopPropagation();
-          setIsShopOpen(true);
+          handleOpenBuilding(nearbyBuilding);
           return;
         }
       }
@@ -1425,7 +1472,7 @@ export function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [isDead, isGrimoireOpen, isMapOpen, isShopOpen, isNearShop, isAtomicCinematicLocked, activeLoadout, dispatchGameAction, handleActivateCard, handleUsePotion]);
+  }, [isDead, isGrimoireOpen, isMapOpen, isShopOpen, nearbyBuilding, isAtomicCinematicLocked, activeLoadout, dispatchGameAction, handleActivateCard, handleUsePotion, handleOpenBuilding]);
 
   const activeSceneRaid =
     raidsRef.current.find((r) => r.status === 'InProgress') ??
@@ -1542,7 +1589,9 @@ export function App() {
             />
             <SafeSanctuaryCity
               playerPosRef={playerPosRef}
-              isNearShop={isNearShop}
+              nearbyBuildingId={nearbyBuilding?.id ?? null}
+              claimedBuildings={persistence.claimedBuildings}
+              onSelectBuilding={handleOpenBuilding}
             />
           </Suspense>
         </SceneErrorBoundary>
@@ -1856,20 +1905,27 @@ export function App() {
         }}
         persistence={persistence}
         isInSafeDome={isInSafeDome}
-        isNearShop={isNearShop && !isShopOpen}
-        onOpenShop={() => setIsShopOpen(true)}
+        nearbyBuilding={!isShopOpen ? nearbyBuilding : null}
+        onOpenNearbyBuilding={() => {
+          if (nearbyBuilding) handleOpenBuilding(nearbyBuilding);
+        }}
         onMaterializeCard={handleMaterializeCard}
         onUsePotion={handleUsePotion}
         onQuickAccompany={() => handleActivateCard('accompany', true)}
       />
-      <CityShopModal
-        isOpen={isShopOpen && !isDead}
-        onClose={() => setIsShopOpen(false)}
+      <CityBuildingModal
+        building={!isDead ? activeBuildingModal : null}
+        onClose={() => setActiveBuildingModal(null)}
         persistence={persistence}
+        playerHp={playerHp}
+        maxHp={styledMaxHp}
         isInsideSafeDome={isInSafeDome}
         onBuyItem={buyItem}
         onEquipArmor={equipArmor}
         onMaterializeItem={handleMaterializeCard}
+        onPerformBuildingAction={handlePerformBuildingAction}
+        onOpenGrimoire={handleOpenGrimoireInspectionDirect}
+        onQuickAccompany={() => handleActivateCard('accompany', true)}
       />
       <IslandMapModal
         isOpen={isMapOpen && !isDead}

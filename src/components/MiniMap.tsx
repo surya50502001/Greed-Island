@@ -215,6 +215,30 @@ export const MiniMap: React.FC<MiniMapProps> = ({
               strokeWidth={1.2}
               strokeDasharray="3 2"
             />
+            <circle
+              cx={safeCityPt.x}
+              cy={safeCityPt.y}
+              r={Math.max(3, safeCityRadiusPx * 0.81)}
+              fill="rgba(213, 207, 196, 0.14)"
+              stroke="rgba(203, 213, 225, 0.55)"
+              strokeWidth={0.9}
+            />
+            <line
+              x1={safeCityPt.x - safeCityRadiusPx * 0.81}
+              y1={safeCityPt.y}
+              x2={safeCityPt.x + safeCityRadiusPx * 0.81}
+              y2={safeCityPt.y}
+              stroke="rgba(226, 232, 240, 0.45)"
+              strokeWidth={0.7}
+            />
+            <line
+              x1={safeCityPt.x}
+              y1={safeCityPt.y - safeCityRadiusPx * 0.81}
+              x2={safeCityPt.x}
+              y2={safeCityPt.y + safeCityRadiusPx * 0.81}
+              stroke="rgba(226, 232, 240, 0.45)"
+              strokeWidth={0.7}
+            />
             <circle cx={safeCityPt.x} cy={safeCityPt.y} r={2.6} fill="#fbbf24" stroke="#082f49" strokeWidth={0.8} />
           </g>
 

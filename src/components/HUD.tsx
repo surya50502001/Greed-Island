@@ -15,6 +15,10 @@ import {
   type PersistedPlayerState,
 } from '../core/playerPersistenceStore';
 import {
+  getSafeCityBuildings,
+  type InteractiveBuildingSpec,
+} from '../world/safeCity';
+import {
   ChargeIcon,
   EyeIcon,
   SwordIcon,
@@ -78,8 +82,8 @@ interface HUDProps {
   onFlashStepEnd?: () => void;
   persistence?: PersistedPlayerState;
   isInSafeDome?: boolean;
-  isNearShop?: boolean;
-  onOpenShop?: () => void;
+  nearbyBuilding?: InteractiveBuildingSpec | null;
+  onOpenNearbyBuilding?: () => void;
   onMaterializeCard?: (itemId: string) => void;
   onUsePotion?: () => void;
   onQuickAccompany?: () => void;
@@ -129,12 +133,14 @@ export const HUD: React.FC<HUDProps> = ({
   onFlashStepEnd,
   persistence,
   isInSafeDome = false,
-  isNearShop = false,
-  onOpenShop,
+  nearbyBuilding = null,
+  onOpenNearbyBuilding,
   onMaterializeCard,
   onUsePotion,
   onQuickAccompany,
 }) => {
+  const totalBuildings = getSafeCityBuildings().length;
+  const discoveredCount = persistence?.discoveredBuildings.length ?? 0;
   const activeStyle = deckState ? COMBAT_STYLES[deckState.combatStyle] : null;
   const equippedArmor = persistence?.equippedArmorId
     ? SHOP_ITEM_MAP.get(persistence.equippedArmorId)
@@ -485,7 +491,7 @@ export const HUD: React.FC<HUDProps> = ({
                 fontWeight: 700,
               }}
             >
-              Antokiba Haven · Anti-Magic Dome (Spells Sealed)
+              Antokiba Haven · Anti-Magic Dome · {discoveredCount}/{totalBuildings} Buildings
             </div>
           )}
 
@@ -1005,27 +1011,27 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
         )}
 
-        {!isDead && isNearShop && (
+        {!isDead && nearbyBuilding && (
           <button
             type="button"
-            onClick={() => onOpenShop?.()}
+            onClick={() => onOpenNearbyBuilding?.()}
             style={{
               pointerEvents: 'auto',
               padding: '7px 16px',
               borderRadius: '999px',
               background: 'linear-gradient(135deg, rgba(120, 53, 15, 0.92), rgba(30, 41, 59, 0.92))',
-              border: '1px solid rgba(251, 191, 36, 0.8)',
+              border: '1px solid rgba(251, 191, 36, 0.85)',
               color: '#fef08a',
               fontSize: '12px',
               fontWeight: 800,
               letterSpacing: '0.04em',
               cursor: 'pointer',
-              boxShadow: '0 6px 20px rgba(251, 191, 36, 0.3)',
+              boxShadow: '0 6px 20px rgba(251, 191, 36, 0.35)',
             }}
           >
             {hideKeyboardHints
-              ? 'Tap: Antokiba Gear & Potion Shop'
-              : 'Press [E] or Click — Antokiba Quartermaster Shop'}
+              ? `Tap: ${nearbyBuilding.name}`
+              : `Press [E] or Click — ${nearbyBuilding.name} (${nearbyBuilding.residentName})`}
           </button>
         )}
 

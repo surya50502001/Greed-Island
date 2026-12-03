@@ -104,9 +104,15 @@ export interface PersistedPlayerState {
   potions: Record<string, number>;
   /** Last saved world position for local persistence across reloads. */
   lastPosition: { x: number; y: number; z: number } | null;
+  /** Buildings whose one-time welcome/bounty/gift reward has been claimed. */
+  claimedBuildings: Record<string, boolean>;
+  /** Discovered city buildings visited by the player. */
+  discoveredBuildings: string[];
+  /** Bonus Max HP granted by resting at the Golden Griffin Inn or Shrine. */
+  wellRestedBonusHp: number;
 }
 
-const PERSISTENCE_STORAGE_KEY = 'greed_island_player_progress_v1';
+const PERSISTENCE_STORAGE_KEY = 'greed_island_player_progress_v2';
 
 export function createDefaultPersistenceState(): PersistedPlayerState {
   return {
@@ -116,13 +122,18 @@ export function createDefaultPersistenceState(): PersistedPlayerState {
     equippedArmorId: null,
     potions: {},
     lastPosition: null,
+    claimedBuildings: {},
+    discoveredBuildings: [],
+    wellRestedBonusHp: 0,
   };
 }
 
 export function loadPlayerPersistence(): PersistedPlayerState {
   if (typeof window === 'undefined') return createDefaultPersistenceState();
   try {
-    const raw = window.localStorage.getItem(PERSISTENCE_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(PERSISTENCE_STORAGE_KEY) ??
+      window.localStorage.getItem('greed_island_player_progress_v1');
     if (!raw) return createDefaultPersistenceState();
     const parsed = JSON.parse(raw) as Partial<PersistedPlayerState>;
     const def = createDefaultPersistenceState();
@@ -139,6 +150,12 @@ export function loadPlayerPersistence(): PersistedPlayerState {
         Number.isFinite(parsed.lastPosition.z)
           ? parsed.lastPosition
           : null,
+      claimedBuildings: parsed.claimedBuildings ?? {},
+      discoveredBuildings: Array.isArray(parsed.discoveredBuildings) ? parsed.discoveredBuildings : [],
+      wellRestedBonusHp:
+        typeof parsed.wellRestedBonusHp === 'number' && Number.isFinite(parsed.wellRestedBonusHp)
+          ? Math.max(0, parsed.wellRestedBonusHp)
+          : 0,
     };
   } catch {
     return createDefaultPersistenceState();
@@ -323,6 +340,86 @@ export function consumePotion(
   };
 }
 
+export interface BuildingInteractionOutcome {
+  success: boolean;
+  state: PersistedPlayerState;
+  message: string;
+  jennyAwarded: number;
+  cardAwarded?: string;
+}
+
+export function applyBuildingInteraction(
+  state: PersistedPlayerState,
+  opts: {
+    buildingId: string;
+    buildingName: string;
+    rewardJenny?: number;
+    grantPotionCardId?: string;
+    wellRestedBonusHp?: number;
+    healAmount?: number;
+  }
+): BuildingInteractionOutcome {
+  const discovered = state.discoveredBuildings.includes(opts.buildingId)
+    ? state.discoveredBuildings
+    : [...state.discoveredBuildings, opts.buildingId];
+
+  const alreadyClaimed = Boolean(state.claimedBuildings[opts.buildingId]);
+  let jenny = state.jenny;
+  let sealedCards = state.sealedCards;
+  let wellRestedBonusHp = state.wellRestedBonusHp;
+  const claimedBuildings = { ...state.claimedBuildings };
+
+  let jennyAwarded = 0;
+  let cardAwarded: string | undefined;
+  const msgs: string[] = [];
+
+  if (!alreadyClaimed) {
+    if (opts.rewardJenny && opts.rewardJenny > 0) {
+      jenny += opts.rewardJenny;
+      jennyAwarded = opts.rewardJenny;
+      claimedBuildings[opts.buildingId] = true;
+      msgs.push(`+${opts.rewardJenny} Jenny received`);
+    }
+    if (opts.grantPotionCardId) {
+      const def = SHOP_ITEM_MAP.get(opts.grantPotionCardId);
+      sealedCards = {
+        ...sealedCards,
+        [opts.grantPotionCardId]: (sealedCards[opts.grantPotionCardId] ?? 0) + 1,
+      };
+      claimedBuildings[opts.buildingId] = true;
+      cardAwarded = def?.name ?? opts.grantPotionCardId;
+      msgs.push(`Received ${cardAwarded} (Card Material)`);
+    }
+  }
+
+  if (opts.wellRestedBonusHp && opts.wellRestedBonusHp > wellRestedBonusHp) {
+    wellRestedBonusHp = opts.wellRestedBonusHp;
+    msgs.push(`Well-Rested Max HP +${opts.wellRestedBonusHp}`);
+  }
+  if (opts.healAmount && opts.healAmount > 0) {
+    msgs.push(opts.healAmount >= 999 ? 'Full HP Restored' : `+${opts.healAmount} HP Restored`);
+  }
+
+  if (msgs.length === 0) {
+    msgs.push(`Visited ${opts.buildingName} (${discovered.length} city landmarks discovered)`);
+  }
+
+  return {
+    success: true,
+    state: {
+      ...state,
+      jenny,
+      sealedCards,
+      wellRestedBonusHp,
+      claimedBuildings,
+      discoveredBuildings: discovered,
+    },
+    message: msgs.join(' · '),
+    jennyAwarded,
+    cardAwarded,
+  };
+}
+
 export function getArmorBonuses(armorId: string | null): { hpBonus: number; defenseBonus: number } {
   if (!armorId) return { hpBonus: 0, defenseBonus: 0 };
   const item = SHOP_ITEM_MAP.get(armorId);
@@ -385,6 +482,35 @@ export function usePlayerPersistenceStore() {
     return { success: false, healAmount: 0 };
   }, []);
 
+  const interactWithBuilding = useCallback(
+    (opts: {
+      buildingId: string;
+      buildingName: string;
+      rewardJenny?: number;
+      grantPotionCardId?: string;
+      wellRestedBonusHp?: number;
+      healAmount?: number;
+    }): BuildingInteractionOutcome => {
+      const res = applyBuildingInteraction(latestRef.current, opts);
+      latestRef.current = res.state;
+      setPersistence(res.state);
+      return res;
+    },
+    []
+  );
+
+  const markBuildingDiscovered = useCallback((buildingId: string) => {
+    setPersistence((prev) => {
+      if (prev.discoveredBuildings.includes(buildingId)) return prev;
+      const next = {
+        ...prev,
+        discoveredBuildings: [...prev.discoveredBuildings, buildingId],
+      };
+      latestRef.current = next;
+      return next;
+    });
+  }, []);
+
   const equipArmor = useCallback((armorId: string | null) => {
     setPersistence((prev) => {
       if (armorId !== null && !prev.ownedArmors.includes(armorId)) return prev;
@@ -406,6 +532,8 @@ export function usePlayerPersistenceStore() {
     buyItem,
     materializeItem,
     useBestPotion,
+    interactWithBuilding,
+    markBuildingDiscovered,
     equipArmor,
     addJenny,
     savePosition,
