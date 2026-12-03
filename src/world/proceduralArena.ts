@@ -1,4 +1,5 @@
 import { Vec3 } from '../domain/math/vec3';
+import { getTerrainDamageDisplacement } from './terrainDamage';
 
 export const ARENA_RADIUS = 72;
 export const ARENA_PLAYABLE_RADIUS = 56;
@@ -109,7 +110,7 @@ export function getArenaGroundHeight(x: number, z: number): number {
     rimT *
     (5.8 + Math.sin(Math.atan2(z, x) * 5.0 + 0.4) * 1.35 + Math.cos(r * 0.25) * 0.45);
 
-  return Math.max(-0.25, gentleMeadow + rimHills);
+  return Math.max(-6.5, gentleMeadow + rimHills + getTerrainDamageDisplacement(x, z));
 }
 
 /** Finite-difference unit surface normal matching `getArenaGroundHeight`. */

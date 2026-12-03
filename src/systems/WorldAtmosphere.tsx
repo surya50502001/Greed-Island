@@ -172,58 +172,74 @@ export function WorldAtmosphere({
             col += shockTint * (skyWave * 0.58 + uAtomicShock.y * (1.0 - h) * 0.18);
           }
 
-          // Dramatic crimson, orange & deep-purple storm transformation during Igris Wrath Cataclysm
-          float furnaceSky = clamp(uIgrisFurnace.y, 0.0, 1.0);
+          // Dramatic crimson, blood-eclipse & volcanic obsidian storm transformation when using Igris Wrath & during 1m+ aftermath
+          float furnaceCharge = clamp(uIgrisFurnace.z, 0.0, 1.0);
+          float furnaceSky = clamp(max(uIgrisFurnace.y, furnaceCharge * 0.88), 0.0, 1.0);
           if (furnaceSky > 0.005) {
-            float stormT = smoothstep(0.0, 0.85, furnaceSky);
-            vec3 stormZenith = vec3(0.11, 0.03, 0.19);   // deep storm purple
-            vec3 stormMid    = vec3(0.42, 0.07, 0.16);   // dramatic crimson
-            vec3 stormHoriz  = vec3(0.92, 0.34, 0.10);   // fiery orange horizon glow
-            vec3 stormSky = mix(stormHoriz, stormMid, smoothstep(0.0, 0.28, abs(h)));
-            stormSky = mix(stormSky, stormZenith, smoothstep(0.24, 0.82, abs(h)));
+            float stormT = smoothstep(0.0, 0.82, furnaceSky);
+            vec3 stormZenith = vec3(0.075, 0.018, 0.13);  // abyssal obsidian-crimson zenith
+            vec3 stormMid    = vec3(0.46, 0.065, 0.13);   // deep blood-crimson storm mid-sky
+            vec3 stormHoriz  = vec3(0.96, 0.28, 0.08);    // blazing volcanic furnace horizon
+            vec3 stormSky = mix(stormHoriz, stormMid, smoothstep(0.0, 0.30, abs(h)));
+            stormSky = mix(stormSky, stormZenith, smoothstep(0.25, 0.84, abs(h)));
 
-            // Swirling heavy storm cloud deck + illuminated ember undersides
+            // Blood-Crimson Eclipsed Furnace Sun & Vermilion Corona burning through the storm sky
+            float eclipseCorona = pow(sunDot, 5.5) * 0.48 + pow(sunDot, 22.0) * 0.65;
+            float solarRing = exp(-pow((sunDot - 0.9968) * 420.0, 2.0));
+            float solarDarkCore = smoothstep(0.9978, 0.9995, sunDot);
+            vec3 furnaceSunGlow = vec3(1.35, 0.26, 0.07) * eclipseCorona + vec3(2.1, 0.72, 0.18) * solarRing * 1.25;
+            stormSky += furnaceSunGlow * (1.0 - h * 0.35);
+            stormSky = mix(stormSky, vec3(0.14, 0.02, 0.04), solarDarkCore * 0.82);
+
+            // Swirling heavy volcanic ash cloud deck + illuminated molten-ember undersides
             if (dir.y > 0.01) {
               vec2 sUv = dir.xz / (dir.y + 0.22) * 1.15;
-              float angS = atan(sUv.y, sUv.x) + uTime * 0.12;
+              float angS = atan(sUv.y, sUv.x) + uTime * (0.10 + furnaceCharge * 0.08);
               float radS = length(sUv);
-              vec2 swirlUv = vec2(cos(angS), sin(angS)) * radS + vec2(uTime * 0.025, -uTime * 0.018);
+              vec2 swirlUv = vec2(cos(angS), sin(angS)) * radS + vec2(uTime * 0.028, -uTime * 0.020);
               float sCloud1 = fbm(swirlUv * 0.95);
               float sCloud2 = fbm(swirlUv * 2.15 + vec2(3.7, -2.1));
-              float sDensity = smoothstep(0.32, 0.78, sCloud1 * 0.68 + sCloud2 * 0.32);
+              float sDensity = smoothstep(0.30, 0.78, sCloud1 * 0.68 + sCloud2 * 0.32);
 
-              vec3 cloudDark = vec3(0.09, 0.025, 0.14);
-              vec3 cloudCrimson = vec3(0.76, 0.16, 0.12);
-              vec3 cloudEmber = vec3(1.15, 0.46, 0.14);
-              float underLit = clamp(1.0 - sCloud2 * 1.15 + (1.0 - h) * 0.35, 0.0, 1.0);
+              vec3 cloudDark = vec3(0.065, 0.018, 0.095);
+              vec3 cloudCrimson = vec3(0.82, 0.14, 0.10);
+              vec3 cloudEmber = vec3(1.28, 0.44, 0.11);
+              float underLit = clamp(1.0 - sCloud2 * 1.12 + (1.0 - h) * 0.38, 0.0, 1.0);
               vec3 stormCloudCol = mix(cloudDark, cloudCrimson, sCloud1);
-              stormCloudCol = mix(stormCloudCol, cloudEmber, pow(underLit, 2.2) * 0.65);
+              stormCloudCol = mix(stormCloudCol, cloudEmber, pow(underLit, 2.1) * 0.68);
+              // Backlight cloud rims near the eclipsed blood sun
+              stormCloudCol += vec3(1.25, 0.32, 0.09) * pow(sunDot, 4.0) * (1.0 - sDensity * 0.55) * 0.42;
 
-              // Distant sheet & bolt lightning flashes in the storm clouds
+              // Distant crimson-gold sheet & fork lightning flashes rolling across the storm clouds
               float az = atan(dir.z, dir.x);
-              float flashCell = floor(uTime * 3.4);
+              float flashCell = floor(uTime * 3.1);
               float flashSeed = hash(vec2(flashCell, 19.3));
-              float flashPulse = smoothstep(0.76, 0.98, flashSeed) * (1.0 - fract(uTime * 3.4));
+              float flashPulse = smoothstep(0.74, 0.98, flashSeed) * (1.0 - fract(uTime * 3.1));
               float boltAng = (hash(vec2(flashCell, 7.1)) - 0.5) * 6.28318;
               float angDiff = abs(atan(sin(az - boltAng), cos(az - boltAng)));
               float boltLine = exp(-angDiff * 38.0) * smoothstep(0.02, 0.38, h) * (1.0 - smoothstep(0.45, 0.78, h));
-              float sheetGlow = exp(-angDiff * 3.5) * sDensity * 0.45;
-              stormCloudCol += vec3(1.4, 0.68, 0.95) * flashPulse * (boltLine * 1.6 + sheetGlow);
+              float sheetGlow = exp(-angDiff * 3.5) * sDensity * 0.48;
+              stormCloudCol += vec3(1.55, 0.52, 0.38) * flashPulse * (boltLine * 1.65 + sheetGlow);
 
               float sHorizFade = smoothstep(0.01, 0.14, dir.y);
               stormSky = mix(stormSky, stormCloudCol, sDensity * sHorizFade * 0.92);
             }
 
-            // Atmospheric haze band near horizon & expanding illumination crest
-            float rimHaze = exp(-abs(h - 0.04) * 9.5);
-            stormSky += vec3(0.85, 0.30, 0.10) * rimHaze * 0.42 * stormT;
+            // Below-horizon volcanic mist so cliff overlooks & valleys blend seamlessly
+            if (dir.y < 0.0) {
+              stormSky = mix(stormHoriz * 0.72, vec3(0.24, 0.06, 0.09), clamp(-dir.y * 4.2, 0.0, 1.0));
+            }
+
+            // Atmospheric ember haze band near horizon & bow-charge crimson omen pulse
+            float rimHaze = exp(-abs(h - 0.045) * 9.0);
+            stormSky += vec3(0.92, 0.28, 0.09) * rimHaze * (0.44 + furnaceCharge * 0.22) * stormT;
             if (uIgrisFurnace.w > 0.01) {
               float crestH = clamp(uIgrisFurnace.x * 0.0025, 0.02, 0.85);
               float waveBand = exp(-pow((h - crestH) * 7.5, 2.0)) * uIgrisFurnace.w;
-              stormSky += vec3(1.1, 0.48, 0.16) * waveBand * 0.45;
+              stormSky += vec3(1.15, 0.48, 0.16) * waveBand * 0.48;
             }
 
-            col = mix(col, stormSky, stormT * 0.97);
+            col = mix(col, stormSky, stormT * 0.98);
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -254,7 +270,11 @@ export function WorldAtmosphere({
 
     const shockPulse = sharedAtomicShockUniform.value.y;
     const chargeTension = sharedAtomicShockUniform.value.z;
-    const furnaceInferno = Math.min(1, sharedIgrisFurnaceUniform.value.y);
+    const furnaceCharge = Math.min(1, sharedIgrisFurnaceUniform.value.z);
+    const furnaceInferno = Math.min(
+      1,
+      Math.max(sharedIgrisFurnaceUniform.value.y, furnaceCharge * 0.85)
+    );
     const furnaceFlash = Math.min(1, sharedIgrisFurnaceUniform.value.w);
 
     if (fogRef.current) {

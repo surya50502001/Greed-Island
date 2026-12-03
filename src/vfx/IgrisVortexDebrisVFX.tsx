@@ -15,13 +15,26 @@
  *  - Scalable quality via `reducedEffects` for mobile GPUs.
  */
 
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
+import {
+  MutableRefObject,
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+} from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Vec3 } from '../domain/math/vec3';
 import { getGroundHeight } from '../world/terrain';
+import {
+  IGRIS_ENV_AFTERMATH_HOLD_SEC,
+  IGRIS_ENV_AFTERMATH_TOTAL_SEC,
+  tickTerrainDamage,
+} from '../world/terrainDamage';
 import { attachInkOutline, createSketchedCelMaterial } from '../shaders/cleanSketchedNpr';
 import {
+  sharedIgrisArrowInFlightState,
   sharedIgrisCataclysmUniform,
   sharedIgrisFurnaceUniform,
   sharedIgrisOriginUniform,
@@ -39,6 +52,7 @@ interface VortexSlot {
   active: boolean;
   life: number;
   maxLife: number;
+  beamDuration: number;
   pos: THREE.Vector3;
   charge01: number;
   waveAccum: number;
@@ -94,6 +108,7 @@ interface ElectricalArcState {
 }
 
 export interface IgrisVortexDebrisProps {
+  playerPosRef?: MutableRefObject<THREE.Vector3>;
   getGroundHeightFn?: (x: number, z: number) => number;
   onPulseShockwave?: (pos: Vec3, colorHex: string, maxRadius: number) => void;
   onEmitSpark?: (pos: Vec3, vx: number, vy: number, vz: number, colorHex: string) => void;
@@ -644,8 +659,124 @@ function createMagmaFissureMaterial(scorchTex: THREE.Texture): THREE.ShaderMater
   });
 }
 
+/**
+ * GPU-driven world-space volcanic ashfall & glowing floating cinder storm (`THREE.Points`).
+ * Wraps seamlessly inside a 136m × 38m × 136m volume around the camera/player with zero per-frame CPU loops.
+ */
+function createWorldAshCinderAssets(count: number): {
+  ashGeo: THREE.BufferGeometry;
+  ashMat: THREE.ShaderMaterial;
+} {
+  const seedsPos = new Float32Array(count * 3);
+  const seedsMeta = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    // Deterministic golden-ratio quasi-random distribution
+    const r1 = (i * 0.6180339887) % 1;
+    const r2 = (i * 0.3819660113 + 0.17) % 1;
+    const r3 = (i * 0.7548776662 + 0.43) % 1;
+    seedsPos[i * 3] = (r1 - 0.5) * 136.0;
+    seedsPos[i * 3 + 1] = r2 * 38.0;
+    seedsPos[i * 3 + 2] = (r3 - 0.5) * 136.0;
+
+    const isEmber = i % 3 !== 0 ? 1.0 : 0.0; // 2/3 glowing cinders, 1/3 dark volcanic ash flakes
+    const sizeSeed = 0.65 + ((i * 0.29) % 0.85);
+    const phase = (i * 1.37) % (Math.PI * 2);
+    seedsMeta[i * 3] = isEmber;
+    seedsMeta[i * 3 + 1] = sizeSeed;
+    seedsMeta[i * 3 + 2] = phase;
+  }
+
+  const ashGeo = new THREE.BufferGeometry();
+  ashGeo.setAttribute('position', new THREE.BufferAttribute(seedsPos, 3));
+  ashGeo.setAttribute('aMeta', new THREE.BufferAttribute(seedsMeta, 3));
+
+  const ashMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uCenter: { value: new THREE.Vector3() },
+      uIntensity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec3 aMeta;
+      uniform float uTime;
+      uniform vec3 uCenter;
+      uniform float uIntensity;
+      varying float vIsEmber;
+      varying float vPhase;
+      varying float vAlpha;
+
+      void main() {
+        vIsEmber = aMeta.x;
+        vPhase = aMeta.z;
+        float speed = 0.75 + aMeta.y * 0.55;
+
+        // Embers drift upward on thermal gale; dark ash flakes drift across & gently settle
+        float vy = mix(-1.45, 2.35, vIsEmber) * speed;
+        vec3 windDrift = vec3(
+          uTime * 4.8 * speed + sin(uTime * 1.4 + vPhase) * 2.2,
+          uTime * vy + cos(uTime * 1.1 + vPhase) * 0.9,
+          -uTime * 2.6 * speed + cos(uTime * 1.3 + vPhase * 1.3) * 2.0
+        );
+
+        vec3 span = vec3(136.0, 38.0, 136.0);
+        vec3 halfSpan = vec3(68.0, 6.0, 68.0);
+        vec3 rel = mod(position + windDrift - uCenter + halfSpan, span) - halfSpan;
+        vec3 worldP = uCenter + rel;
+
+        vec4 mvPosition = viewMatrix * vec4(worldP, 1.0);
+        float dist = length(mvPosition.xyz);
+        float edgeFade = 1.0 - smoothstep(46.0, 68.0, max(abs(rel.x), abs(rel.z)));
+        vAlpha = edgeFade * uIntensity;
+
+        float basePtSize = mix(18.0, 13.5, vIsEmber) * aMeta.y;
+        gl_PointSize = clamp(basePtSize * (18.0 / max(dist, 2.5)), 1.5, 16.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying float vIsEmber;
+      varying float vPhase;
+      varying float vAlpha;
+
+      void main() {
+        vec2 d = gl_PointCoord - vec2(0.5);
+        float r = length(d) * 2.0;
+        if (r > 1.0 || vAlpha < 0.01) discard;
+
+        float soft = pow(1.0 - r, 1.8);
+        float flicker = 0.68 + 0.32 * sin(uTime * 7.5 + vPhase * 3.1);
+
+        vec3 ashCol = vec3(0.11, 0.055, 0.065);
+        vec3 cinderOuter = vec3(1.45, 0.32, 0.07);
+        vec3 cinderCore = vec3(2.35, 1.15, 0.32);
+        vec3 emberCol = mix(cinderOuter, cinderCore, clamp((1.0 - r) * 1.2, 0.0, 1.0)) * flicker;
+
+        vec3 col = mix(ashCol, emberCol, vIsEmber);
+        float alpha = soft * vAlpha * mix(0.55, 0.92, vIsEmber);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
+      }
+    `,
+  });
+
+  return { ashGeo, ashMat };
+}
+
 export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVortexDebrisProps>(
-  ({ getGroundHeightFn = getGroundHeight, onPulseShockwave, onEmitSpark, reducedEffects = false }, ref) => {
+  (
+    {
+      playerPosRef,
+      getGroundHeightFn = getGroundHeight,
+      onPulseShockwave,
+      onEmitSpark,
+      reducedEffects = false,
+    },
+    ref
+  ) => {
     const groundFnRef = useRef(getGroundHeightFn);
     groundFnRef.current = getGroundHeightFn;
     const onShockRef = useRef(onPulseShockwave);
@@ -659,7 +790,8 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       Array.from({ length: VORTEX_POOL_SIZE }, () => ({
         active: false,
         life: 0,
-        maxLife: 13.5,
+        maxLife: IGRIS_ENV_AFTERMATH_TOTAL_SEC,
+        beamDuration: 12.5,
         pos: new THREE.Vector3(),
         charge01: 1,
         waveAccum: 0,
@@ -750,6 +882,7 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
     const debrisInstancedRef = useRef<THREE.InstancedMesh | null>(null);
     const floatingInstancedRef = useRef<THREE.InstancedMesh | null>(null);
     const arcInstancedRef = useRef<THREE.InstancedMesh | null>(null);
+    const ashPointsRef = useRef<THREE.Points | null>(null);
 
     const _dummy = useMemo(() => new THREE.Object3D(), []);
 
@@ -777,6 +910,8 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       debrisMat,
       arcGeo,
       arcMat,
+      ashGeo,
+      ashMat,
     } = useMemo(() => {
       const segs = reducedEffects ? 48 : 76;
       const rGeos = [
@@ -917,6 +1052,9 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       const dbMat = createInstancedCelRockMaterial('#94a3b8', '#475569', '#1e293b', 0.34);
       const aGeo = createLightningArcGeometry();
       const aMat = createInstancedArcMaterial();
+      const { ashGeo: wAshGeo, ashMat: wAshMat } = createWorldAshCinderAssets(
+        reducedEffects ? 180 : 420
+      );
 
       return {
         ribbonGeos: rGeos,
@@ -942,6 +1080,8 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         debrisMat: dbMat,
         arcGeo: aGeo,
         arcMat: aMat,
+        ashGeo: wAshGeo,
+        ashMat: wAshMat,
       };
     }, [reducedEffects]);
 
@@ -992,6 +1132,8 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         debrisMat.dispose();
         arcGeo.dispose();
         arcMat.dispose();
+        ashGeo.dispose();
+        ashMat.dispose();
       };
     }, [
       ribbonGeos,
@@ -1017,6 +1159,8 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       debrisMat,
       arcGeo,
       arcMat,
+      ashGeo,
+      ashMat,
     ]);
 
     useImperativeHandle(
@@ -1033,14 +1177,16 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
 
           const slot = slotsRef.current[slotIdx];
           slot.active = true;
-          slot.maxLife = 13.5 + c * 2.5;
+          slot.maxLife = IGRIS_ENV_AFTERMATH_TOTAL_SEC;
+          slot.beamDuration = 11.5 + c * 2.5;
           slot.life = slot.maxLife;
           slot.pos.set(pos.x, blastY, pos.z);
           slot.charge01 = c;
           slot.waveAccum = 0;
           slot.sparkAccum = 0;
 
-          // Seed fractured ground collapse slabs (wider inner & outer buckled rings)
+          // Seed fractured ground collapse slabs right along the carved 3D crater wall & uplifted rim
+          const craterR = 21.0 + c * 13.0;
           const slabPool = slabsRef.current[slotIdx];
           const slabCount = isReduced ? 16 : SLABS_PER_CRATER;
           for (let s = 0; s < SLABS_PER_CRATER; s++) {
@@ -1056,7 +1202,9 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
               (ringIdx / Math.max(1, half)) * Math.PI * 2 +
               (isInner ? 0.14 : 0.29) +
               (Math.random() - 0.5) * 0.16;
-            const rad = isInner ? 5.5 + Math.random() * 4.5 : 11.5 + Math.random() * 7.5;
+            const rad = isInner
+              ? craterR * (0.64 + Math.random() * 0.22)
+              : craterR * (0.98 + Math.random() * 0.26);
             const sx = pos.x + Math.cos(ang) * rad;
             const sz = pos.z + Math.sin(ang) * rad;
             st.active = true;
@@ -1065,11 +1213,11 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
             st.groundY = getY(sx, sz);
             st.angle = ang;
             st.isInner = isInner;
-            st.targetDrop = isInner ? 0.75 + Math.random() * 0.65 : -(0.35 + Math.random() * 0.45);
-            st.targetTilt = isInner ? -(0.42 + Math.random() * 0.28) : 0.26 + Math.random() * 0.24;
-            st.scaleX = (isInner ? 1.25 : 1.75) + Math.random() * 0.65;
-            st.scaleY = 1.0 + Math.random() * 0.65;
-            st.scaleZ = 1.15 + Math.random() * 0.65;
+            st.targetDrop = isInner ? 0.45 + Math.random() * 0.5 : -(0.25 + Math.random() * 0.35);
+            st.targetTilt = isInner ? -(0.38 + Math.random() * 0.24) : 0.28 + Math.random() * 0.24;
+            st.scaleX = (isInner ? 1.55 : 2.1) + Math.random() * 0.75;
+            st.scaleY = 1.15 + Math.random() * 0.75;
+            st.scaleZ = 1.35 + Math.random() * 0.75;
             st.yawOffset = (Math.random() - 0.5) * 0.4;
           }
 
@@ -1130,17 +1278,20 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
       []
     );
 
-    useFrame(({ clock }, delta) => {
+    useFrame(({ clock, camera }, delta) => {
       const dt = Math.min(delta, 0.05);
       const tNow = clock.getElapsedTime();
       const getY = groundFnRef.current;
       const isReduced = reducedRef.current;
 
-      let maxInferno = 0;
+      // Advance real physical crater thermal cooling & 76s (> 1 min) environmental storm state
+      const aftermath = tickTerrainDamage(dt);
+
+      let maxBeamInferno = 0;
       let maxFlash = 0;
       let maxWaveRad = -1;
       let maxProgress = 0;
-      let maxStorm = 0;
+      let maxStorm = aftermath.aftermathEnvIntensity;
       let maxCamPullback = 0;
       let maxImpactShake = 0;
       let slabWriteIdx = 0;
@@ -1187,124 +1338,169 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           continue;
         }
 
-        const p = 1 - slot.life / slot.maxLife;
-        const rise = Math.min(1, p * 8.0);
-        const fadeOut = p < 0.78 ? 1.0 : Math.pow(Math.max(0, 1 - (p - 0.78) / 0.22), 1.4);
+        const elapsed = slot.maxLife - slot.life;
+        const beamActive = elapsed < slot.beamDuration;
+        const bp = beamActive ? elapsed / slot.beamDuration : 1.0;
+        const rise = Math.min(1, bp * 8.0);
+        const beamFade =
+          !beamActive
+            ? 0
+            : bp < 0.72
+              ? 1.0
+              : Math.pow(Math.max(0, 1 - (bp - 0.72) / 0.28), 1.4);
 
-        // Pillar + Ribbons + Sheath + Orbital Rune Rings
+        // Sustained >= 1 minute (76s) environmental cataclysm fade:
+        // holds full strength for 62s, then clears smoothly over 62s -> 76s
+        const envFade =
+          elapsed <= IGRIS_ENV_AFTERMATH_HOLD_SEC
+            ? 1.0
+            : Math.max(
+                0,
+                1 -
+                  THREE.MathUtils.smoothstep(
+                    elapsed,
+                    IGRIS_ENV_AFTERMATH_HOLD_SEC,
+                    IGRIS_ENV_AFTERMATH_TOTAL_SEC
+                  )
+              );
+
+        // Pillar + Ribbons + Sheath + Orbital Rune Rings (erupts for ~12.5s then clears so environment takes center stage!)
         if (grp) {
-          grp.visible = true;
-          grp.position.copy(slot.pos);
-          const radScale = (0.95 + slot.charge01 * 0.35) * (0.4 + rise * 0.6);
-          const heightScale = (0.92 + slot.charge01 * 0.25) * (0.18 + rise * 0.82);
-          grp.scale.set(radScale, heightScale, radScale);
+          if (beamActive && beamFade > 0.005) {
+            grp.visible = true;
+            grp.position.copy(slot.pos);
+            const radScale = (0.95 + slot.charge01 * 0.35) * (0.4 + rise * 0.6);
+            const heightScale = (0.92 + slot.charge01 * 0.25) * (0.18 + rise * 0.82);
+            grp.scale.set(radScale, heightScale, radScale);
 
-          const arms = ribbonMeshRefs.current[i];
-          const armMats = ribbonMaterials[i];
-          for (let a = 0; a < 4; a++) {
-            const am = arms[a];
-            const amt = armMats[a];
-            if (am) am.rotation.y += dt * (2.6 + a * 0.55);
-            if (amt) {
-              amt.uniforms.uTime.value = tNow;
-              amt.uniforms.uProgress.value = p;
-              amt.uniforms.uOpacity.value = Math.min(1, p * 12) * fadeOut;
+            const arms = ribbonMeshRefs.current[i];
+            const armMats = ribbonMaterials[i];
+            for (let a = 0; a < 4; a++) {
+              const am = arms[a];
+              const amt = armMats[a];
+              if (am) am.rotation.y += dt * (2.6 + a * 0.55);
+              if (amt) {
+                amt.uniforms.uTime.value = tNow;
+                amt.uniforms.uProgress.value = bp;
+                amt.uniforms.uOpacity.value = Math.min(1, bp * 12) * beamFade;
+              }
             }
-          }
 
-          const coreMesh = coreMeshRefs.current[i];
-          const coreMat = coreMaterials[i];
-          if (coreMesh) coreMesh.rotation.y -= dt * 5.2;
-          if (coreMat) {
-            coreMat.uniforms.uTime.value = tNow;
-            coreMat.uniforms.uProgress.value = p;
-            coreMat.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
-          }
-
-          const shMesh = sheathMeshRefs.current[i];
-          const shMat = sheathMaterials[i];
-          if (shMesh) shMesh.rotation.y += dt * 3.1;
-          if (shMat) {
-            shMat.uniforms.uTime.value = tNow;
-            shMat.uniforms.uOpacity.value = Math.min(1, p * 12) * fadeOut;
-          }
-
-          const orbRings = orbitalRingRefs.current[i];
-          const orbMats = orbitalRingMaterials[i];
-          const orbHeights = [22, 68, 128];
-          const orbRadii = [18, 28, 38];
-          const orbTilts = [0.18, -0.22, 0.14];
-          for (let r = 0; r < RUNE_RING_COUNT; r++) {
-            const om = orbRings[r];
-            const omt = orbMats[r];
-            if (om) {
-              om.position.set(0, orbHeights[r], 0);
-              om.rotation.set(-Math.PI / 2 + orbTilts[r], 0, tNow * (r % 2 === 0 ? 1.2 : -0.95));
-              om.scale.setScalar(orbRadii[r] * (0.45 + rise * 0.55));
+            const coreMesh = coreMeshRefs.current[i];
+            const coreMat = coreMaterials[i];
+            if (coreMesh) coreMesh.rotation.y -= dt * 5.2;
+            if (coreMat) {
+              coreMat.uniforms.uTime.value = tNow;
+              coreMat.uniforms.uProgress.value = bp;
+              coreMat.uniforms.uOpacity.value = Math.min(1, bp * 14) * beamFade;
             }
-            if (omt) {
-              omt.uniforms.uTime.value = tNow;
-              omt.uniforms.uOpacity.value = Math.min(1, p * 10) * fadeOut * 0.88;
+
+            const shMesh = sheathMeshRefs.current[i];
+            const shMat = sheathMaterials[i];
+            if (shMesh) shMesh.rotation.y += dt * 3.1;
+            if (shMat) {
+              shMat.uniforms.uTime.value = tNow;
+              shMat.uniforms.uOpacity.value = Math.min(1, bp * 12) * beamFade;
             }
+
+            const orbRings = orbitalRingRefs.current[i];
+            const orbMats = orbitalRingMaterials[i];
+            const orbHeights = [22, 68, 128];
+            const orbRadii = [18, 28, 38];
+            const orbTilts = [0.18, -0.22, 0.14];
+            for (let r = 0; r < RUNE_RING_COUNT; r++) {
+              const om = orbRings[r];
+              const omt = orbMats[r];
+              if (om) {
+                om.position.set(0, orbHeights[r], 0);
+                om.rotation.set(-Math.PI / 2 + orbTilts[r], 0, tNow * (r % 2 === 0 ? 1.2 : -0.95));
+                om.scale.setScalar(orbRadii[r] * (0.45 + rise * 0.55));
+              }
+              if (omt) {
+                omt.uniforms.uTime.value = tNow;
+                omt.uniforms.uOpacity.value = Math.min(1, bp * 10) * beamFade * 0.88;
+              }
+            }
+          } else {
+            grp.visible = false;
           }
         }
 
-        // World-Scale Expanding Horizontal Magical Rune Rings spanning across the visible horizon
+        // World-Scale Expanding Horizontal Magical Rune Rings during eruption phase
         if (wRing1) {
-          wRing1.visible = true;
-          wRing1.position.set(slot.pos.x, slot.pos.y + 1.1, slot.pos.z);
-          const expand1 = 36 + Math.pow(Math.min(1, p * 1.4), 0.68) * (310 + slot.charge01 * 90);
-          wRing1.scale.setScalar(expand1);
-          wRing1.rotation.z = tNow * 0.24;
-          worldRingMaterials1[i].uniforms.uTime.value = tNow;
-          worldRingMaterials1[i].uniforms.uOpacity.value = Math.min(1, p * 10) * fadeOut * 0.88;
+          if (beamActive && beamFade > 0.005) {
+            wRing1.visible = true;
+            wRing1.position.set(slot.pos.x, slot.pos.y + 4.8, slot.pos.z);
+            const expand1 = 36 + Math.pow(Math.min(1, bp * 1.4), 0.68) * (310 + slot.charge01 * 90);
+            wRing1.scale.setScalar(expand1);
+            wRing1.rotation.z = tNow * 0.24;
+            worldRingMaterials1[i].uniforms.uTime.value = tNow;
+            worldRingMaterials1[i].uniforms.uOpacity.value = Math.min(1, bp * 10) * beamFade * 0.88;
+          } else {
+            wRing1.visible = false;
+          }
         }
         if (wRing2) {
-          wRing2.visible = true;
-          wRing2.position.set(slot.pos.x, slot.pos.y + 3.2, slot.pos.z);
-          const expand2 = 22 + Math.pow(Math.min(1, p * 1.7), 0.72) * (190 + slot.charge01 * 60);
-          wRing2.scale.setScalar(expand2);
-          wRing2.rotation.z = -tNow * 0.38;
-          worldRingMaterials2[i].uniforms.uTime.value = tNow;
-          worldRingMaterials2[i].uniforms.uOpacity.value = Math.min(1, p * 12) * fadeOut * 0.82;
+          if (beamActive && beamFade > 0.005) {
+            wRing2.visible = true;
+            wRing2.position.set(slot.pos.x, slot.pos.y + 6.8, slot.pos.z);
+            const expand2 = 22 + Math.pow(Math.min(1, bp * 1.7), 0.72) * (190 + slot.charge01 * 60);
+            wRing2.scale.setScalar(expand2);
+            wRing2.rotation.z = -tNow * 0.38;
+            worldRingMaterials2[i].uniforms.uTime.value = tNow;
+            worldRingMaterials2[i].uniforms.uOpacity.value = Math.min(1, bp * 12) * beamFade * 0.82;
+          } else {
+            wRing2.visible = false;
+          }
         }
 
         // High-Altitude Atmospheric Shockwave Ring visible against storm clouds
         if (skyShock) {
-          const skyWaveT = Math.min(1, p * 1.5);
-          skyShock.visible = skyWaveT < 0.98;
-          skyShock.position.set(slot.pos.x, slot.pos.y + 72, slot.pos.z);
-          skyShock.scale.setScalar(42 + Math.pow(skyWaveT, 0.68) * 360);
-          skyShock.rotation.z = tNow * 0.18;
-          skyShockMaterials[i].uniforms.uTime.value = tNow;
-          skyShockMaterials[i].uniforms.uOpacity.value =
-            Math.sin(Math.min(1, skyWaveT) * Math.PI) * 0.78 * fadeOut;
+          const skyWaveT = Math.min(1, bp * 1.5);
+          if (beamActive && skyWaveT < 0.98) {
+            skyShock.visible = true;
+            skyShock.position.set(slot.pos.x, slot.pos.y + 78, slot.pos.z);
+            skyShock.scale.setScalar(42 + Math.pow(skyWaveT, 0.68) * 360);
+            skyShock.rotation.z = tNow * 0.18;
+            skyShockMaterials[i].uniforms.uTime.value = tNow;
+            skyShockMaterials[i].uniforms.uOpacity.value =
+              Math.sin(Math.min(1, skyWaveT) * Math.PI) * 0.78 * beamFade;
+          } else {
+            skyShock.visible = false;
+          }
         }
 
-        // Massive High-Altitude Storm Vortex Crown (framed visibly in upper sky)
+        // Massive High-Altitude Storm Vortex Crown — lingers in the crimson sky for the full 76s (> 1 min) aftermath!
         if (skyVortex) {
-          skyVortex.visible = true;
-          skyVortex.position.set(slot.pos.x, slot.pos.y + 125, slot.pos.z);
-          const crownScale = (220 + slot.charge01 * 75) * (0.45 + Math.min(1, p * 4.5) * 0.55);
+          skyVortex.visible = envFade > 0.01;
+          skyVortex.position.set(slot.pos.x, slot.pos.y + 132, slot.pos.z);
+          const crownScale =
+            (235 + slot.charge01 * 85) * (0.45 + Math.min(1, elapsed * 0.35) * 0.55);
           skyVortex.scale.setScalar(crownScale);
           skyVortexMaterials[i].uniforms.uTime.value = tNow;
-          skyVortexMaterials[i].uniforms.uOpacity.value = Math.min(1, p * 5.0) * fadeOut;
+          const crownStrength = beamActive ? 0.95 : 0.76;
+          skyVortexMaterials[i].uniforms.uOpacity.value =
+            Math.min(1, elapsed * 1.6) * crownStrength * envFade;
         }
 
-        // Expanded Sunken Magma Fissure Floor Disc (~48m radius)
+        // Sunken Caldera Molten Lava Pool seated at the bottom of the carved 3D crater (persists full 76s!)
         if (fissureMesh) {
-          fissureMesh.visible = true;
-          fissureMesh.position.set(slot.pos.x, slot.pos.y + 0.08, slot.pos.z);
-          const fissureRad = (34.0 + slot.charge01 * 14.0) * (0.35 + Math.min(1, p * 8) * 0.65);
-          fissureMesh.scale.setScalar(fissureRad);
+          fissureMesh.visible = envFade > 0.01;
+          fissureMesh.position.set(slot.pos.x, slot.pos.y + 0.12, slot.pos.z);
+          const poolRad =
+            (9.5 + slot.charge01 * 5.5) * (0.45 + Math.min(1, elapsed * 3.0) * 0.55);
+          fissureMesh.scale.setScalar(poolRad);
           const fm = fissureMaterials[i];
           fm.uniforms.uTime.value = tNow;
-          fm.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
+          fm.uniforms.uOpacity.value = Math.min(1, elapsed * 4.5) * envFade;
         }
 
-        // Collapsed crater slabs
-        const collapseT = Math.min(1, p * 16.0);
-        const slabSettleScale = p < 0.84 ? 1.0 : Math.max(0.001, 1 - (p - 0.84) / 0.16);
+        // Fractured crater rim slabs (remain buckled around the 3D crater for >= 66s)
+        const collapseT = Math.min(1, elapsed * 4.5);
+        const slabSettleScale =
+          elapsed < 66.0
+            ? 1.0
+            : Math.max(0.001, 1 - (elapsed - 66.0) / (IGRIS_ENV_AFTERMATH_TOTAL_SEC - 66.0));
         for (const st of slabsRef.current[i]) {
           if (!st.active || !slabMesh) continue;
           _dummy.position.set(
@@ -1323,8 +1519,11 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           slabMesh.setMatrixAt(slabWriteIdx++, _dummy.matrix);
         }
 
-        // Ballistic physics rock debris
-        const debrisShrink = p < 0.85 ? 1.0 : Math.max(0.001, 1 - (p - 0.85) / 0.15);
+        // Ballistic physics rock debris (bounces on real carved crater & remains scattered for >= 68s)
+        const debrisShrink =
+          elapsed < 68.0
+            ? 1.0
+            : Math.max(0.001, 1 - (elapsed - 68.0) / (IGRIS_ENV_AFTERMATH_TOTAL_SEC - 68.0));
         for (const ch of debrisRef.current[i]) {
           if (!ch.active || !debrisMesh) continue;
           if (!ch.settled) {
@@ -1357,18 +1556,19 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           debrisMesh.setMatrixAt(debrisWriteIdx++, _dummy.matrix);
         }
 
-        // Levitating / orbiting rocks suspended around the epicentre
-        const floatEase = Math.min(1, p * 6.5) * fadeOut;
+        // Levitating / orbiting rocks suspended in thermal updraft above the crater
+        const floatEase = Math.min(1, elapsed * 1.8) * envFade;
+        const orbitMult = beamActive ? 1.0 : 0.42;
         for (const fr of floatingRocksRef.current[i]) {
           if (!fr.active || !floatMesh) continue;
-          fr.angle += fr.orbitSpeed * dt;
-          fr.rot.x += fr.spin.x * dt;
-          fr.rot.y += fr.spin.y * dt;
-          fr.rot.z += fr.spin.z * dt;
-          const bob = Math.sin(tNow * 1.9 + fr.bobPhase) * fr.bobAmp;
+          fr.angle += fr.orbitSpeed * orbitMult * dt;
+          fr.rot.x += fr.spin.x * orbitMult * dt;
+          fr.rot.y += fr.spin.y * orbitMult * dt;
+          fr.rot.z += fr.spin.z * orbitMult * dt;
+          const bob = Math.sin(tNow * 1.6 + fr.bobPhase) * fr.bobAmp;
           const fx = slot.pos.x + Math.cos(fr.angle) * fr.radius;
           const fz = slot.pos.z + Math.sin(fr.angle) * fr.radius;
-          const fy = slot.pos.y + fr.baseHeight * (0.25 + floatEase * 0.75) + bob;
+          const fy = slot.pos.y + 4.5 + fr.baseHeight * (0.25 + floatEase * 0.75) + bob;
 
           _dummy.position.set(fx, fy, fz);
           _dummy.rotation.copy(fr.rot);
@@ -1377,8 +1577,8 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           floatMesh.setMatrixAt(floatWriteIdx++, _dummy.matrix);
         }
 
-        // Electrical lightning arcs crackling around the pillar
-        if (arcMesh) {
+        // Electrical lightning arcs crackling around the pillar during active eruption
+        if (arcMesh && beamActive && beamFade > 0.02) {
           const arcCount = isReduced ? 8 : ARCS_PER_BLAST;
           for (let k = 0; k < arcCount; k++) {
             const st = arcStates[k];
@@ -1392,7 +1592,7 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
             _dummy.rotation.set(st.tilt, a, st.tilt * 0.6);
             _dummy.scale.set(
               1.0 + 0.35 * flicker,
-              st.scaleY * fadeOut,
+              st.scaleY * beamFade,
               1.0 + 0.35 * flicker
             );
             _dummy.updateMatrix();
@@ -1401,53 +1601,61 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         }
 
         // Shared environment & atmospheric cataclysm uniforms
-        const infernoVal = Math.min(1, p * 7.0) * fadeOut;
-        if (infernoVal > maxInferno) {
-          maxInferno = infernoVal;
-          maxWaveRad = p * 650;
+        if (envFade > 0.001) {
           sharedIgrisOriginUniform.value.copy(slot.pos);
         }
-        const flashVal = p < 0.07 ? Math.sin((p / 0.07) * Math.PI) : 0;
-        if (flashVal > maxFlash) maxFlash = flashVal;
+        if (beamActive) {
+          const beamInf = Math.min(1, bp * 7.0) * beamFade;
+          if (beamInf > maxBeamInferno) {
+            maxBeamInferno = beamInf;
+            maxWaveRad = bp * 680;
+          }
+          const flashVal = bp < 0.09 ? Math.sin((bp / 0.09) * Math.PI) : 0;
+          if (flashVal > maxFlash) maxFlash = flashVal;
+          if (bp > maxProgress) maxProgress = bp;
 
-        if (p > maxProgress) maxProgress = p;
-        const stormVal = Math.min(1, p * 3.8) * fadeOut;
-        if (stormVal > maxStorm) maxStorm = stormVal;
+          // Cinematic pullback curve during initial eruption only (returns normal camera freedom for the 60s+ aftermath)
+          const camCurve =
+            bp < 0.14
+              ? THREE.MathUtils.smoothstep(bp, 0.0, 0.14)
+              : bp < 0.52
+                ? 1.0
+                : 1.0 - THREE.MathUtils.smoothstep(bp, 0.52, 0.82);
+          if (camCurve > maxCamPullback) maxCamPullback = camCurve;
 
-        // Cinematic pullback curve: ramps in quickly on impact, holds during eruption, settles cleanly
-        const camCurve =
-          p < 0.14
-            ? THREE.MathUtils.smoothstep(p, 0.0, 0.14)
-            : p < 0.56
-              ? 1.0
-              : 1.0 - THREE.MathUtils.smoothstep(p, 0.56, 0.84);
-        if (camCurve > maxCamPullback) maxCamPullback = camCurve;
+          const impactShake = bp < 0.13 ? Math.sin((bp / 0.13) * Math.PI) : 0;
+          if (impactShake > maxImpactShake) maxImpactShake = impactShake;
 
-        const impactShake = p < 0.12 ? Math.sin((p / 0.12) * Math.PI) : 0;
-        if (impactShake > maxImpactShake) maxImpactShake = impactShake;
-
-        // World-scale shockwave pulses
-        slot.waveAccum += dt;
-        if (slot.waveAccum >= 0.85 && p < 0.72) {
-          slot.waveAccum -= 0.85;
-          onShockRef.current?.(slot.pos, p < 0.3 ? '#fef08a' : '#ef4444', 58.0);
+          slot.waveAccum += dt;
+          if (slot.waveAccum >= 0.85 && bp < 0.72) {
+            slot.waveAccum -= 0.85;
+            onShockRef.current?.(slot.pos, bp < 0.3 ? '#fef08a' : '#ef4444', 58.0);
+          }
         }
 
+        // Smoldering crater embers continue rising from the carved caldera throughout the 1m+ aftermath
         slot.sparkAccum += dt;
-        const sparkRate = isReduced ? 0.065 : 0.032;
-        if (slot.sparkAccum >= sparkRate) {
+        const sparkRate = beamActive
+          ? isReduced
+            ? 0.065
+            : 0.032
+          : isReduced
+            ? 0.24
+            : 0.13;
+        if (slot.sparkAccum >= sparkRate && envFade > 0.08) {
           slot.sparkAccum -= sparkRate;
           const ang = Math.random() * Math.PI * 2;
-          const rr = 2.0 + Math.random() * 14.0;
+          const craterR = 21.0 + slot.charge01 * 13.0;
+          const rr = Math.random() * (beamActive ? 16.0 : craterR * 1.15);
           onSparkRef.current?.(
             {
               x: slot.pos.x + Math.cos(ang) * rr,
-              y: slot.pos.y + 0.8 + Math.random() * 24.0,
+              y: slot.pos.y + 0.6 + Math.random() * (beamActive ? 24.0 : 5.5),
               z: slot.pos.z + Math.sin(ang) * rr,
             },
-            Math.cos(ang) * 5.5,
-            14.0 + Math.random() * 18.0,
-            Math.sin(ang) * 5.5,
+            Math.cos(ang) * (beamActive ? 5.5 : 2.2) + 2.4,
+            (beamActive ? 14.0 : 4.5) + Math.random() * (beamActive ? 18.0 : 6.5),
+            Math.sin(ang) * (beamActive ? 5.5 : 2.2) - 1.2,
             Math.random() > 0.35 ? '#fb923c' : '#fef08a'
           );
         }
@@ -1470,38 +1678,57 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         if (arcWriteIdx > 0) arcMesh.instanceMatrix.needsUpdate = true;
       }
 
-      if (maxInferno > 0.001) {
-        sharedIgrisFurnaceUniform.value.x = maxWaveRad;
-        sharedIgrisFurnaceUniform.value.y = maxInferno;
-        sharedIgrisFurnaceUniform.value.w = maxFlash;
-        sharedIgrisCataclysmUniform.value.set(
-          maxProgress,
-          maxStorm,
-          maxCamPullback,
-          maxImpactShake
-        );
-      } else {
-        sharedIgrisFurnaceUniform.value.x = -1;
-        sharedIgrisFurnaceUniform.value.y = THREE.MathUtils.lerp(
-          sharedIgrisFurnaceUniform.value.y,
-          0,
-          Math.min(1, dt * 4.0)
-        );
-        sharedIgrisFurnaceUniform.value.w = THREE.MathUtils.lerp(
-          sharedIgrisFurnaceUniform.value.w,
-          0,
-          Math.min(1, dt * 8.0)
-        );
-        sharedIgrisCataclysmUniform.value.lerp(
-          _dummy.position.set(0, 0, 0) as unknown as THREE.Vector4,
-          0
-        );
-        sharedIgrisCataclysmUniform.value.set(
-          0,
-          THREE.MathUtils.lerp(sharedIgrisCataclysmUniform.value.y, 0, Math.min(1, dt * 3.5)),
-          THREE.MathUtils.lerp(sharedIgrisCataclysmUniform.value.z, 0, Math.min(1, dt * 5.0)),
-          0
-        );
+      // Unified Igris Environment & Sky Driver:
+      //  - Ramps in immediately when drawing/charging the bow ("when using it")
+      //  - Holds seamless crimson storm while arrow streaks across the world
+      //  - Sustains full volcanic world transformation for 76 seconds (> 1 full minute) after impact!
+      const chargeEnv = Math.min(1, sharedIgrisFurnaceUniform.value.z) * 0.92;
+      const flightEnv = sharedIgrisArrowInFlightState.active
+        ? Math.max(0.92, sharedIgrisArrowInFlightState.charge01)
+        : 0;
+      const targetEnv = Math.min(
+        1,
+        Math.max(aftermath.aftermathEnvIntensity, maxBeamInferno, chargeEnv, flightEnv)
+      );
+      const curEnv = sharedIgrisFurnaceUniform.value.y;
+      const envRate = targetEnv > curEnv ? 4.2 : 1.5;
+      const nextEnv = THREE.MathUtils.lerp(curEnv, targetEnv, 1 - Math.exp(-envRate * dt));
+
+      sharedIgrisFurnaceUniform.value.x = maxBeamInferno > 0.001 ? maxWaveRad : -1;
+      sharedIgrisFurnaceUniform.value.y = nextEnv < 0.001 && targetEnv === 0 ? 0 : nextEnv;
+      sharedIgrisFurnaceUniform.value.w =
+        maxFlash > 0.001
+          ? maxFlash
+          : THREE.MathUtils.lerp(sharedIgrisFurnaceUniform.value.w, 0, Math.min(1, dt * 8.0));
+
+      sharedIgrisCataclysmUniform.value.set(
+        maxBeamInferno > 0.001 ? maxProgress : 0,
+        Math.max(maxStorm, nextEnv),
+        maxCamPullback > 0.001
+          ? maxCamPullback
+          : THREE.MathUtils.lerp(sharedIgrisCataclysmUniform.value.z, 0, Math.min(1, dt * 5.0)),
+        maxImpactShake
+      );
+
+      // Update world-wide volcanic cinder & ashfall storm around player/camera
+      const ashPts = ashPointsRef.current;
+      if (ashPts) {
+        if (nextEnv > 0.015) {
+          ashPts.visible = true;
+          ashMat.uniforms.uTime.value = tNow;
+          if (playerPosRef?.current) {
+            ashMat.uniforms.uCenter.value.set(
+              playerPosRef.current.x,
+              playerPosRef.current.y + 4.0,
+              playerPosRef.current.z
+            );
+          } else {
+            ashMat.uniforms.uCenter.value.copy(camera.position);
+          }
+          ashMat.uniforms.uIntensity.value = Math.min(1, nextEnv * 1.05);
+        } else {
+          ashPts.visible = false;
+        }
       }
     });
 
@@ -1647,6 +1874,15 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
           ref={arcInstancedRef}
           args={[arcGeo, arcMat, VORTEX_POOL_SIZE * ARCS_PER_BLAST]}
           count={0}
+          frustumCulled={false}
+        />
+
+        {/* World-Space Volcanic Ashfall & Glowing Floating Cinder Storm (lasts >= 1 min across environment) */}
+        <points
+          ref={ashPointsRef}
+          geometry={ashGeo}
+          material={ashMat}
+          visible={false}
           frustumCulled={false}
         />
       </group>

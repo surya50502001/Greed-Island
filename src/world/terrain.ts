@@ -1,4 +1,5 @@
 import { BiomeId, ISLAND_RADIUS, LANDMARKS, WATER_LEVEL } from '../domain/world/island';
+import { getTerrainDamageDisplacement } from './terrainDamage';
 
 export function seededRandom(seed: number): () => number {
   let s = seed % 2147483647;
@@ -286,7 +287,7 @@ export function getTerrainHeight(x: number, z: number): number {
   }
 
   const baseCoast = -5.2;
-  return baseCoast + (h - baseCoast) * islandMask;
+  return baseCoast + (h - baseCoast) * islandMask + getTerrainDamageDisplacement(x, z) * islandMask;
 }
 
 /**

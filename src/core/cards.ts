@@ -533,7 +533,7 @@ export const HEROIC_TRUMP_CARDS: MasterCardDefinition[] = [
     rarity: 'Mythic',
     typeLabel: 'Heroic Trump · Flame Arrow',
     description:
-      'Conjures the Crimson Warbow and charges a Sukuna-style thermobaric Flame Arrow. Hold to overcharge, then release to unleash a towering crimson furnace pillar.',
+      'Conjures the Crimson Warbow, eclipsing the sky in a blood-crimson volcanic storm as you draw. Release to carve a real molten crater into the terrain and scorch the environment for over a minute.',
     accentColor: '#ef4444',
     glowColor: '#fbbf24',
     basePower: 240,

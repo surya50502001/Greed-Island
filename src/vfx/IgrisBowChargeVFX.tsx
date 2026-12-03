@@ -448,7 +448,12 @@ export function IgrisBowChargeVFX({
 
     const t = clock.getElapsedTime();
     const charge = THREE.MathUtils.clamp(charge01Ref.current, 0, 1);
-    sharedIgrisFurnaceUniform.value.z = isCharging ? charge : 0;
+    // Immediately engage Open Furnace sky & lighting tension as soon as player starts drawing the bow
+    sharedIgrisFurnaceUniform.value.z = isCharging
+      ? Math.min(1, 0.38 + charge * 0.62)
+      : isReleasing
+        ? 0.92
+        : 0;
 
     // 1. Exact world-space camera aim vector
     const yaw = camYawRef ? camYawRef.current : playerYawRef.current + Math.PI;

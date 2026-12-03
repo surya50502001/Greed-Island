@@ -23,7 +23,10 @@ import {
   sharedAtomicDistortCenterUniform,
   sharedAtomicOriginUniform,
   sharedAtomicShockUniform,
+  sharedIgrisArrowInFlightState,
+  sharedIgrisOriginUniform,
 } from '../vfx/atomicEnvState';
+import { carveIgrisTerrainCrater } from '../world/terrainDamage';
 import { buildSculptedGreatarrowGroup } from '../vfx/IgrisBowChargeVFX';
 import {
   IgrisVortexDebrisHandle,
@@ -2595,13 +2598,15 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           for (const slot of igrisArrowsRef.current) {
             if (slot.active) continue;
             slot.active = true;
-            slot.maxLife = 2.4;
+            slot.maxLife = 3.8;
             slot.life = slot.maxLife;
             slot.pos.set(startX, startY, startZ);
             slot.vel.set(dx * speed, dy * speed, dz * speed);
             slot.power = finalPower;
             slot.charge01 = c;
             slot.trailAccum = 0;
+            sharedIgrisArrowInFlightState.active = true;
+            sharedIgrisArrowInFlightState.charge01 = Math.max(0.65, c);
             break;
           }
         },
@@ -3298,6 +3303,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
       // Update pooled Igris Wrath Flame Arrows
       const fwdZAxis = tempUp.current.set(0, 0, 1);
+      let anyIgrisArrowActive = false;
+      let maxFlyingCharge = 0;
       for (let i = 0; i < IGRIS_ARROW_POOL_SIZE; i++) {
         const slot = igrisArrowsRef.current[i];
         const grp = igrisArrowGroupRefs.current[i];
@@ -3308,7 +3315,12 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         }
 
         slot.life -= dt;
+        // Subtle ballistic gravity curve so long-range arrows slam into distant valleys & mountains
+        slot.vel.y -= 3.8 * dt;
         slot.pos.addScaledVector(slot.vel, dt);
+        anyIgrisArrowActive = true;
+        if (slot.charge01 > maxFlyingCharge) maxFlyingCharge = slot.charge01;
+        sharedIgrisOriginUniform.value.copy(slot.pos);
         slot.trailAccum += dt;
         if (slot.trailAccum >= 0.012) {
           slot.trailAccum = 0;
@@ -3356,8 +3368,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           slot.active = false;
           grp.visible = false;
           triggerMangaImpactFrame(75, 0.065);
+          // Carve real physical 3D blast crater & scorched wasteland into world terrain heightmap!
+          carveIgrisTerrainCrater(slot.pos.x, slot.pos.z, slot.charge01);
           const blastY = resolveGroundY(slot.pos.x, slot.pos.z) + 0.08;
-          const blastRadius = 15.0 + slot.charge01 * 11.0;
+          const blastRadius = 18.0 + slot.charge01 * 14.0;
           playIgrisFurnaceExplosionSound(Math.max(0.65, slot.charge01));
           emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#ef4444', blastRadius * 1.45);
           emitShockwave({ x: slot.pos.x, y: blastY, z: slot.pos.z }, '#fb923c', blastRadius * 1.05);
@@ -3415,6 +3429,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         const trailMesh = igrisArrowTrailMeshRefs.current[i];
         if (trailMesh) trailMesh.rotation.z += dt * 11.0;
       }
+      sharedIgrisArrowInFlightState.active = anyIgrisArrowActive;
+      sharedIgrisArrowInFlightState.charge01 = anyIgrisArrowActive ? Math.max(0.65, maxFlyingCharge) : 0;
       tempUp.current.set(0, 1, 0);
 
       // Update pooled Zone effects (Gravity Snare, Veil Sanctuary, Mirage Decoy)
@@ -4423,6 +4439,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         {/* Modular Luminous 4-Ribbon Magma Vortex + Collapsed Crater Slabs + Ballistic Physics Debris */}
         <IgrisVortexDebrisVFX
           ref={igrisVortexRef}
+          playerPosRef={playerPosRef}
           getGroundHeightFn={getGroundHeightFn}
           onPulseShockwave={emitShockwave}
           onEmitSpark={(p, vx, vy, vz, color) => emitSlashSpark(p, vx, vy, vz, color, 1)}

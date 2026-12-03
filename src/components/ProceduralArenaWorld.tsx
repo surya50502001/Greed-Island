@@ -14,9 +14,12 @@ import { sharedWindUniform } from './InstancedGLB';
 import {
   sharedAtomicOriginUniform,
   sharedAtomicShockUniform,
+  sharedIgrisCraterGeomUniform,
+  sharedIgrisCraterStateUniform,
   sharedIgrisFurnaceUniform,
   sharedIgrisOriginUniform,
 } from '../vfx/atomicEnvState';
+import { getTerrainDamageRevision } from '../world/terrainDamage';
 import { createCrispMagicSealTexture } from '../vfx/proceduralVfxTextures';
 
 interface ProceduralArenaWorldProps {
@@ -179,6 +182,7 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
   const fireflyRef = useRef<THREE.InstancedMesh>(null);
   const crystalRefs = useRef<Array<THREE.Group | null>>([]);
   const isleRefs = useRef<Array<THREE.Group | null>>([]);
+  const arenaDmgRevRef = useRef(-1);
 
   const fireflySeeds = useMemo(() => {
     const seeds: Array<{ angle: number; radius: number; yBase: number; speed: number; phase: number; size: number }> = [];
@@ -269,6 +273,8 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
       shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
       shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
       shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
+      shader.uniforms.uIgrisCraterGeom = sharedIgrisCraterGeomUniform;
+      shader.uniforms.uIgrisCraterState = sharedIgrisCraterStateUniform;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vWorldPos;`)
         .replace(
@@ -283,7 +289,9 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
           uniform vec3 uAtomicOrigin;
           uniform vec4 uAtomicShock;
           uniform vec3 uIgrisOrigin;
-          uniform vec4 uIgrisFurnace;`
+          uniform vec4 uIgrisFurnace;
+          uniform vec4 uIgrisCraterGeom[4];
+          uniform vec4 uIgrisCraterState[4];`
         )
         .replace(
           '#include <color_fragment>',
@@ -296,6 +304,19 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
           if (uAtomicShock.x >= 0.0 && uAtomicShock.y > 0.005) {
             float waveBand = exp(-pow((dRing - uAtomicShock.x) / 3.8, 2.0)) * uAtomicShock.y;
             diffuseColor.rgb += vec3(0.55, 0.32, 1.1) * waveBand * 1.3;
+          }
+          for (int ci = 0; ci < 4; ci++) {
+            vec4 cg = uIgrisCraterGeom[ci];
+            if (cg.z > 0.1) {
+              vec4 cs = uIgrisCraterState[ci];
+              float dC = length(vWorldPos.xz - cg.xy);
+              if (dC < cg.w) {
+                float scorchM = (1.0 - smoothstep(cg.z * 0.9, cg.w, dC)) * cs.x;
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.04, 0.03, 0.032), clamp(scorchM * 0.92, 0.0, 0.95));
+                float coreM = (1.0 - smoothstep(0.0, cg.z * 0.65, dC)) * cs.y;
+                diffuseColor.rgb += vec3(1.55, 0.36, 0.06) * coreM * 0.85;
+              }
+            }
           }
           if (uIgrisFurnace.y > 0.005) {
             float dIgris = length(vWorldPos.xz - uIgrisOrigin.xz);
@@ -696,6 +717,16 @@ export function ProceduralArenaWorld({ reducedEffects = false }: ProceduralArena
   ]);
 
   useFrame(({ clock }) => {
+    const curDmgRev = getTerrainDamageRevision();
+    if (curDmgRev !== arenaDmgRevRef.current) {
+      arenaDmgRevRef.current = curDmgRev;
+      const pos = terrainGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        pos.setY(i, getArenaGroundHeight(pos.getX(i), pos.getZ(i)));
+      }
+      pos.needsUpdate = true;
+      terrainGeo.computeVertexNormals();
+    }
     const t = clock.getElapsedTime();
     for (let i = 0; i < layout.crystals.length; i++) {
       const grp = crystalRefs.current[i];

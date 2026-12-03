@@ -1,4 +1,8 @@
 import { Vec3 } from '../domain/math/vec3';
+import {
+  getTerrainDamageDisplacement,
+  sampleTerrainBlastFlora,
+} from './terrainDamage';
 
 /**
  * Vast 1,000 km × 1,000 km procedural open-world continent (1,000,000 m across, ±500 km).
@@ -307,7 +311,11 @@ export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample
     h = afterBank * (1 - channelT * carveStrength) + channelTargetY * (channelT * carveStrength);
   }
 
-  // 5. Biome metrics for shading & procedural flora streaming
+  // 5. Real physical blast craters carved by Igris Wrath
+  const craterDy = getTerrainDamageDisplacement(x, z);
+  h += craterDy;
+
+  // 6. Biome metrics for shading & procedural flora streaming
   const alpineFactor = smoothstep(82, 195, h);
   const nearWaterMask = 1 - smoothstep(riverWidth * 0.85, riverWidth + 11, riverDist);
   const meadowClearing =
@@ -357,6 +365,8 @@ export function getPhotorealTerrainNormal(x: number, z: number, out?: Vec3): Vec
 
 /** Animated river water surface elevation for Archimedes buoyancy swimming. */
 export function getPhotorealWaterSurfaceY(x: number, z: number, timeSec = 0): number {
+  const { dist, halfWidth } = getPhotorealRiverInfo(x, z);
+  if (dist > halfWidth * 1.42) return -999;
   const wave =
     Math.sin(x * 0.14 + timeSec * 1.45) * 0.06 +
     Math.cos(z * 0.11 - timeSec * 1.2) * 0.05;
@@ -475,6 +485,10 @@ export interface ProceduralTreePlacement {
   yaw: number;
   isPine: boolean;
   tint: [number, number, number];
+  leanAngle?: number;
+  pushDirX?: number;
+  pushDirZ?: number;
+  scorchFactor?: number;
 }
 
 const DECIDUOUS_PALETTE: ReadonlyArray<[number, number, number]> = [
@@ -507,14 +521,17 @@ export function sampleCellTree(
   const x = (cx + 0.12 + r0 * 0.76) * cellSize;
   const z = (cz + 0.12 + r1 * 0.76) * cellSize;
 
+  const blast = sampleTerrainBlastFlora(x, z, false);
+  if (blast.obliterated) return null;
+
   const biome = samplePhotorealBiome(x, z);
   if (biome.forestDensity < 0.18) return null;
   if (r2 > biome.forestDensity * 0.96) return null;
 
-  // Skip steep vertical cliffs and river water channel
+  // Skip steep vertical cliffs and river water channel (allow blast-tilted rim trees)
   const n = getPhotorealTerrainNormal(x, z);
-  if (n.y < 0.72) return null;
-  if (biome.height < PHOTOREAL_WATER_LEVEL + 1.35) return null;
+  if (n.y < (blast.scorchFactor > 0.15 ? 0.52 : 0.72)) return null;
+  if (biome.height < PHOTOREAL_WATER_LEVEL + 1.35 && blast.scorchFactor < 0.1) return null;
 
   // Keep stone arch pier bases clear of overlapping trees
   const pillars = getArchBasePillars();
@@ -525,8 +542,17 @@ export function sampleCellTree(
 
   const isPine = biome.height > 28 || r3 > 0.62;
   const palette = isPine ? PINE_PALETTE : DECIDUOUS_PALETTE;
-  const tint = palette[Math.floor(hash2D(cx + 71, cz - 83) * palette.length) % palette.length];
-  const scale = isPine ? 0.88 + r3 * 0.68 : 0.85 + r3 * 0.65;
+  const baseTint = palette[Math.floor(hash2D(cx + 71, cz - 83) * palette.length) % palette.length];
+  const sf = blast.scorchFactor;
+  const tint: [number, number, number] =
+    sf > 0.02
+      ? [
+          baseTint[0] * (1 - sf * 0.78) + 0.14 * sf,
+          baseTint[1] * (1 - sf * 0.88) + 0.06 * sf,
+          baseTint[2] * (1 - sf * 0.86) + 0.05 * sf,
+        ]
+      : baseTint;
+  const scale = (isPine ? 0.88 + r3 * 0.68 : 0.85 + r3 * 0.65) * (1 - sf * 0.22);
 
   return {
     x,
@@ -536,5 +562,9 @@ export function sampleCellTree(
     yaw: r0 * Math.PI * 2,
     isPine,
     tint,
+    leanAngle: blast.leanAngle,
+    pushDirX: blast.pushDirX,
+    pushDirZ: blast.pushDirZ,
+    scorchFactor: sf,
   };
 }

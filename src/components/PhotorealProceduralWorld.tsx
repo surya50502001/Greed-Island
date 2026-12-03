@@ -33,11 +33,17 @@ import {
   sampleCellTree,
   samplePhotorealBiome,
 } from '../world/photorealWorld';
+import {
+  getTerrainDamageRevision,
+  sampleTerrainBlastFlora,
+} from '../world/terrainDamage';
 import { createProceduralPbrTexturePack } from '../world/proceduralPbrTextures';
 import { sharedSunDirUniform, sharedWindUniform } from './InstancedGLB';
 import {
   sharedAtomicOriginUniform,
   sharedAtomicShockUniform,
+  sharedIgrisCraterGeomUniform,
+  sharedIgrisCraterStateUniform,
   sharedIgrisFurnaceUniform,
   sharedIgrisOriginUniform,
 } from '../vfx/atomicEnvState';
@@ -50,6 +56,10 @@ interface PhotorealProceduralWorldProps {
 const _dummy = new THREE.Object3D();
 const _tmpColor = new THREE.Color();
 const _tmpNorm = { x: 0, y: 1, z: 0 };
+const _yawQuat = new THREE.Quaternion();
+const _leanQuat = new THREE.Quaternion();
+const _leanAxis = new THREE.Vector3();
+const _upAxis = new THREE.Vector3(0, 1, 0);
 
 // Streaming LOD terrain ring specs (world-snapped around player across the entire 1,000 km continent)
 const RING0_SIZE = 260;
@@ -719,13 +729,16 @@ function createPhotorealTerrainMaterial(
     envMapIntensity: 0.34,
   });
 
-  mat.customProgramCacheKey = () => 'photoreal_procedural_pbr_terrain_v2';
+  mat.customProgramCacheKey = () => 'photoreal_procedural_pbr_terrain_v3_igris_craters';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
     shader.uniforms.uAtomicOrigin = sharedAtomicOriginUniform;
     shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
     shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
     shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
+    shader.uniforms.uIgrisCraterGeom = sharedIgrisCraterGeomUniform;
+    shader.uniforms.uIgrisCraterState = sharedIgrisCraterStateUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -764,11 +777,14 @@ function createPhotorealTerrainMaterial(
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uWindTime;
         uniform vec3 uSunDir;
         uniform vec3 uAtomicOrigin;
         uniform vec4 uAtomicShock;
         uniform vec3 uIgrisOrigin;
         uniform vec4 uIgrisFurnace;
+        uniform vec4 uIgrisCraterGeom[4];
+        uniform vec4 uIgrisCraterState[4];
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying float vRiverMask;
@@ -855,24 +871,57 @@ function createPhotorealTerrainMaterial(
           groundCol += vec3(0.32, 0.58, 1.05) * ringA * 0.45;
         }
 
-        // Reactive Igris Wrath Cataclysm illumination wave & glowing magma ground fissure veins across terrain
+        // Persistent Real Igris Wrath Blast Craters: charred obsidian caldera, vitrified rim, scorched wasteland & molten fissures
+        float veinBaseA = phFbm(vWPos.xz * 0.13);
+        float veinBaseB = phFbm(vWPos.xz * 0.27 + vec2(4.2, -3.1));
+        float tectonicCrack = smoothstep(0.82, 0.955, 1.0 - abs(veinBaseA - veinBaseB) * 4.0);
+
+        for (int ci = 0; ci < 4; ci++) {
+          vec4 cg = uIgrisCraterGeom[ci];
+          if (cg.z > 0.1) {
+            vec4 cs = uIgrisCraterState[ci];
+            vec2 relC = vWPos.xz - cg.xy;
+            float distC = length(relC);
+            if (distC < cg.w * 1.08) {
+              float angC = atan(relC.y, relC.x);
+              float radialStreak = phNoise(vec2(angC * 9.5, distC * 0.085));
+              float warpedDist = distC + (radialStreak - 0.5) * 9.5;
+
+              // 1. Wide radial scorched ash & charcoal wasteland (up to ~135m radius)
+              float scorchZone = (1.0 - smoothstep(cg.z * 0.95, cg.w, warpedDist)) * cs.x;
+              vec3 sootSoil = mix(vec3(0.048, 0.038, 0.036), vec3(0.11, 0.075, 0.055), microVar);
+              groundCol = mix(groundCol, sootSoil, clamp(scorchZone * 0.92, 0.0, 0.95));
+
+              // 2. Deep carved obsidian & vitrified basalt caldera bowl + fractured rim
+              float calderaMask = (1.0 - smoothstep(cg.z * 0.78, cg.z * 1.32, warpedDist)) * cs.x;
+              vec3 obsidianRock = mix(vec3(0.024, 0.020, 0.025), vec3(0.072, 0.052, 0.048), strataFine);
+              groundCol = mix(groundCol, obsidianRock, clamp(calderaMask, 0.0, 1.0));
+
+              // 3. Smoldering molten magma pool in crater floor & glowing tectonic fissure veins (> 65s)
+              float molten = cs.y;
+              if (molten > 0.01) {
+                float pulseM = 0.82 + 0.18 * sin(uWindTime * 2.6 - distC * 0.14 + float(ci) * 1.7);
+                float corePool = (1.0 - smoothstep(0.0, cg.z * 0.58, distC)) * (0.45 + 0.55 * smoothstep(0.35, 0.78, veinBaseA));
+                float veinReach = 1.0 - smoothstep(cg.z * 0.35, cg.w * 0.88, warpedDist);
+                float magmaAmt = clamp((corePool * 0.95 + tectonicCrack * veinReach * 1.25) * molten * pulseM, 0.0, 1.45);
+                vec3 lavaCol = mix(vec3(1.35, 0.24, 0.04), vec3(2.35, 1.12, 0.24), clamp(magmaAmt * 0.78, 0.0, 1.0));
+                groundCol += lavaCol * magmaAmt;
+              }
+            }
+          }
+        }
+
+        // Reactive Igris Wrath Cataclysm shockwave crest & atmospheric ember wash across the landscape
         if (uIgrisFurnace.y > 0.005) {
           float distI = length(vWPos.xz - uIgrisOrigin.xz);
           if (uIgrisFurnace.x >= 0.0) {
             float ringI = exp(-pow((distI - uIgrisFurnace.x) / 28.0, 2.0)) * uIgrisFurnace.y;
             groundCol += vec3(1.15, 0.36, 0.10) * ringI * 0.62;
           }
-          float epicentreGlow = smoothstep(180.0, 10.0, distI) * uIgrisFurnace.y;
-          groundCol += vec3(0.48, 0.12, 0.04) * epicentreGlow * 0.38;
-
-          // World-scale glowing ground fissure veins radiating from epicentre
-          if (distI < 105.0) {
-            float veinA = phFbm(vWPos.xz * 0.12);
-            float veinB = phFbm(vWPos.xz * 0.24 + vec2(4.2, -3.1));
-            float crack = smoothstep(0.84, 0.96, 1.0 - abs(veinA - veinB) * 4.2);
-            float crackFalloff = smoothstep(105.0, 12.0, distI) * uIgrisFurnace.y;
-            groundCol += vec3(1.55, 0.45, 0.08) * crack * crackFalloff * 1.15;
-          }
+          float epicentreGlow = smoothstep(210.0, 12.0, distI) * uIgrisFurnace.y;
+          groundCol += vec3(0.42, 0.10, 0.035) * epicentreGlow * 0.34;
+          // Subtle warm volcanic sky bounce across the entire open world while Igris environment is active
+          groundCol = mix(groundCol, groundCol * vec3(1.14, 0.84, 0.78), clamp(uIgrisFurnace.y * 0.45, 0.0, 0.45));
         }
 
         diffuseColor.rgb = groundCol;`
@@ -905,12 +954,14 @@ function createStratifiedRockMaterial(
     roughnessMap: detailRough,
     envMapIntensity: 0.32,
   });
-  mat.customProgramCacheKey = () => 'photoreal_stratified_arch_rock_v1';
+  mat.customProgramCacheKey = () => 'photoreal_stratified_arch_rock_v2_igris';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec4 uIgrisFurnace;
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying float vCamDist;`
@@ -928,6 +979,7 @@ function createStratifiedRockMaterial(
       .replace(
         '#include <common>',
         `#include <common>
+        uniform vec4 uIgrisFurnace;
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying float vCamDist;
@@ -967,7 +1019,8 @@ function createStratifiedRockMaterial(
       .replace(
         '#include <dithering_fragment>',
         `float aerialT = 1.0 - exp(-max(0.0, vCamDist - 240.0) * 0.00052);
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.46, 0.62, 0.80), clamp(aerialT * 0.7, 0.0, 0.74));
+        vec3 archHaze = mix(vec3(0.46, 0.62, 0.80), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, archHaze, clamp(aerialT * 0.7, 0.0, 0.76));
         #include <dithering_fragment>`
       );
   };
@@ -1076,7 +1129,7 @@ function injectPhotorealFoliageShader(
   isFarSea: boolean
 ): void {
   mat.customProgramCacheKey = () =>
-    `photoreal_foliage_v2_${windAmp.toFixed(2)}_${maxH.toFixed(1)}_${isFarSea ? 1 : 0}`;
+    `photoreal_foliage_v3_${windAmp.toFixed(2)}_${maxH.toFixed(1)}_${isFarSea ? 1 : 0}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
@@ -1084,6 +1137,8 @@ function injectPhotorealFoliageShader(
     shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
     shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
     shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
+    shader.uniforms.uIgrisCraterGeom = sharedIgrisCraterGeomUniform;
+    shader.uniforms.uIgrisCraterState = sharedIgrisCraterStateUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1108,8 +1163,10 @@ function injectPhotorealFoliageShader(
           instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         #endif
         float phase = instOrigin.x * 0.17 + instOrigin.z * 0.21;
-        transformed.x += sin(uWindTime * 1.9 + phase + hFrac * 1.3) * ${windAmp.toFixed(3)} * hFrac;
-        transformed.z += cos(uWindTime * 1.5 + phase * 1.15) * ${(windAmp * 0.72).toFixed(3)} * hFrac;
+        float stormGust = 1.0 + clamp(uIgrisFurnace.y, 0.0, 1.0) * 1.55;
+        float gustFreq = 1.0 + clamp(uIgrisFurnace.y, 0.0, 1.0) * 0.85;
+        transformed.x += sin(uWindTime * 1.9 * gustFreq + phase + hFrac * 1.3) * ${windAmp.toFixed(3)} * stormGust * hFrac;
+        transformed.z += cos(uWindTime * 1.5 * gustFreq + phase * 1.15) * ${(windAmp * 0.72).toFixed(3)} * stormGust * hFrac;
         if (uAtomicShock.x >= 0.0 && uAtomicShock.y > 0.005) {
           vec2 dA = instOrigin.xz - uAtomicOrigin.xz;
           float dLen = length(dA);
@@ -1144,6 +1201,8 @@ function injectPhotorealFoliageShader(
         uniform vec3 uSunDir;
         uniform vec3 uIgrisOrigin;
         uniform vec4 uIgrisFurnace;
+        uniform vec4 uIgrisCraterGeom[4];
+        uniform vec4 uIgrisCraterState[4];
         varying float vFolHFrac;
         varying vec3 vFolWPos;
         varying float vFolCamDist;`
@@ -1155,12 +1214,28 @@ function injectPhotorealFoliageShader(
         float sss = pow(clamp(dot(viewD, -normalize(uSunDir)), 0.0, 1.0), 3.0);
         gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.55, 0.65, 0.18) * sss * 0.42;
 
+        // Persistent scorched canopy char & smoldering ember tips near carved blast craters
+        for (int ci = 0; ci < 4; ci++) {
+          vec4 cg = uIgrisCraterGeom[ci];
+          if (cg.z > 0.1) {
+            float dC = length(vFolWPos.xz - cg.xy);
+            if (dC < cg.w) {
+              vec4 cs = uIgrisCraterState[ci];
+              float sAmt = (1.0 - smoothstep(cg.z, cg.w, dC)) * cs.x;
+              gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.055, 0.038, 0.034), clamp(sAmt * 0.82, 0.0, 0.86));
+              float emberRim = smoothstep(0.55, 0.98, vFolHFrac) * sAmt * cs.y;
+              gl_FragColor.rgb += vec3(1.35, 0.36, 0.06) * emberRim * 0.55;
+            }
+          }
+        }
+
         // Igris Wrath crimson-orange blast illumination on forest canopies & grass
         if (uIgrisFurnace.y > 0.005) {
           float distFI = length(vFolWPos.xz - uIgrisOrigin.xz);
           float waveFI = uIgrisFurnace.x >= 0.0 ? exp(-pow((distFI - uIgrisFurnace.x) / 22.0, 2.0)) * uIgrisFurnace.y : 0.0;
-          float nearGlow = smoothstep(130.0, 12.0, distFI) * uIgrisFurnace.y * 0.35;
+          float nearGlow = smoothstep(150.0, 12.0, distFI) * uIgrisFurnace.y * 0.35;
           gl_FragColor.rgb += vec3(1.10, 0.38, 0.10) * (waveFI * 0.55 + nearGlow) * (0.4 + 0.6 * vFolHFrac);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(1.16, 0.82, 0.76), clamp(uIgrisFurnace.y * 0.42, 0.0, 0.42));
         }
 
         // Rayleigh blue aerial perspective (transitions to crimson-purple storm haze during Igris Wrath)
@@ -1208,6 +1283,7 @@ export function PhotorealProceduralWorld({
     farTreeZ: Number.NaN,
     grassX: Number.NaN,
     grassZ: Number.NaN,
+    dmgRev: -1,
   });
 
   const assets = useMemo(() => {
@@ -1373,11 +1449,16 @@ export function PhotorealProceduralWorld({
     const px = playerPosRef.current.x;
     const pz = playerPosRef.current.z;
     const snap = snapRef.current;
+    const curDmgRev = getTerrainDamageRevision();
+    const dmgDirty = curDmgRev !== snap.dmgRev;
+    if (dmgDirty) {
+      snap.dmgRev = curDmgRev;
+    }
 
-    // 1. Update 3-Ring Nested Terrain Clipmap seamlessly around player
+    // 1. Update 3-Ring Nested Terrain Clipmap seamlessly around player (and immediately on crater impact!)
     const r0x = Math.round(px / RING0_SNAP) * RING0_SNAP;
     const r0z = Math.round(pz / RING0_SNAP) * RING0_SNAP;
-    if (r0x !== snap.r0x || r0z !== snap.r0z) {
+    if (dmgDirty || r0x !== snap.r0x || r0z !== snap.r0z) {
       snap.r0x = r0x;
       snap.r0z = r0z;
       updateClipmapGrid(assets.ring0Geo, r0x, r0z, RING0_SIZE, RING0_SEGS, 0, 0);
@@ -1386,7 +1467,7 @@ export function PhotorealProceduralWorld({
 
     const r1x = Math.round(px / RING1_SNAP) * RING1_SNAP;
     const r1z = Math.round(pz / RING1_SNAP) * RING1_SNAP;
-    if (r1x !== snap.r1x || r1z !== snap.r1z) {
+    if (dmgDirty || r1x !== snap.r1x || r1z !== snap.r1z) {
       snap.r1x = r1x;
       snap.r1z = r1z;
       updateClipmapGrid(assets.ring1Geo, r1x, r1z, RING1_SIZE, RING1_SEGS, RING0_SIZE * 0.47, 0.65);
@@ -1395,7 +1476,7 @@ export function PhotorealProceduralWorld({
 
     const r2x = Math.round(px / RING2_SNAP) * RING2_SNAP;
     const r2z = Math.round(pz / RING2_SNAP) * RING2_SNAP;
-    if (r2x !== snap.r2x || r2z !== snap.r2z) {
+    if (dmgDirty || r2x !== snap.r2x || r2z !== snap.r2z) {
       snap.r2x = r2x;
       snap.r2z = r2z;
       updateClipmapGrid(assets.ring2Geo, r2x, r2z, RING2_SIZE, RING2_SEGS, RING1_SIZE * 0.47, 4.5);
@@ -1413,7 +1494,7 @@ export function PhotorealProceduralWorld({
     const nearCell = 14;
     const ntX = Math.round(px / (nearCell * 2)) * (nearCell * 2);
     const ntZ = Math.round(pz / (nearCell * 2)) * (nearCell * 2);
-    if (ntX !== snap.nearTreeX || ntZ !== snap.nearTreeZ) {
+    if (dmgDirty || ntX !== snap.nearTreeX || ntZ !== snap.nearTreeZ) {
       snap.nearTreeX = ntX;
       snap.nearTreeZ = ntZ;
 
@@ -1438,7 +1519,14 @@ export function PhotorealProceduralWorld({
             if (!tree) continue;
 
             _dummy.position.set(tree.x, tree.y, tree.z);
-            _dummy.rotation.set(0, tree.yaw, 0);
+            if (tree.leanAngle && tree.leanAngle > 0.005) {
+              _yawQuat.setFromAxisAngle(_upAxis, tree.yaw);
+              _leanAxis.set(-(tree.pushDirZ ?? 0), 0, tree.pushDirX ?? 1).normalize();
+              _leanQuat.setFromAxisAngle(_leanAxis, tree.leanAngle);
+              _dummy.quaternion.copy(_leanQuat).multiply(_yawQuat);
+            } else {
+              _dummy.rotation.set(0, tree.yaw, 0);
+            }
             _dummy.scale.setScalar(tree.scale);
             _dummy.updateMatrix();
             _tmpColor.setRGB(tree.tint[0], tree.tint[1], tree.tint[2]);
@@ -1476,7 +1564,7 @@ export function PhotorealProceduralWorld({
     const farCell = 27;
     const ftX = Math.round(px / 108) * 108;
     const ftZ = Math.round(pz / 108) * 108;
-    if (ftX !== snap.farTreeX || ftZ !== snap.farTreeZ) {
+    if (dmgDirty || ftX !== snap.farTreeX || ftZ !== snap.farTreeZ) {
       snap.farTreeX = ftX;
       snap.farTreeZ = ftZ;
 
@@ -1525,7 +1613,7 @@ export function PhotorealProceduralWorld({
     // 5. Stream Foreground Lush Grass Blades, White Wildflowers & Meadow Scrub Bushes (frame 00:00!)
     const gSnapX = Math.round(px / 10) * 10;
     const gSnapZ = Math.round(pz / 10) * 10;
-    if (gSnapX !== snap.grassX || gSnapZ !== snap.grassZ) {
+    if (dmgDirty || gSnapX !== snap.grassX || gSnapZ !== snap.grassZ) {
       snap.grassX = gSnapX;
       snap.grassZ = gSnapZ;
 
@@ -1556,30 +1644,40 @@ export function PhotorealProceduralWorld({
 
             const wx = (cx + 0.1 + r0 * 0.8) * grassCell;
             const wz = (cz + 0.1 + r1 * 0.8) * grassCell;
+            const blast = sampleTerrainBlastFlora(wx, wz, true);
+            if (blast.obliterated) continue;
+            const scorch = blast.scorchFactor;
+            // Thin out scorched meadow tufts closest to blast rim so ash earth shows through
+            if (scorch > 0.35 && r0 < scorch * 0.78) continue;
+
             const biome = samplePhotorealBiome(wx, wz);
 
             if (biome.height < PHOTOREAL_WATER_LEVEL + 1.35 || biome.alpineFactor > 0.45) continue;
             getPhotorealTerrainNormal(wx, wz, _tmpNorm);
-            if (_tmpNorm.y < 0.78) continue;
+            if (_tmpNorm.y < (scorch > 0.15 ? 0.62 : 0.78)) continue;
 
-            // Grass tufts carpeting sunlit bluff meadows & woodland edges
+            // Grass tufts carpeting sunlit bluff meadows & woodland edges (charred near craters)
             if (gCount < maxG && r2 < 0.56 + biome.meadowMask * 0.34) {
-              const sc = 0.82 + r0 * 0.76;
+              const sc = (0.82 + r0 * 0.76) * (1 - scorch * 0.48);
               _dummy.position.set(wx, biome.height - 0.05, wz);
               _dummy.rotation.set(0, r1 * Math.PI * 2, 0);
-              _dummy.scale.set(sc, sc * (0.85 + r2 * 0.45), sc);
+              _dummy.scale.set(sc, sc * (0.85 + r2 * 0.45) * (1 - scorch * 0.35), sc);
               _dummy.updateMatrix();
               gMesh.setMatrixAt(gCount, _dummy.matrix);
 
               const sunShade = 0.82 + r0 * 0.34;
-              _tmpColor.setRGB(sunShade, sunShade * (0.98 + r1 * 0.08), sunShade * 0.88);
+              const gr = sunShade * (1 - scorch * 0.82) + 0.12 * scorch;
+              const gg = sunShade * (0.98 + r1 * 0.08) * (1 - scorch * 0.90) + 0.06 * scorch;
+              const gb = sunShade * 0.88 * (1 - scorch * 0.88) + 0.05 * scorch;
+              _tmpColor.setRGB(gr, gg, gb);
               gMesh.setColorAt(gCount, _tmpColor);
               gCount++;
             }
 
-            // Crisp white wildflower patches clustered across sunlit grass meadows (frame 00:00!)
+            // Crisp white wildflower patches (incinerated wherever scorch > 0.18)
             if (
               fCount < maxF &&
+              scorch < 0.18 &&
               biome.meadowMask > 0.35 &&
               r2 > 0.86 &&
               Math.hypot(wx, wz) > 4.5
@@ -1593,19 +1691,23 @@ export function PhotorealProceduralWorld({
               fCount++;
             }
 
-            // Gnarled leafy shrubs along cliff rim & meadow clearings
+            // Gnarled leafy shrubs along cliff rim & meadow clearings (charred in scorch ring)
             if (
               sCount < maxS &&
               r2 < 0.065 &&
               Math.hypot(wx, wz - 8) > 15
             ) {
-              const sc = 0.65 + r0 * 0.85;
+              const sc = (0.65 + r0 * 0.85) * (1 - scorch * 0.35);
               _dummy.position.set(wx, biome.height - 0.12, wz);
               _dummy.rotation.set(0, r1 * Math.PI * 2, 0);
               _dummy.scale.setScalar(sc);
               _dummy.updateMatrix();
               sMesh.setMatrixAt(sCount, _dummy.matrix);
-              _tmpColor.setRGB(0.24 + r0 * 0.1, 0.39 + r1 * 0.12, 0.14);
+              _tmpColor.setRGB(
+                (0.24 + r0 * 0.1) * (1 - scorch * 0.75) + 0.09 * scorch,
+                (0.39 + r1 * 0.12) * (1 - scorch * 0.88) + 0.05 * scorch,
+                0.14 * (1 - scorch * 0.85) + 0.04 * scorch
+              );
               sMesh.setColorAt(sCount, _tmpColor);
               sCount++;
             }
