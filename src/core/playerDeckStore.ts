@@ -14,7 +14,6 @@
 
 import { useState, useCallback, useEffect } from 'react';
 import {
-  MASTER_CARD_CATALOG,
   getMasterCard,
   getCopiesRequiredForNextLevel,
   MAX_CARD_LEVEL,
@@ -81,22 +80,21 @@ export interface PlayerDeckState {
 export const HEROIC_TRUMP_UNLOCKED_BY_DEFAULT = true;
 
 const STARTER_CARD_IDS: string[] = [
-  'weapon',         // Energy Sword 4-hit combo
-  'accompany',      // Sky-flight group fast travel
-  'return',         // Sky-flight solo recall
-  'drift',          // Dimensional sky arc
-  'magnetic_force', // Sky travel to met hunter
-  'summon_weapon',  // Conjure random arcane weapon
-  ...MASTER_CARD_CATALOG.map((c) => c.id),
-  ...(HEROIC_TRUMP_UNLOCKED_BY_DEFAULT ? ['i_am_atomic', 'igris_wrath'] : []),
+  'weapon',      // Energy / Shadow Slime Sword
+  'gale_flight', // Gale Flight
+  'i_am_atomic', // I Am Atomic
+  'igris_wrath', // Igris Wrath
+  'accompany',   // Accompany travel out of Safe City
 ];
+
+const ALLOWED_CARD_SET = new Set<string>(STARTER_CARD_IDS);
 
 /** Default 4-slot active deck for new players. */
 const DEFAULT_ACTIVE_DECK: PlayerDeckState['activeDeck'] = [
-  'weapon',        // Slot 1 — Energy Sword
-  'gale_flight',   // Slot 2 — Flight
-  'phantom_cloak', // Slot 3 — Invisibility
-  'ignis_bolt',    // Slot 4 — Ignis Bolt (5 starting charges)
+  'weapon',      // Slot 1 — Sword
+  'gale_flight', // Slot 2 — Gale Flight
+  'i_am_atomic', // Slot 3 — I Am Atomic
+  'igris_wrath', // Slot 4 — Igris Wrath
 ];
 
 function buildStarterCard(cardId: string): OwnedCardState {
@@ -386,7 +384,7 @@ export function getPreferredCardIds(state: PlayerDeckState): string[] {
 
 // ─── localStorage Persistence ─────────────────────────────────────────────────
 
-const STORAGE_KEY = 'greed_island_player_deck_v1';
+const STORAGE_KEY = 'greed_island_player_deck_v2';
 
 export function loadDeckState(): PlayerDeckState {
   if (typeof window === 'undefined') return createDefaultDeckState();
@@ -396,17 +394,26 @@ export function loadDeckState(): PlayerDeckState {
     const parsed = JSON.parse(raw) as Partial<PlayerDeckState>;
 
     const defaultState = createDefaultDeckState();
-    // Merge: preserve existing ownedCards from localStorage but ensure
-    // starter cards are always present (in case new starters were added).
-    const ownedCards: Record<string, OwnedCardState> = {
-      ...defaultState.ownedCards,
-      ...(parsed.ownedCards ?? {}),
-    };
+    const ownedCards: Record<string, OwnedCardState> = { ...defaultState.ownedCards };
+    if (parsed.ownedCards) {
+      for (const [id, entry] of Object.entries(parsed.ownedCards)) {
+        if (ALLOWED_CARD_SET.has(id) && entry) {
+          ownedCards[id] = entry;
+        }
+      }
+    }
+
+    const rawDeck = parsed.activeDeck ?? defaultState.activeDeck;
+    const sanitizedDeck = rawDeck.map((slot, idx) =>
+      slot && ALLOWED_CARD_SET.has(slot) ? slot : defaultState.activeDeck[idx]
+    ) as PlayerDeckState['activeDeck'];
 
     return {
       ownedCards,
-      soulboundCardIds: (parsed.soulboundCardIds ?? [null, null, null]) as PlayerDeckState['soulboundCardIds'],
-      activeDeck: (parsed.activeDeck ?? defaultState.activeDeck) as PlayerDeckState['activeDeck'],
+      soulboundCardIds: (parsed.soulboundCardIds ?? [null, null, null]).map((id) =>
+        id && ALLOWED_CARD_SET.has(id) ? id : null
+      ) as PlayerDeckState['soulboundCardIds'],
+      activeDeck: sanitizedDeck,
       combatStyle: (parsed.combatStyle ?? 'MAGE') as CombatStyleId,
       cardUsageCounts: parsed.cardUsageCounts ?? {},
     };

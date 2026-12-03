@@ -2,7 +2,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas } from '@react-three/fiber';
 import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
-import { CARD_DEFINITIONS, INVISIBILITY_DURATION, LANDMARKS } from './types/game';
+import { CARD_DEFINITIONS, LANDMARKS } from './types/game';
 import {
   createSkyTravelEvent,
   getAllTravelLandmarks,
@@ -18,7 +18,6 @@ import {
   canActivateCard,
   getEffectiveCardCooldown,
   getFlightSpeedMultiplier,
-  getInvisibilityDuration,
   getWeaponAttackBonus,
   tickCardCooldowns,
 } from './domain/cards/rules';
@@ -33,6 +32,15 @@ import {
   computeStyledMaxHp,
 } from './core/combatStyles';
 import { usePlayerDeckStore } from './core/playerDeckStore';
+import {
+  getArmorBonuses,
+  usePlayerPersistenceStore,
+} from './core/playerPersistenceStore';
+import {
+  SAFE_CITY_SPAWN,
+  isInsideSafeCityDome,
+  isNearCityShopkeeper,
+} from './world/safeCity';
 import { getTerrainHeight } from './world/terrain';
 import {
   PHOTOREAL_WORLD_HALF_EXTENT,
@@ -41,6 +49,8 @@ import {
 } from './world/photorealWorld';
 import { PHOTOREAL_WORLD_PHYSICS } from './systems/worldPhysics';
 import { PhotorealProceduralWorld } from './components/PhotorealProceduralWorld';
+import { SafeSanctuaryCity } from './components/SafeSanctuaryCity';
+import { CityShopModal } from './components/CityShopModal';
 import { EnemyEntity } from './components/Enemies';
 import { ProceduralEnemies } from './components/ProceduralEnemies';
 import {
@@ -130,7 +140,6 @@ import {
   AccompanyInvite,
   createOfflineSpellTravelEvent,
   getOfflineTowns,
-  SPELL_WEAPON_POOL,
   SpellTravelCardId,
   SpellTravelContext,
   SpellTravelEvent,
@@ -152,7 +161,22 @@ export function App() {
     recordUsage,
   } = usePlayerDeckStore();
 
-  const styledMaxHp = computeStyledMaxHp(deckState.combatStyle, 1);
+  const {
+    persistence,
+    buyItem,
+    materializeItem,
+    useBestPotion,
+    equipArmor,
+    addJenny,
+    savePosition,
+  } = usePlayerPersistenceStore();
+
+  const armorBonuses = useMemo(
+    () => getArmorBonuses(persistence.equippedArmorId),
+    [persistence.equippedArmorId]
+  );
+
+  const styledMaxHp = computeStyledMaxHp(deckState.combatStyle, 1) + armorBonuses.hpBonus;
   const [playerHp, setPlayerHp] = useState(styledMaxHp);
   const [isFlying, setIsFlying] = useState(false);
   const [hasWeapon, setHasWeapon] = useState(false);
@@ -165,6 +189,15 @@ export function App() {
   const [searingBuffTimer, setSearingBuffTimer] = useState(0);
   const stoneBulwarkPowerRef = useRef(0);
   const [stoneBulwarkActive, setStoneBulwarkActive] = useState(false);
+  const [isShopOpen, setIsShopOpen] = useState(false);
+  const [isInSafeDome, setIsInSafeDome] = useState<boolean>(() => {
+    const sp = persistence.lastPosition ?? SAFE_CITY_SPAWN;
+    return isInsideSafeCityDome(sp.x, sp.z, sp.y);
+  });
+  const [isNearShop, setIsNearShop] = useState<boolean>(() => {
+    const sp = persistence.lastPosition ?? SAFE_CITY_SPAWN;
+    return isNearCityShopkeeper(sp.x, sp.z);
+  });
   const [atomicPhase, setAtomicPhase] = useState<AtomicPhase>('idle');
   const [atomicSubPhase, setAtomicSubPhase] = useState<TransformSubPhase | null>(null);
   const [atomicDomainTimer, setAtomicDomainTimer] = useState(0);
@@ -336,11 +369,11 @@ export function App() {
     () => ({ slots: deckState.activeDeck }),
     [deckState.activeDeck]
   );
-  const [equippedWeaponType, setEquippedWeaponType] = useState<SpellWeaponType>('Sword');
+  const [equippedWeaponType] = useState<SpellWeaponType>('Sword');
   const [activeTravels, setActiveTravels] = useState<SpellTravelEvent[]>([]);
-  const [activeWeaponSummons, setActiveWeaponSummons] = useState<WeaponSummonEvent[]>([]);
+  const [activeWeaponSummons] = useState<WeaponSummonEvent[]>([]);
   const [spellModalCard, setSpellModalCard] = useState<SpellTravelCardId | null>(null);
-  const [spellContext, setSpellContext] = useState<SpellTravelContext | null>(null);
+  const [spellContext] = useState<SpellTravelContext | null>(null);
   const [spellModalError, setSpellModalError] = useState<string | null>(null);
   const [spellModalBusy, setSpellModalBusy] = useState(false);
   const [pendingAccompanyInvite, setPendingAccompanyInvite] = useState<AccompanyInvite | null>(null);
@@ -368,8 +401,22 @@ export function App() {
   
 
 
+  const initialSpawnPoint = useMemo(() => {
+    const lp = persistence.lastPosition;
+    if (lp && Number.isFinite(lp.x) && Number.isFinite(lp.z)) {
+      return { x: lp.x, y: getPhotorealGroundHeight(lp.x, lp.z), z: lp.z };
+    }
+    return {
+      x: SAFE_CITY_SPAWN.x,
+      y: getPhotorealGroundHeight(SAFE_CITY_SPAWN.x, SAFE_CITY_SPAWN.z),
+      z: SAFE_CITY_SPAWN.z,
+    };
+    // Initial mount spawn only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const playerPosRef = useRef<THREE.Vector3>(
-    new THREE.Vector3(0, getPhotorealGroundHeight(0, 0), 0)
+    new THREE.Vector3(initialSpawnPoint.x, initialSpawnPoint.y, initialSpawnPoint.z)
   );
   const playerYawRef = useRef<number>(0);
   const enemiesRef = useRef<EnemyEntity[]>(
@@ -560,6 +607,83 @@ export function App() {
     vfxRef.current?.clearAtomicDomain();
   }, []);
 
+  // Poll Safe City Anti-Magic Dome, Quartermaster Shopkeeper proximity & position persistence
+  const lastSavedPosRef = useRef<{ x: number; y: number; z: number; t: number }>({
+    x: initialSpawnPoint.x,
+    y: initialSpawnPoint.y,
+    z: initialSpawnPoint.z,
+    t: 0,
+  });
+  const wasInDomeRef = useRef<boolean>(isInSafeDome);
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      const p = playerPosRef.current;
+      const inside = isInsideSafeCityDome(p.x, p.z, p.y);
+      const nearShop = isNearCityShopkeeper(p.x, p.z);
+
+      if (inside !== wasInDomeRef.current) {
+        wasInDomeRef.current = inside;
+        setIsInSafeDome(inside);
+        if (inside) {
+          setIsFlying(false);
+          if (isAtomicActive) {
+            cancelAtomicCinematic();
+          }
+          showCastBanner('✦ Antokiba Haven — Anti-Magic Dome Sealed (No Magic Inside)');
+        } else {
+          showCastBanner('✦ Beyond the Sanctuary Dome — Magic & Card Materialization Unlocked!');
+        }
+      } else if (inside && isFlying) {
+        setIsFlying(false);
+      }
+
+      setIsNearShop((prev) => (prev === nearShop ? prev : nearShop));
+      if (!nearShop) {
+        setIsShopOpen(false);
+      }
+
+      const now = performance.now();
+      const prev = lastSavedPosRef.current;
+      const movedDist = Math.hypot(p.x - prev.x, p.z - prev.z);
+      if (movedDist > 2.5 && now - prev.t > 1200) {
+        lastSavedPosRef.current = { x: p.x, y: p.y, z: p.z, t: now };
+        savePosition(p.x, p.y, p.z);
+      }
+    }, 150);
+    return () => window.clearInterval(interval);
+  }, [isAtomicActive, isFlying, cancelAtomicCinematic, savePosition, showCastBanner]);
+
+  const handleMaterializeCard = useCallback(
+    (itemId: string) => {
+      const p = playerPosRef.current;
+      const inDome = isInsideSafeCityDome(p.x, p.z, p.y);
+      const res = materializeItem(itemId, inDome);
+      showCastBanner(`✦ ${res.message}`);
+      if (res.success) {
+        playSpellCastSound('shield');
+        vfxRef.current?.spawnShockwave(playerPosRef.current, '#10b981', 3.4);
+      }
+      return res;
+    },
+    [materializeItem, showCastBanner]
+  );
+
+  const handleUsePotion = useCallback(() => {
+    if (isDead) return;
+    if (playerHp >= styledMaxHp) {
+      showCastBanner('✦ HP is already full!');
+      return;
+    }
+    const res = useBestPotion();
+    if (!res.success) {
+      showCastBanner('✦ No materialized Potions ready! Buy at Antokiba Shop & Gain! outside.');
+      return;
+    }
+    setPlayerHp((prev) => Math.min(styledMaxHp, prev + res.healAmount));
+    vfxRef.current?.castMendPulse(playerPosRef.current);
+    showCastBanner(`✦ ${res.itemName ?? 'Potion'} (+${res.healAmount} HP)`);
+  }, [isDead, playerHp, styledMaxHp, useBestPotion, showCastBanner]);
+
   const handleAtomicStateChange = useCallback(
     (snap: AtomicUiSnapshot) => {
       setAtomicPhase(snap.phase);
@@ -603,6 +727,15 @@ export function App() {
       const level = deckOwned?.level ?? 1;
       const def = CARD_DEFINITIONS.find((c) => c.id === id);
 
+      const p = playerPosRef.current;
+      const insideSafeDome = isInsideSafeCityDome(p.x, p.z, p.y);
+      if (insideSafeDome && id !== 'weapon' && id !== 'accompany' && id !== 'return') {
+        showCastBanner(
+          '✦ Anti-Magic Dome: No magic works inside Antokiba Haven! Walk out or use Accompany.'
+        );
+        return false;
+      }
+
       if (masterDef && deckOwned && deckOwned.charges !== null && deckOwned.charges <= 0) {
         showCastBanner(`${masterDef.name}: No charges left — fuse/grant a duplicate copy`);
         return false;
@@ -623,20 +756,6 @@ export function App() {
         setHasWeapon((prev) => !prev);
         playSpellCastSound('slash');
         vfxRef.current?.spawnShockwave(playerPosRef.current, '#eab338', 2.6);
-      } else if (id === 'invisibility' || id === 'phantom_cloak') {
-        setInvisTimer(getInvisibilityDuration(level, INVISIBILITY_DURATION));
-        setSpellCastCounter((c) => c + 1);
-        playSpellCastSound('dash');
-        vfxRef.current?.spawnShockwave(playerPosRef.current, '#c084fc', 3.2);
-        showCastBanner(`✦ ${masterDef?.name ?? 'Invisibility'} (Lv.${level})`);
-      } else if (id === 'mend_pulse') {
-        const healAmount = masterDef
-          ? Math.round(getCardPowerAtLevel(masterDef, level))
-          : 25 + 5 * (level - 1);
-        setPlayerHp((prev) => Math.min(styledMaxHp, prev + healAmount));
-        setSpellCastCounter((c) => c + 1);
-        vfxRef.current?.castMendPulse(playerPosRef.current);
-        showCastBanner(`✦ Mend Pulse (Lv.${level} · +${healAmount} HP)`);
       } else if (masterDef) {
         if (deckOwned && deckOwned.charges !== null) {
           deckConsumeCharge(id);
@@ -644,79 +763,8 @@ export function App() {
         setSpellCastCounter((c) => c + 1);
         const power = getCardPowerAtLevel(masterDef, level);
         const searingMult = searingBuffTimer > 0 ? 1.3 : 1;
-        const origin = playerPosRef.current;
-        const yaw = playerYawRef.current;
 
         switch (id) {
-          case 'ignis_bolt':
-            vfxRef.current?.castIgnisBolt(origin, yaw, power, searingMult);
-            break;
-          case 'crimson_cleave':
-            vfxRef.current?.castCrimsonCleave(origin, yaw, power, searingMult);
-            break;
-          case 'blaze_nova':
-            vfxRef.current?.castBlazeNova(origin, power, searingMult);
-            break;
-          case 'flame_spiral':
-            vfxRef.current?.castFlameSpiral(origin, yaw, 0.25);
-            break;
-          case 'titan_surge':
-            combatBridgeRef.current?.triggerSpellDash?.(21);
-            vfxRef.current?.castTitanSurge(origin, yaw, power, searingMult);
-            break;
-          case 'searing_brand':
-            setSearingBuffTimer(8);
-            vfxRef.current?.castSearingBrand(origin, yaw, power);
-            break;
-          case 'gravity_snare':
-            vfxRef.current?.castGravitySnare(origin, yaw, power);
-            break;
-          case 'hook_tether':
-            vfxRef.current?.castHookTether(origin, yaw, power);
-            break;
-          case 'windstep':
-            setWindstepTimer(7);
-            vfxRef.current?.castPulseWave(origin, 3.2, 0, 0, '#22d3ee', 'dash');
-            break;
-          case 'astral_passage':
-            vfxRef.current?.castPulseWave(origin, 3.2, 0, 0, '#a855f7', 'dash');
-            combatBridgeRef.current?.blinkForward?.(13);
-            vfxRef.current?.spawnShockwave(playerPosRef.current, '#d8b4fe', 4.0);
-            break;
-          case 'aegis_barrier': {
-            const shieldAmt = Math.round(power);
-            shieldHpRef.current = shieldAmt;
-            setShieldHp(shieldAmt);
-            vfxRef.current?.castPulseWave(origin, 3.8, 0, 0, '#6366f1', 'shield');
-            break;
-          }
-          case 'veil_sanctuary':
-            setVeilTimer(8);
-            vfxRef.current?.castSanctuaryDome(origin, 8);
-            break;
-          case 'iron_resolve':
-            setIronResolveTimer(6);
-            vfxRef.current?.castPulseWave(origin, 3.4, 0, 0, '#94a3b8', 'shield');
-            break;
-          case 'stone_bulwark':
-            stoneBulwarkPowerRef.current = Math.round(power);
-            setStoneBulwarkActive(true);
-            vfxRef.current?.castPulseWave(origin, 3.0, 0, 0, '#a8a29e', 'shield');
-            break;
-          case 'mirage_decoy':
-            vfxRef.current?.castMirageDecoy(origin, yaw, 5.5);
-            break;
-          case 'spell_nullifier':
-            vfxRef.current?.castPulseWave(origin, 6.5, 18, 9.5, '#e879f9', 'gravity');
-            break;
-          case 'binder_insight':
-            setSearingBuffTimer(10);
-            vfxRef.current?.castPulseWave(origin, 9.5, 0, 0, '#f59e0b', 'shield');
-            break;
-          case 'arcane_siphon':
-            setCardCooldowns((prev) => tickCardCooldowns(prev, 2.5));
-            vfxRef.current?.castPulseWave(origin, 5.2, 16, 4.5, '#8b5cf6', 'gravity');
-            break;
           case 'i_am_atomic': {
             if (isAtomicActive) return false;
             forceDismissGrimoire();
@@ -745,13 +793,11 @@ export function App() {
             return true;
           }
           default:
-            vfxRef.current?.castPulseWave(origin, 3.6, power, 4.0, masterDef.accentColor, 'fire');
+            vfxRef.current?.castPulseWave(p, 3.6, power, 4.0, masterDef.accentColor, 'fire');
             break;
         }
 
-        if (id === 'flame_spiral') {
-          showCastBanner('✦ Flame Spiral (Lv.' + level + ' · -25% Target HP)');
-        } else if (id !== 'i_am_atomic') {
+        if (id !== 'i_am_atomic') {
           showCastBanner(
             power > 0
               ? `✦ ${masterDef.name} (Lv.${level} · Power ${power})`
@@ -762,80 +808,6 @@ export function App() {
         handleReturnGrimoireToCompanion();
         setMapTravelMode(id === 'accompany' ? 'accompany' : 'return');
         setIsMapOpen(true);
-        recordUsage(id);
-        return true;
-      } else if (id === 'magnetic_force') {
-        setSpellModalError(null);
-        setAcceptedCompanions([]);
-        setSpellModalCard(id as SpellTravelCardId);
-        if (isMultiplayerActive && signalRRef.current) {
-          void signalRRef.current.getSpellTravelContext().then((ctx) => {
-            if (ctx) setSpellContext(ctx);
-          });
-        } else {
-          setSpellContext({
-            visitedTownIds: Array.from(offlineVisitedTownsRef.current),
-            metPlayers: [],
-            allTowns: getOfflineTowns(),
-          });
-        }
-        recordUsage(id);
-        return true;
-      } else if (id === 'drift') {
-        if (isMultiplayerActive && signalRRef.current) {
-          void signalRRef.current.activateSpellTravel({ cardId: 'drift' }).then((res) => {
-            if (res.success && cd > 0) {
-              setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
-            }
-          });
-        } else {
-          const undiscovered = getOfflineTowns().filter(
-            (t) => !offlineVisitedTownsRef.current.has(t.id)
-          );
-          const pool = undiscovered.length > 0 ? undiscovered : getOfflineTowns();
-          const chosen = pool[Math.floor(Math.random() * pool.length)];
-          startOfflineTravel(
-            createOfflineSpellTravelEvent(
-              'drift',
-              LOCAL_PLAYER_ID,
-              {
-                x: playerPosRef.current.x,
-                y: playerPosRef.current.y,
-                z: playerPosRef.current.z,
-              },
-              { x: chosen.x, y: chosen.y, z: chosen.z, label: chosen.name }
-            )
-          );
-          if (cd > 0) setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
-        }
-        recordUsage(id);
-        return true;
-      } else if (id === 'summon_weapon') {
-        if (isMultiplayerActive && signalRRef.current) {
-          void signalRRef.current.activateSummonRandomWeapon().then((res) => {
-            if (res.success && cd > 0) {
-              setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
-            }
-          });
-        } else {
-          const chosenWeapon =
-            SPELL_WEAPON_POOL[Math.floor(Math.random() * SPELL_WEAPON_POOL.length)];
-          const ev: WeaponSummonEvent = {
-            eventId: `offline-ws-${Date.now()}`,
-            playerId: LOCAL_PLAYER_ID,
-            weaponType: chosenWeapon,
-            startTimestampMs: Date.now(),
-            durationMs: 1500,
-            localStartPerfMs: performance.now(),
-          };
-          setActiveWeaponSummons((prev) => [...prev, ev]);
-          setEquippedWeaponType(chosenWeapon);
-          setHasWeapon(true);
-          window.setTimeout(() => {
-            setActiveWeaponSummons((prev) => prev.filter((w) => w.eventId !== ev.eventId));
-          }, ev.durationMs + 200);
-          if (cd > 0) setCardCooldowns((prev) => ({ ...prev, [id]: cd }));
-        }
         recordUsage(id);
         return true;
       } else {
@@ -857,13 +829,11 @@ export function App() {
       isAtomicCinematicLocked,
       isAtomicActive,
       searingBuffTimer,
-      styledMaxHp,
       deckEquipCard,
       deckConsumeCharge,
       recordUsage,
       showCastBanner,
-      isMultiplayerActive,
-      startOfflineTravel,
+      handleReturnGrimoireToCompanion,
     ]
   );
 
@@ -917,6 +887,10 @@ export function App() {
   const handlePlayerHit = useCallback(
     (damage: number, sourceId: string) => {
       if (playerHp <= 0 || isAtomicCinematicLocked) return;
+      const p = playerPosRef.current;
+      if (sourceId !== 'fall_impact' && isInsideSafeCityDome(p.x, p.z, p.y)) {
+        return;
+      }
       const now = performance.now();
       if (now - lastDamageTimeRef.current < PLAYER_DAMAGE_COOLDOWN * 1000) {
         return;
@@ -928,6 +902,12 @@ export function App() {
         'physical',
         deckState.combatStyle
       );
+      if (armorBonuses.defenseBonus > 0) {
+        mitigatedIncoming = Math.max(
+          1,
+          mitigatedIncoming - Math.round(armorBonuses.defenseBonus * 0.5)
+        );
+      }
 
       if (ironResolveTimer > 0) {
         mitigatedIncoming = Math.max(1, Math.round(mitigatedIncoming * 0.55));
@@ -995,6 +975,7 @@ export function App() {
     [
       playerHp,
       deckState.combatStyle,
+      armorBonuses.defenseBonus,
       ironResolveTimer,
       veilTimer,
       isAtomicActive,
@@ -1019,18 +1000,29 @@ export function App() {
     cancelAtomicCinematic();
     lastDamageTimeRef.current = 0;
     setWaveResetNonce((n) => n + 1);
-    combatBridgeRef.current?.reviveAtStartingPlaza();
-  }, [styledMaxHp, cancelAtomicCinematic]);
+    combatBridgeRef.current?.reviveAtStartingPlaza(SAFE_CITY_SPAWN.x, SAFE_CITY_SPAWN.z);
+    savePosition(SAFE_CITY_SPAWN.x, SAFE_CITY_SPAWN.y, SAFE_CITY_SPAWN.z);
+  }, [styledMaxHp, cancelAtomicCinematic, savePosition, forceDismissGrimoire]);
 
   const handleWaveCleared = useCallback(
     (completedWave: number, bonusScore: number) => {
       const healAmt = Math.max(15, Math.round(styledMaxHp * 0.25));
+      const jennyReward = Math.max(150, Math.round(bonusScore * 0.5));
       setPlayerHp((prev) => Math.min(styledMaxHp, prev + healAmt));
+      addJenny(jennyReward);
       showCastBanner(
-        `✦ WAVE ${completedWave} CLEARED! (+${bonusScore} PTS · +${healAmt} HP)`
+        `✦ WAVE ${completedWave} CLEARED! (+${bonusScore} PTS · +${jennyReward} J · +${healAmt} HP)`
       );
     },
-    [styledMaxHp, showCastBanner]
+    [styledMaxHp, addJenny, showCastBanner]
+  );
+
+  const handleEnemyKilled = useCallback(
+    (species: string) => {
+      const reward = species === 'colossus' ? 450 : species === 'spider' ? 60 : 40;
+      addJenny(reward);
+    },
+    [addJenny]
   );
 
   // Unused raid scaffolding kept cleanly disabled in Step-1 Procedural Arena loop
@@ -1350,7 +1342,30 @@ export function App() {
   // Grimoire, Radial Spell Wheel (Hold Tab) & Island Map keybindings + Revival
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Tab' && !isDead && !isGrimoireOpen && !isMapOpen && !isAtomicCinematicLocked) {
+      if (e.code === 'Escape' && isShopOpen) {
+        e.preventDefault();
+        setIsShopOpen(false);
+        return;
+      }
+      if (e.code === 'KeyE' && !e.repeat && !isDead && !isGrimoireOpen && !isMapOpen && !isAtomicCinematicLocked) {
+        if (isShopOpen) {
+          e.preventDefault();
+          setIsShopOpen(false);
+          return;
+        }
+        if (isNearShop) {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsShopOpen(true);
+          return;
+        }
+      }
+      if (e.code === 'KeyH' && !e.repeat && !isDead && !isGrimoireOpen && !isMapOpen && !isShopOpen && !isAtomicCinematicLocked) {
+        e.preventDefault();
+        handleUsePotion();
+        return;
+      }
+      if (e.code === 'Tab' && !isDead && !isGrimoireOpen && !isMapOpen && !isShopOpen && !isAtomicCinematicLocked) {
         e.preventDefault();
         if (!e.repeat) {
           radialHighlightedRef.current = null;
@@ -1358,7 +1373,7 @@ export function App() {
         }
         return;
       }
-      if (e.repeat) return;
+      if (e.repeat || isShopOpen) return;
       const action = resolveKeyboardGameAction(
         e.code,
         isDead,
@@ -1410,7 +1425,7 @@ export function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [isDead, isGrimoireOpen, isMapOpen, isAtomicCinematicLocked, activeLoadout, dispatchGameAction, handleActivateCard]);
+  }, [isDead, isGrimoireOpen, isMapOpen, isShopOpen, isNearShop, isAtomicCinematicLocked, activeLoadout, dispatchGameAction, handleActivateCard, handleUsePotion]);
 
   const activeSceneRaid =
     raidsRef.current.find((r) => r.status === 'InProgress') ??
@@ -1472,7 +1487,12 @@ export function App() {
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.0,
         }}
-        camera={{ fov: 60, near: 0.15, far: 16000, position: [0, 31, -8] }}
+        camera={{
+          fov: 60,
+          near: 0.15,
+          far: 16000,
+          position: [initialSpawnPoint.x, initialSpawnPoint.y + 12, initialSpawnPoint.z - 10],
+        }}
         onContextMenu={(e) => e.preventDefault()}
       >
         <WorldAtmosphere
@@ -1520,6 +1540,10 @@ export function App() {
               playerPosRef={playerPosRef}
               reducedEffects={reducedEffects}
             />
+            <SafeSanctuaryCity
+              playerPosRef={playerPosRef}
+              isNearShop={isNearShop}
+            />
           </Suspense>
         </SceneErrorBoundary>
 
@@ -1536,6 +1560,7 @@ export function App() {
             resolveCollisionFn={resolvePhotorealCollision}
             maxRadius={PHOTOREAL_WORLD_HALF_EXTENT}
             onPlayerHit={handlePlayerHit}
+            onEnemyKilled={handleEnemyKilled}
             onWaveStatusChange={setWaveStatus}
             onWaveCleared={handleWaveCleared}
           />
@@ -1568,7 +1593,7 @@ export function App() {
                   isFlying={isFlying}
                   hasWeapon={hasWeapon}
                   isInvisible={isInvisible}
-                  isGrimoireOpen={isGrimoireOpen || isMapOpen}
+                  isGrimoireOpen={isGrimoireOpen || isMapOpen || isShopOpen}
                   isRadialOpen={isRadialOpen}
                   grimoireStateRef={grimoireStateRef}
                   onGrimoireModeChange={setGrimoireMode}
@@ -1631,7 +1656,7 @@ export function App() {
                 isFlying={isFlying}
                 hasWeapon={hasWeapon}
                 isInvisible={isInvisible}
-                isGrimoireOpen={isGrimoireOpen || isMapOpen}
+                isGrimoireOpen={isGrimoireOpen || isMapOpen || isShopOpen}
                 isRadialOpen={isRadialOpen}
                 grimoireStateRef={grimoireStateRef}
                 onGrimoireModeChange={setGrimoireMode}
@@ -1829,6 +1854,22 @@ export function App() {
         onFlashStepEnd={() => {
           touchBridgeRef.current?.setAction('flashStep', false);
         }}
+        persistence={persistence}
+        isInSafeDome={isInSafeDome}
+        isNearShop={isNearShop && !isShopOpen}
+        onOpenShop={() => setIsShopOpen(true)}
+        onMaterializeCard={handleMaterializeCard}
+        onUsePotion={handleUsePotion}
+        onQuickAccompany={() => handleActivateCard('accompany', true)}
+      />
+      <CityShopModal
+        isOpen={isShopOpen && !isDead}
+        onClose={() => setIsShopOpen(false)}
+        persistence={persistence}
+        isInsideSafeDome={isInSafeDome}
+        onBuyItem={buyItem}
+        onEquipArmor={equipArmor}
+        onMaterializeItem={handleMaterializeCard}
       />
       <IslandMapModal
         isOpen={isMapOpen && !isDead}

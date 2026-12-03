@@ -11,6 +11,7 @@ import {
 import { RaidEvent } from '../domain/raids/types';
 import { RemotePlayerSnapshot } from '../network/SignalRClient';
 import { getIslandTopographicDataUrl } from '../utils/terrainMapTexture';
+import { SAFE_CITY_CENTER, SAFE_CITY_DOME_RADIUS } from '../world/safeCity';
 
 interface MiniMapProps {
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
@@ -102,6 +103,15 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   );
   const mapSpanPx = size * MINI_ZOOM;
   const playerRotDeg = yawToMapRotationDeg(sample.yaw);
+  const safeCityPt = worldToMapPoint(
+    SAFE_CITY_CENTER.x,
+    SAFE_CITY_CENTER.z,
+    size,
+    MINI_ZOOM,
+    sample.x,
+    sample.z
+  );
+  const safeCityRadiusPx = (SAFE_CITY_DOME_RADIUS / WORLD_MAP_SPAN) * mapSpanPx;
 
   const focusDist = focusRaid
     ? computeDistanceMeters(sample.x, sample.z, focusRaid.location.x, focusRaid.location.z)
@@ -193,6 +203,20 @@ export const MiniMap: React.FC<MiniMapProps> = ({
             stroke="rgba(212, 175, 55, 0.22)"
             strokeWidth={0.8}
           />
+
+          {/* Safe Sanctuary City Dome Zone */}
+          <g>
+            <circle
+              cx={safeCityPt.x}
+              cy={safeCityPt.y}
+              r={Math.max(4, safeCityRadiusPx)}
+              fill="rgba(56, 189, 248, 0.14)"
+              stroke="#38bdf8"
+              strokeWidth={1.2}
+              strokeDasharray="3 2"
+            />
+            <circle cx={safeCityPt.x} cy={safeCityPt.y} r={2.6} fill="#fbbf24" stroke="#082f49" strokeWidth={0.8} />
+          </g>
 
           {/* Landmarks & Combat Arenas */}
           {LANDMARKS.map((lm) => {

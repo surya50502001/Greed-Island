@@ -16,6 +16,7 @@ import {
   getPhotorealGroundHeight,
   getValleyRiverCenterX,
 } from '../world/photorealWorld';
+import { SAFE_CITY_CENTER, SAFE_CITY_DOME_RADIUS, SAFE_CITY_ID, SAFE_CITY_NAME } from '../world/safeCity';
 
 export interface TravelLandmark {
   id: string;
@@ -32,6 +33,16 @@ export interface TravelLandmark {
 const DISCOVERED_STORAGE_KEY = 'greed_island_discovered_landmarks_v2';
 
 const PHOTOREAL_CONTINENT_LANDMARKS: ReadonlyArray<Omit<TravelLandmark, 'y'>> = [
+  {
+    id: SAFE_CITY_ID,
+    name: `${SAFE_CITY_NAME} (Safe City)`,
+    kind: 'town',
+    biome: 'meadow',
+    subtitle: 'Anti-Magic Sanctuary City · NPCs & Gear Shop (No Magic Inside Dome)',
+    x: SAFE_CITY_CENTER.x,
+    z: SAFE_CITY_CENTER.z,
+    radius: SAFE_CITY_DOME_RADIUS,
+  },
   {
     id: 'starting_plaza',
     name: 'Emerald Bluff Overlook',

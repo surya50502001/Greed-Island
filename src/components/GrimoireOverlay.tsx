@@ -78,12 +78,7 @@ export function resolveCardDefinition(cardId: AnyCardId): CardDefinition<AnyCard
       glowColor: master.glowColor,
       maxLevel: MAX_CARD_LEVEL,
       cooldownSeconds: master.baseCooldown,
-      effectType:
-        master.id === 'gale_flight'
-          ? 'toggle'
-          : master.id === 'phantom_cloak'
-            ? 'duration'
-            : 'instant',
+      effectType: master.id === 'gale_flight' ? 'toggle' : 'instant',
     };
   }
   const found = CARD_DEFINITIONS.find((c) => c.id === cardId);
@@ -262,7 +257,6 @@ export function GrimoireOverlay({
     gale_flight: isFlying,
     weapon: hasWeapon,
     invisibility: isInvisible,
-    phantom_cloak: isInvisible,
   };
 
   useEffect(() => {

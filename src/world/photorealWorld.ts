@@ -12,6 +12,14 @@ import {
   applyDamageToWorldProp,
 } from './destructibleProps';
 import {
+  SAFE_CITY_BLEND_RADIUS,
+  SAFE_CITY_DOME_RADIUS,
+  SAFE_CITY_ELEVATION,
+  SAFE_CITY_FLAT_RADIUS,
+  distanceToSafeCityCenter,
+  resolveSafeCityCollision,
+} from './safeCity';
+import {
   getTerrainDamageDisplacement,
   sampleTerrainBlastFlora,
 } from './terrainDamage';
@@ -323,15 +331,24 @@ export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample
     h = afterBank * (1 - channelT * carveStrength) + channelTargetY * (channelT * carveStrength);
   }
 
-  // 5. Real physical blast craters carved by Igris Wrath
-  const craterDy = getTerrainDamageDisplacement(x, z);
+  // 4b. Safe Sanctuary City (Antokiba Haven) flattened terrace
+  const cityDist = distanceToSafeCityCenter(x, z);
+  const cityMask =
+    1 - smoothstep(SAFE_CITY_FLAT_RADIUS, SAFE_CITY_BLEND_RADIUS, cityDist);
+  if (cityMask > 0.001) {
+    h = h * (1 - cityMask) + SAFE_CITY_ELEVATION * cityMask;
+  }
+
+  // 5. Real physical blast craters carved by Igris Wrath (blocked inside Safe City)
+  const craterDy = cityDist > SAFE_CITY_DOME_RADIUS + 6 ? getTerrainDamageDisplacement(x, z) : 0;
   h += craterDy;
 
   // 6. Biome metrics for shading & procedural flora streaming
   const alpineFactor = smoothstep(82, 195, h);
   const nearWaterMask = 1 - smoothstep(riverWidth * 0.85, riverWidth + 11, riverDist);
+  const cityClear = 1 - smoothstep(SAFE_CITY_DOME_RADIUS + 2, SAFE_CITY_BLEND_RADIUS + 4, cityDist);
   const meadowClearing =
-    Math.max(bluffMask, 1 - smoothstep(32, 62, rFromOrigin)) * (1 - nearWaterMask);
+    Math.max(bluffMask, cityClear, 1 - smoothstep(32, 62, rFromOrigin)) * (1 - nearWaterMask);
   const forestPatch = fbm2D(x * 0.0042 - 9.1, z * 0.0042 + 6.4, 3) * 0.5 + 0.5;
   const forestDensity =
     clamp01((1 - meadowClearing * 0.96) * (1 - alpineFactor * 0.95) * (1 - nearWaterMask)) *
@@ -520,6 +537,10 @@ export function resolvePhotorealCollision(
     }
   }
 
+  if (resolveSafeCityCollision(pos, vel, actorRadius)) {
+    hit = true;
+  }
+
   return hit;
 }
 
@@ -688,6 +709,8 @@ export function sampleCellTree(
   const x = (cx + 0.12 + r0 * 0.76) * cellSize;
   const z = (cz + 0.12 + r1 * 0.76) * cellSize;
 
+  if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
+
   const blast = sampleTerrainBlastFlora(x, z, false);
   if (blast.obliterated) return null;
 
@@ -798,6 +821,8 @@ export function sampleCellStone(
 
   const x = (cx + 0.14 + r0 * 0.72) * cellSize;
   const z = (cz + 0.14 + r1 * 0.72) * cellSize;
+
+  if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
 
   // Keep spawn combat pad open so player & Colossus don't spawn pinned inside a boulder
   const distSpawnArena = Math.hypot(x, z - 4);

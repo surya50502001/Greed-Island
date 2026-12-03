@@ -38,62 +38,38 @@ import {
 } from '../characterConfig';
 
 describe('Milestone A: Master Card Catalog, Combat Styles & Player Deck Store', () => {
-  it('defines all 21 starter cards across 4 categories with proper charge/cooldown models', () => {
-    expect(MASTER_CARD_CATALOG).toHaveLength(21);
+  it('defines the focused core card roster (gale_flight, accompany, i_am_atomic, igris_wrath)', () => {
+    expect(MASTER_CARD_CATALOG).toHaveLength(2);
+    expect(MASTER_CARD_CATALOG.map((c) => c.id)).toEqual(['gale_flight', 'accompany']);
 
-    const uniqueIds = new Set(MASTER_CARD_CATALOG.map((c) => c.id));
-    expect(uniqueIds.size).toBe(21);
+    const gale = getMasterCard('gale_flight');
+    expect(gale?.category).toBe('Strider');
+    expect(gale?.chargesPerCopy).toBeNull();
 
-    const byCategory = {
-      Vanguard: MASTER_CARD_CATALOG.filter((c) => c.category === 'Vanguard'),
-      Strider: MASTER_CARD_CATALOG.filter((c) => c.category === 'Strider'),
-      Bastion: MASTER_CARD_CATALOG.filter((c) => c.category === 'Bastion'),
-      Trickster: MASTER_CARD_CATALOG.filter((c) => c.category === 'Trickster'),
-    };
-    expect(byCategory.Vanguard).toHaveLength(6);
-    expect(byCategory.Strider).toHaveLength(5);
-    expect(byCategory.Bastion).toHaveLength(5);
-    expect(byCategory.Trickster).toHaveLength(5);
+    const atomic = getMasterCard('i_am_atomic');
+    expect(atomic?.category).toBe('Vanguard');
+    expect(atomic?.basePower).toBe(280);
+    expect(atomic?.baseCooldown).toBe(90);
 
-    const flameSpiral = getMasterCard('flame_spiral');
-    expect(flameSpiral?.category).toBe('Vanguard');
-    expect(flameSpiral?.basePower).toBe(25);
-
-    const chargeIds = ['ignis_bolt', 'blaze_nova', 'astral_passage', 'hook_tether', 'gravity_snare'];
-    for (const id of chargeIds) {
-      const card = getMasterCard(id);
-      expect(card).toBeDefined();
-      expect(card?.chargesPerCopy).toBe(5);
-      expect(card?.initialCharges).toBe(5);
-    }
-
-    const cooldownOnlyIds = [
-      'veil_sanctuary',
-      'aegis_barrier',
-      'phantom_cloak',
-      'binder_insight',
-      'spell_nullifier',
-    ];
-    for (const id of cooldownOnlyIds) {
-      const card = getMasterCard(id);
-      expect(card).toBeDefined();
-      expect(card?.chargesPerCopy).toBeNull();
-      expect(card?.initialCharges).toBeNull();
-    }
+    const igris = getMasterCard('igris_wrath');
+    expect(igris?.category).toBe('Vanguard');
+    expect(igris?.basePower).toBe(240);
+    expect(igris?.baseCooldown).toBe(24);
   });
 
   it('scales power, cooldown, and copy requirements cleanly across Levels 1–10', () => {
-    const ignis = getMasterCard('ignis_bolt')!;
-    expect(getCardPowerAtLevel(ignis, 1)).toBe(38);
-    expect(getCardPowerAtLevel(ignis, 10)).toBe(38 + 7 * 9);
-    expect(getCardCooldownAtLevel(ignis, 5)).toBe(0);
-    expect(getCopiesRequiredForNextLevel(ignis, 1)).toBe(2);
-    expect(getCopiesRequiredForNextLevel(ignis, 9)).toBe(8);
-    expect(getCopiesRequiredForNextLevel(ignis, MAX_CARD_LEVEL)).toBeNull();
+    const igris = getMasterCard('igris_wrath')!;
+    expect(getCardPowerAtLevel(igris, 1)).toBe(240);
+    expect(getCardPowerAtLevel(igris, 10)).toBeGreaterThan(240);
+    expect(getCardCooldownAtLevel(igris, 1)).toBe(24);
+    expect(getCardCooldownAtLevel(igris, 10)).toBeLessThan(24);
+    expect(getCopiesRequiredForNextLevel(igris, 1)).toBe(3);
+    expect(getCopiesRequiredForNextLevel(igris, 9)).toBe(15);
+    expect(getCopiesRequiredForNextLevel(igris, MAX_CARD_LEVEL)).toBeNull();
 
-    const aegis = getMasterCard('aegis_barrier')!;
-    expect(getCardCooldownAtLevel(aegis, 1)).toBe(14);
-    expect(getCardCooldownAtLevel(aegis, 10)).toBeCloseTo(6.8, 5);
+    const accompany = getMasterCard('accompany')!;
+    expect(getCardCooldownAtLevel(accompany, 1)).toBe(12);
+    expect(getCardCooldownAtLevel(accompany, 10)).toBeLessThanOrEqual(12);
   });
 
   it('computes Combat Style HP, damage mitigation, and cooldown haste', () => {
@@ -112,82 +88,71 @@ describe('Milestone A: Master Card Catalog, Combat Styles & Player Deck Store', 
     expect(computeEffectiveCooldown(20, 'TACTICIAN')).toBe(15);
   });
 
-  it('unlocks core starter cards including phantom_cloak in createDefaultDeckState()', () => {
+  it('unlocks focused starter cards (weapon, gale_flight, i_am_atomic, igris_wrath, accompany)', () => {
     const state = createDefaultDeckState();
     expect(state.ownedCards['weapon']).toBeDefined();
     expect(state.ownedCards['gale_flight']).toBeDefined();
-    expect(state.ownedCards['phantom_cloak']).toBeDefined();
-    expect(state.ownedCards['ignis_bolt']).toBeDefined();
-    expect(state.ownedCards['aegis_barrier']).toBeDefined();
-    expect(state.ownedCards['ignis_bolt'].charges).toBe(5);
-    expect(state.ownedCards['aegis_barrier'].charges).toBeNull();
-    expect(state.activeDeck).toEqual(['weapon', 'gale_flight', 'phantom_cloak', 'ignis_bolt']);
+    expect(state.ownedCards['i_am_atomic']).toBeDefined();
+    expect(state.ownedCards['igris_wrath']).toBeDefined();
+    expect(state.ownedCards['accompany']).toBeDefined();
+    expect(state.ownedCards['gale_flight'].charges).toBeNull();
+    expect(state.activeDeck).toEqual(['weapon', 'gale_flight', 'i_am_atomic', 'igris_wrath']);
   });
 
-  it('grants +5 charges per duplicate copy and fuses up to Lv.10 without double-granting charges', () => {
+  it('grants duplicate copies and fuses up to Lv.10 cleanly', () => {
     let state = createDefaultDeckState();
 
-    // Grant 2 duplicate copies of ignis_bolt (starts at 5 charges, 0 copies)
-    state = grantCardCopy(state, 'ignis_bolt', 2);
-    expect(state.ownedCards['ignis_bolt'].copies).toBe(2);
-    expect(state.ownedCards['ignis_bolt'].charges).toBe(15); // 5 + 2*5
+    state = grantCardCopy(state, 'gale_flight', 2);
+    expect(state.ownedCards['gale_flight'].copies).toBe(2);
+    expect(state.ownedCards['gale_flight'].charges).toBeNull();
 
-    // Fuse Lv.1 -> Lv.2 (costs 2 copies, keeps 15 charges without double-adding)
-    const fuseRes = fuseCard(state, 'ignis_bolt');
+    const fuseRes = fuseCard(state, 'gale_flight');
     expect(fuseRes.success).toBe(true);
     if (fuseRes.success) {
       state = fuseRes.state;
-      expect(state.ownedCards['ignis_bolt'].level).toBe(2);
-      expect(state.ownedCards['ignis_bolt'].copies).toBe(0);
-      expect(state.ownedCards['ignis_bolt'].charges).toBe(15);
+      expect(state.ownedCards['gale_flight'].level).toBe(2);
+      expect(state.ownedCards['gale_flight'].copies).toBe(0);
     }
 
-    // Cooldown-only card keeps charges: null
-    state = grantCardCopy(state, 'aegis_barrier', 2);
-    expect(state.ownedCards['aegis_barrier'].copies).toBe(2);
-    expect(state.ownedCards['aegis_barrier'].charges).toBeNull();
-
-    // Consuming a charge decrements by 1
-    state = consumeCardCharge(state, 'ignis_bolt');
-    expect(state.ownedCards['ignis_bolt'].charges).toBe(14);
+    state = consumeCardCharge(state, 'gale_flight');
+    expect(state.ownedCards['gale_flight'].charges).toBeNull();
   });
 
-  it('enforces max 3 Soul-Bound cards and auto-unlocks master catalog cards when bound', () => {
+  it('enforces max 3 Soul-Bound cards across focused cards', () => {
     let state = createDefaultDeckState();
 
-    const r1 = setSoulboundCard(state, 'ignis_bolt');
+    const r1 = setSoulboundCard(state, 'weapon');
     expect(r1.success).toBe(true);
     if (r1.success) state = r1.state;
 
-    // Bind a catalog card not yet in starter ownedCards ('blaze_nova')
-    const r2 = setSoulboundCard(state, 'blaze_nova');
+    const r2 = setSoulboundCard(state, 'gale_flight');
     expect(r2.success).toBe(true);
     if (r2.success) state = r2.state;
-    expect(state.ownedCards['blaze_nova']?.isSoulbound).toBe(true);
+    expect(state.ownedCards['gale_flight']?.isSoulbound).toBe(true);
 
-    const r3 = setSoulboundCard(state, 'veil_sanctuary');
+    const r3 = setSoulboundCard(state, 'i_am_atomic');
     expect(r3.success).toBe(true);
     if (r3.success) state = r3.state;
 
     // 4th soul-bound card is rejected
-    const r4 = setSoulboundCard(state, 'spell_nullifier');
+    const r4 = setSoulboundCard(state, 'igris_wrath');
     expect(r4.success).toBe(false);
     if (!r4.success) expect(r4.reason).toBe('max_soulbound_reached');
 
     // Clearing one frees a slot
-    state = clearSoulboundCard(state, 'blaze_nova');
-    expect(state.ownedCards['blaze_nova']?.isSoulbound).toBe(false);
-    const r4Retry = setSoulboundCard(state, 'spell_nullifier');
+    state = clearSoulboundCard(state, 'gale_flight');
+    expect(state.ownedCards['gale_flight']?.isSoulbound).toBe(false);
+    const r4Retry = setSoulboundCard(state, 'igris_wrath');
     expect(r4Retry.success).toBe(true);
   });
 
   it('equips and unequips 4-slot active deck without duplicate equips and updates combat style', () => {
     let state = createDefaultDeckState();
-    state = equipCardToActiveDeck(state, 'ignis_bolt', 0);
-    expect(state.activeDeck).toEqual(['ignis_bolt', 'gale_flight', 'phantom_cloak', null]);
+    state = equipCardToActiveDeck(state, 'accompany', 0);
+    expect(state.activeDeck).toEqual(['accompany', 'gale_flight', 'i_am_atomic', 'igris_wrath']);
 
     state = unequipActiveDeckSlot(state, 1);
-    expect(state.activeDeck).toEqual(['ignis_bolt', null, 'phantom_cloak', null]);
+    expect(state.activeDeck).toEqual(['accompany', null, 'i_am_atomic', 'igris_wrath']);
 
     state = setCombatStyle(state, 'TANK');
     expect(state.combatStyle).toBe('TANK');
@@ -195,16 +160,16 @@ describe('Milestone A: Master Card Catalog, Combat Styles & Player Deck Store', 
 
   it('tracks cardUsageCounts and sorts preferred cards for the Spinning Radial Dial', () => {
     let state = createDefaultDeckState();
-    state = recordCardUsage(state, 'aegis_barrier');
-    state = recordCardUsage(state, 'aegis_barrier');
-    state = recordCardUsage(state, 'ignis_bolt');
+    state = recordCardUsage(state, 'igris_wrath');
+    state = recordCardUsage(state, 'igris_wrath');
+    state = recordCardUsage(state, 'i_am_atomic');
 
-    expect(state.cardUsageCounts['aegis_barrier']).toBe(2);
-    expect(state.cardUsageCounts['ignis_bolt']).toBe(1);
+    expect(state.cardUsageCounts['igris_wrath']).toBe(2);
+    expect(state.cardUsageCounts['i_am_atomic']).toBe(1);
 
     const preferred = getPreferredCardIds(state);
-    expect(preferred[0]).toBe('aegis_barrier');
-    expect(preferred[1]).toBe('ignis_bolt');
+    expect(preferred[0]).toBe('igris_wrath');
+    expect(preferred[1]).toBe('i_am_atomic');
   });
 
   it('defaults character config to vroid_hunter (/models/hunter.glb) and migrates legacy ids', () => {

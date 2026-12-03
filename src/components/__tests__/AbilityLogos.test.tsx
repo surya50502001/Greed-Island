@@ -48,10 +48,10 @@ describe('AbilityLogos registry coverage', () => {
   it('renders ArcaneCardView in exact order: logo -> name -> rarity -> level/ownership', () => {
     const ownedHtml = renderToStaticMarkup(
       <ArcaneCardView
-        cardId="ignis_bolt"
-        name="Ignis Bolt"
+        cardId="i_am_atomic"
+        name="I Am Atomic"
         category="Vanguard"
-        rarity="Rare"
+        rarity="Mythic"
         level={3}
         owned
         equippedSlot={0}
@@ -60,9 +60,9 @@ describe('AbilityLogos registry coverage', () => {
       />
     );
 
-    const logoIdx = ownedHtml.indexOf('data-ability-logo="ignis_bolt"');
-    const nameIdx = ownedHtml.indexOf('Ignis Bolt');
-    const rarityIdx = ownedHtml.indexOf('Rare');
+    const logoIdx = ownedHtml.indexOf('data-ability-logo="i_am_atomic"');
+    const nameIdx = ownedHtml.indexOf('I Am Atomic');
+    const rarityIdx = ownedHtml.indexOf('Mythic');
     const statusIdx = ownedHtml.indexOf('Lv.3');
 
     expect(logoIdx).toBeGreaterThan(-1);
@@ -73,10 +73,10 @@ describe('AbilityLogos registry coverage', () => {
 
     const lockedCooldownHtml = renderToStaticMarkup(
       <ArcaneCardView
-        cardId="phantom_cloak"
-        name="Phantom Cloak"
+        cardId="gale_flight"
+        name="Gale Flight"
         category="Strider"
-        rarity="Mythic"
+        rarity="Rare"
         owned={false}
         cooldownSeconds={9}
       />

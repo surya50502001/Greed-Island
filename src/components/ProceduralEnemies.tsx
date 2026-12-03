@@ -15,6 +15,12 @@ import {
   getArenaGroundHeight,
   resolveArenaCollision,
 } from '../world/proceduralArena';
+import {
+  SAFE_CITY_CENTER,
+  SAFE_CITY_DOME_RADIUS,
+  distanceToSafeCityCenter,
+  isInsideSafeCityDome,
+} from '../world/safeCity';
 
 interface ProceduralEnemiesProps {
   enemiesRef: React.MutableRefObject<EnemyDomainState[]>;
@@ -33,6 +39,7 @@ interface ProceduralEnemiesProps {
   ) => boolean;
   maxRadius?: number;
   onPlayerHit?: (damage: number, enemyId: string) => void;
+  onEnemyKilled?: (species: string) => void;
   onWaveStatusChange?: (status: ArenaWaveStatus) => void;
   onWaveCleared?: (completedWave: number, bonusScore: number) => void;
 }
@@ -225,6 +232,7 @@ export function ProceduralEnemies({
   resolveCollisionFn = resolveArenaCollision,
   maxRadius = ARENA_PLAYABLE_RADIUS,
   onPlayerHit,
+  onEnemyKilled,
   onWaveStatusChange,
   onWaveCleared,
 }: ProceduralEnemiesProps) {
@@ -286,8 +294,9 @@ export function ProceduralEnemies({
     t0.position.x = playerPos.x;
     t0.position.y = playerPos.y;
     t0.position.z = playerPos.z;
+    const playerInSafeDome = isInsideSafeCityDome(playerPos.x, playerPos.z, playerPos.y);
     t0.isDead = isPlayerDead;
-    t0.isInvisible = isInvisible;
+    t0.isInvisible = isInvisible || playerInSafeDome;
     t0.isFlying = isFlying;
 
     const ws = waveStateRef.current;
@@ -329,6 +338,17 @@ export function ProceduralEnemies({
           enemy.position.x *= ratio;
           enemy.position.z *= ratio;
         }
+        // Keep hostile monsters outside Antokiba Haven Anti-Magic Sanctuary Dome
+        const cityDist = distanceToSafeCityCenter(enemy.position.x, enemy.position.z);
+        const minSafeClearance = SAFE_CITY_DOME_RADIUS + (isBoss ? 5.0 : 2.5);
+        if (cityDist < minSafeClearance) {
+          const cdx = enemy.position.x - SAFE_CITY_CENTER.x;
+          const cdz = enemy.position.z - SAFE_CITY_CENTER.z;
+          const nx = cityDist > 1e-4 ? cdx / cityDist : -1;
+          const nz = cityDist > 1e-4 ? cdz / cityDist : 0;
+          enemy.position.x = SAFE_CITY_CENTER.x + nx * minSafeClearance;
+          enemy.position.z = SAFE_CITY_CENTER.z + nz * minSafeClearance;
+        }
         enemy.position.y = getGroundHeightFn(enemy.position.x, enemy.position.z);
       }
 
@@ -342,6 +362,7 @@ export function ProceduralEnemies({
               ? 150
               : 100;
         dirty = true;
+        onEnemyKilled?.(enemy.species);
       }
       alivePrevMapRef.current.set(enemy.id, enemy.alive);
 

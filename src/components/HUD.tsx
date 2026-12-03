@@ -11,6 +11,10 @@ import { getMasterCard } from '../core/cards';
 import { COMBAT_STYLES } from '../core/combatStyles';
 import type { PlayerDeckState } from '../core/playerDeckStore';
 import {
+  SHOP_ITEM_MAP,
+  type PersistedPlayerState,
+} from '../core/playerPersistenceStore';
+import {
   ChargeIcon,
   EyeIcon,
   SwordIcon,
@@ -72,6 +76,13 @@ interface HUDProps {
   showInlineFlashStep?: boolean;
   onFlashStepStart?: () => void;
   onFlashStepEnd?: () => void;
+  persistence?: PersistedPlayerState;
+  isInSafeDome?: boolean;
+  isNearShop?: boolean;
+  onOpenShop?: () => void;
+  onMaterializeCard?: (itemId: string) => void;
+  onUsePotion?: () => void;
+  onQuickAccompany?: () => void;
 }
 
 export const HUD: React.FC<HUDProps> = ({
@@ -116,8 +127,24 @@ export const HUD: React.FC<HUDProps> = ({
   showInlineFlashStep = true,
   onFlashStepStart,
   onFlashStepEnd,
+  persistence,
+  isInSafeDome = false,
+  isNearShop = false,
+  onOpenShop,
+  onMaterializeCard,
+  onUsePotion,
+  onQuickAccompany,
 }) => {
   const activeStyle = deckState ? COMBAT_STYLES[deckState.combatStyle] : null;
+  const equippedArmor = persistence?.equippedArmorId
+    ? SHOP_ITEM_MAP.get(persistence.equippedArmorId)
+    : undefined;
+  const totalPotions = persistence
+    ? Object.values(persistence.potions).reduce((s, n) => s + (n > 0 ? n : 0), 0)
+    : 0;
+  const sealedCardEntries = persistence
+    ? Object.entries(persistence.sealedCards).filter(([, count]) => count > 0)
+    : [];
   void onOpenSettings;
   const isInvisible = invisTimer > 0;
   const invisPct = Math.max(0, Math.min(100, (invisTimer / INVISIBILITY_DURATION) * 100));
@@ -389,10 +416,78 @@ export const HUD: React.FC<HUDProps> = ({
             flexWrap: 'wrap',
             justifyContent: 'flex-start',
             alignSelf: 'flex-start',
-            maxWidth: hideKeyboardHints ? '200px' : '280px',
+            maxWidth: hideKeyboardHints ? '220px' : '320px',
             marginTop: hideKeyboardHints ? '36px' : undefined,
           }}
         >
+          {persistence && (
+            <div
+              style={{
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 18, 16, 0.86)',
+                border: '1px solid rgba(251, 191, 36, 0.55)',
+                color: '#fde047',
+                fontSize: '11px',
+                fontWeight: 700,
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {persistence.jenny.toLocaleString()} J
+            </div>
+          )}
+
+          {equippedArmor && (
+            <div
+              style={{
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(15, 23, 42, 0.85)',
+                border: '1px solid rgba(56, 189, 248, 0.5)',
+                color: '#bae6fd',
+                fontSize: '11px',
+                fontWeight: 600,
+              }}
+            >
+              {equippedArmor.name} (+{equippedArmor.defenseBonus ?? 0} DEF)
+            </div>
+          )}
+
+          {totalPotions > 0 && (
+            <button
+              type="button"
+              onClick={() => onUsePotion?.()}
+              style={{
+                pointerEvents: 'auto',
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(20, 42, 34, 0.88)',
+                border: '1px solid rgba(52, 211, 153, 0.65)',
+                color: '#a7f3d0',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Potion x{totalPotions} {hideKeyboardHints ? '' : '[H]'}
+            </button>
+          )}
+
+          {isInSafeDome && (
+            <div
+              style={{
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'rgba(8, 47, 73, 0.86)',
+                border: '1px solid rgba(34, 211, 238, 0.72)',
+                color: '#a5f3fc',
+                fontSize: '11px',
+                fontWeight: 700,
+              }}
+            >
+              Antokiba Haven · Anti-Magic Dome (Spells Sealed)
+            </div>
+          )}
 
           {multiplayerStatus && multiplayerStatus !== 'connected' && (
             <div
@@ -910,6 +1005,106 @@ export const HUD: React.FC<HUDProps> = ({
           </div>
         )}
 
+        {!isDead && isNearShop && (
+          <button
+            type="button"
+            onClick={() => onOpenShop?.()}
+            style={{
+              pointerEvents: 'auto',
+              padding: '7px 16px',
+              borderRadius: '999px',
+              background: 'linear-gradient(135deg, rgba(120, 53, 15, 0.92), rgba(30, 41, 59, 0.92))',
+              border: '1px solid rgba(251, 191, 36, 0.8)',
+              color: '#fef08a',
+              fontSize: '12px',
+              fontWeight: 800,
+              letterSpacing: '0.04em',
+              cursor: 'pointer',
+              boxShadow: '0 6px 20px rgba(251, 191, 36, 0.3)',
+            }}
+          >
+            {hideKeyboardHints
+              ? 'Tap: Antokiba Gear & Potion Shop'
+              : 'Press [E] or Click — Antokiba Quartermaster Shop'}
+          </button>
+        )}
+
+        {!isDead && sealedCardEntries.length > 0 && (
+          <div
+            style={{
+              pointerEvents: 'auto',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              padding: '6px 12px',
+              borderRadius: '10px',
+              background: 'rgba(15, 23, 42, 0.88)',
+              border: `1px solid ${
+                isInSafeDome ? 'rgba(56, 189, 248, 0.5)' : 'rgba(52, 211, 153, 0.7)'
+              }`,
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: 700,
+                color: isInSafeDome ? '#67e8f9' : '#6ee7b7',
+              }}
+            >
+              {isInSafeDome
+                ? 'Sealed Card Materials (Exit Dome / Accompany to Gain!):'
+                : 'Card Materials Ready:'}
+            </span>
+            {sealedCardEntries.map(([itemId, count]) => {
+              const def = SHOP_ITEM_MAP.get(itemId);
+              return (
+                <button
+                  key={itemId}
+                  type="button"
+                  onClick={() => onMaterializeCard?.(itemId)}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '6px',
+                    border: `1px solid ${
+                      isInSafeDome ? 'rgba(148, 163, 184, 0.45)' : 'rgba(16, 185, 129, 0.8)'
+                    }`,
+                    background: isInSafeDome
+                      ? 'rgba(30, 41, 59, 0.8)'
+                      : 'rgba(16, 185, 129, 0.25)',
+                    color: isInSafeDome ? '#cbd5e1' : '#ecfdf5',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {def?.name ?? itemId} x{count} · {isInSafeDome ? 'Sealed' : 'Gain!'}
+                </button>
+              );
+            })}
+            {isInSafeDome && onQuickAccompany && (
+              <button
+                type="button"
+                onClick={() => onQuickAccompany()}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '6px',
+                  border: '1px solid rgba(56, 189, 248, 0.75)',
+                  background: 'rgba(14, 116, 144, 0.45)',
+                  color: '#e0f2fe',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Accompany Out
+              </button>
+            )}
+          </div>
+        )}
+
         {!isDead && castBanner && (
           <div
             style={{
@@ -954,7 +1149,7 @@ export const HUD: React.FC<HUDProps> = ({
               const isCardActive =
                 ((cardId === 'flight' || cardId === 'gale_flight') && isFlying) ||
                 (cardId === 'weapon' && hasWeapon) ||
-                ((cardId === 'invisibility' || cardId === 'phantom_cloak') && isInvisible);
+                (cardId === 'invisibility' && isInvisible);
               const label = masterDef
                 ? masterDef.name
                 : def

@@ -307,7 +307,11 @@ export function Player({
   }, [scene, animations, mixamoGltf, swordMocapGltf, swordCombatPackGltf, archerCombatPackGltf]);
 
   const controllerRef = useRef<CharacterController>(
-    new CharacterController(0, 0, worldPhysics)
+    new CharacterController(
+      playerPosRef.current.x,
+      playerPosRef.current.z,
+      worldPhysics
+    )
   );
   const appliedSpawnKeyRef = useRef<string | null>(null);
 

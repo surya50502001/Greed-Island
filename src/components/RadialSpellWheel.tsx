@@ -21,14 +21,11 @@ interface RadialSpellWheelProps {
 }
 
 const PRIORITY_WHEEL_CARDS: AnyCardId[] = [
-  'igris_wrath',
-  'flame_spiral',
-  'i_am_atomic',
   'weapon',
   'gale_flight',
-  'blaze_nova',
-  'ignis_bolt',
-  'mend_pulse',
+  'i_am_atomic',
+  'igris_wrath',
+  'accompany',
 ];
 
 export const RadialSpellWheel: React.FC<RadialSpellWheelProps> = ({
