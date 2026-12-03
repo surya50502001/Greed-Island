@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { consumeMangaCameraPunch } from '../shaders/cleanSketchedNpr';
+import { consumeMangaCameraPunch, consumeMangaHitStop } from '../shaders/cleanSketchedNpr';
 import {
   ISLAND_WORLD_PHYSICS,
   WorldPhysicsProvider,
@@ -1224,6 +1224,10 @@ export function Player({
 
   useFrame(({ clock }, delta) => {
     const rawDt = Math.min(delta, 0.05);
+    const queuedHitStop = consumeMangaHitStop();
+    if (queuedHitStop > 0) {
+      hitStopTimerRef.current = Math.max(hitStopTimerRef.current, queuedHitStop);
+    }
     let dt = rawDt;
     if (hitStopTimerRef.current > 0) {
       hitStopTimerRef.current = Math.max(0, hitStopTimerRef.current - rawDt);

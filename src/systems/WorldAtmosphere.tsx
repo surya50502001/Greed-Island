@@ -167,15 +167,15 @@ export function WorldAtmosphere({
             col += shockTint * (skyWave * 0.58 + uAtomicShock.y * (1.0 - h) * 0.18);
           }
 
-          // Dramatic dark storm-ash zenith & crisp crimson-ember horizon during 10s+ Igris Furnace
+          // Crisp luminous twilight-amber horizon accent during Igris Furnace (zero dark murky wash)
           float furnaceSky = clamp(uIgrisFurnace.y, 0.0, 1.0);
           if (furnaceSky > 0.01) {
-            vec3 furnaceZenith = vec3(0.075, 0.06, 0.105);
-            vec3 furnaceEmber = vec3(0.52, 0.15, 0.045);
-            vec3 furnaceTarget = mix(furnaceEmber, furnaceZenith, smoothstep(0.0, 0.36, abs(h)));
-            col = mix(col, furnaceTarget, furnaceSky * 0.62);
+            vec3 furnaceZenith = vec3(0.22, 0.24, 0.38);
+            vec3 furnaceEmber = vec3(0.88, 0.36, 0.14);
+            vec3 furnaceTarget = mix(furnaceEmber, furnaceZenith, smoothstep(0.0, 0.34, abs(h)));
+            col = mix(col, furnaceTarget, furnaceSky * 0.30);
             float rimBand = exp(-abs(h - 0.03) * 14.0) * furnaceSky;
-            col += vec3(0.55, 0.18, 0.05) * rimBand * 0.42;
+            col += vec3(0.65, 0.25, 0.08) * rimBand * 0.32;
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -223,17 +223,17 @@ export function WorldAtmosphere({
       ambientRef.current.color
         .copy(dayAmbCol)
         .lerp(atomicAmbCol, b)
-        .lerp(furnaceAmbCol, furnaceInferno * 0.68);
+        .lerp(furnaceAmbCol, furnaceInferno * 0.38);
       ambientRef.current.intensity =
         (THREE.MathUtils.lerp(0.22, 0.32, b) +
           shockPulse * 0.14 -
           chargeTension * 0.04) *
-          (1 - furnaceInferno * 0.42);
+          (1 - furnaceInferno * 0.12);
     }
     if (hemiRef.current) {
       hemiRef.current.intensity =
         (THREE.MathUtils.lerp(0.72, 0.45, b) + shockPulse * 0.28) *
-        (1 - furnaceInferno * 0.36);
+        (1 - furnaceInferno * 0.10);
     }
 
     if (skyMeshRef.current) {

@@ -133,31 +133,30 @@ const NaNSanitizeShader = {
         }
       }
 
-      // Crisp Anime Contrast & Selective Warm-Ember Grading (zero peach/orange full-screen wash)
+      // Luminous Anime Contrast & Subtle Warm-Gold Highlight Grading (zero heavy dark wash)
       float furnaceGrade = clamp(uIgrisFurnace.y, 0.0, 1.0);
       float furnaceCharge = clamp(uIgrisFurnace.z, 0.0, 1.0);
       float furnaceFlash = clamp(uIgrisFurnace.w, 0.0, 1.0);
       if (furnaceGrade > 0.005 || furnaceCharge > 0.04 || furnaceFlash > 0.005) {
         float lumF = dot(col, vec3(0.299, 0.587, 0.114));
-        float gradeAmt = clamp(furnaceGrade * 0.85 + furnaceCharge * 0.22, 0.0, 1.0);
+        float gradeAmt = clamp(furnaceGrade * 0.65 + furnaceCharge * 0.18, 0.0, 1.0);
 
-        // Deep smoky slate shadows & rich punchy highlights so fiery crimson-gold tongues pop sharply
-        vec3 shadowTint = col * vec3(0.76, 0.72, 0.78);
-        vec3 midTint = col * vec3(0.98, 0.90, 0.86);
-        vec3 highTint = col * vec3(1.16, 1.02, 0.88);
+        vec3 shadowTint = col * vec3(0.94, 0.92, 0.96);
+        vec3 midTint = col * vec3(1.05, 0.98, 0.94);
+        vec3 highTint = col * vec3(1.18, 1.04, 0.88);
         vec3 graded = mix(shadowTint, midTint, smoothstep(0.08, 0.52, lumF));
         graded = mix(graded, highTint, smoothstep(0.48, 1.15, lumF));
 
         float gradedLum = dot(graded, vec3(0.299, 0.587, 0.114));
-        graded = mix(vec3(gradedLum), graded, 1.22);
+        graded = mix(vec3(gradedLum), graded, 1.16);
         col = mix(col, graded, gradeAmt);
 
         float vigDist = length(vUv - vec2(0.5));
-        float vigMask = smoothstep(0.38, 0.96, vigDist);
-        col = mix(col, col * vec3(0.48, 0.34, 0.34), vigMask * gradeAmt * 0.58);
+        float vigMask = smoothstep(0.52, 0.98, vigDist);
+        col = mix(col, col * vec3(0.84, 0.72, 0.70), vigMask * gradeAmt * 0.24);
 
         if (furnaceFlash > 0.01) {
-          col += vec3(0.45, 0.18, 0.04) * furnaceFlash * 0.35;
+          col += vec3(0.42, 0.18, 0.05) * furnaceFlash * 0.30;
         }
       }
 

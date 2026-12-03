@@ -46,6 +46,7 @@ const mangaImpactInternal = {
   endTimeMs: 0,
   durationMs: 75,
   pendingCamPunch: 0,
+  pendingHitStopSec: 0,
 };
 
 /**
@@ -56,13 +57,14 @@ export const sharedMangaImpactUniform = {
   value: new THREE.Vector4(0, 0, 0, 0), // x = active 0..1, y = progress 0..1
 };
 
-/** Trigger a brief high-contrast black/white manga impact frame and camera punch. */
-export function triggerMangaImpactFrame(durationMs = 75): void {
+/** Trigger a brief high-contrast black/white manga impact frame, hit-stop, and camera punch. */
+export function triggerMangaImpactFrame(durationMs = 75, hitStopSec = 0.065): void {
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const safeDur = Math.max(30, durationMs);
   mangaImpactInternal.durationMs = safeDur;
   mangaImpactInternal.endTimeMs = now + safeDur;
   mangaImpactInternal.pendingCamPunch = Math.max(mangaImpactInternal.pendingCamPunch, 1.0);
+  mangaImpactInternal.pendingHitStopSec = Math.max(mangaImpactInternal.pendingHitStopSec, hitStopSec);
   sharedMangaImpactUniform.value.set(1, 0, 0, 0);
 }
 
@@ -86,6 +88,13 @@ export function consumeMangaCameraPunch(): number {
   const p = mangaImpactInternal.pendingCamPunch;
   mangaImpactInternal.pendingCamPunch = 0;
   return p;
+}
+
+/** Consume queued brief hit-stop dilation triggered by `triggerMangaImpactFrame`. */
+export function consumeMangaHitStop(): number {
+  const h = mangaImpactInternal.pendingHitStopSec;
+  mangaImpactInternal.pendingHitStopSec = 0;
+  return h;
 }
 
 /**
