@@ -127,35 +127,31 @@ const NaNSanitizeShader = {
         }
       }
 
-      // Rich Anime Thermobaric Crimson-Gold Color Grading during 10s+ Igris Furnace Blast
+      // Crisp Anime Contrast & Selective Warm-Ember Grading (zero peach/orange full-screen wash)
       float furnaceGrade = clamp(uIgrisFurnace.y, 0.0, 1.0);
       float furnaceCharge = clamp(uIgrisFurnace.z, 0.0, 1.0);
       float furnaceFlash = clamp(uIgrisFurnace.w, 0.0, 1.0);
       if (furnaceGrade > 0.005 || furnaceCharge > 0.04 || furnaceFlash > 0.005) {
         float lumF = dot(col, vec3(0.299, 0.587, 0.114));
-        float gradeAmt = clamp(furnaceGrade * 0.92 + furnaceCharge * 0.24, 0.0, 1.0);
+        float gradeAmt = clamp(furnaceGrade * 0.85 + furnaceCharge * 0.22, 0.0, 1.0);
 
-        // Filmic shadow/midtone/highlight split-toning: obsidian-crimson shadows, molten amber highlights
-        vec3 shadowTint = col * vec3(0.92, 0.58, 0.52) + vec3(0.045, 0.006, 0.012);
-        vec3 midTint = col * vec3(1.18, 0.88, 0.62);
-        vec3 highTint = col * vec3(1.24, 1.05, 0.74);
+        // Deep smoky slate shadows & rich punchy highlights so fiery crimson-gold tongues pop sharply
+        vec3 shadowTint = col * vec3(0.76, 0.72, 0.78);
+        vec3 midTint = col * vec3(0.98, 0.90, 0.86);
+        vec3 highTint = col * vec3(1.16, 1.02, 0.88);
         vec3 graded = mix(shadowTint, midTint, smoothstep(0.08, 0.52, lumF));
-        graded = mix(graded, highTint, smoothstep(0.45, 1.15, lumF));
+        graded = mix(graded, highTint, smoothstep(0.48, 1.15, lumF));
 
-        // Gentle filmic saturation + contrast polish without blowing out
         float gradedLum = dot(graded, vec3(0.299, 0.587, 0.114));
-        graded = mix(vec3(gradedLum), graded, 1.16);
-        graded = pow(max(graded, vec3(0.0)), vec3(0.96, 1.0, 1.04));
+        graded = mix(vec3(gradedLum), graded, 1.22);
         col = mix(col, graded, gradeAmt);
 
-        // Warm crimson-amber edge vignette framing the towering pillar
         float vigDist = length(vUv - vec2(0.5));
-        float vigMask = smoothstep(0.34, 0.92, vigDist);
-        col = mix(col, col * vec3(0.68, 0.36, 0.30), vigMask * gradeAmt * 0.52);
+        float vigMask = smoothstep(0.38, 0.96, vigDist);
+        col = mix(col, col * vec3(0.48, 0.34, 0.34), vigMask * gradeAmt * 0.58);
 
-        // Brief golden impact concussion flash (clean, never whiteout)
         if (furnaceFlash > 0.01) {
-          col += vec3(0.62, 0.28, 0.07) * furnaceFlash * 0.42;
+          col += vec3(0.45, 0.18, 0.04) * furnaceFlash * 0.35;
         }
       }
 

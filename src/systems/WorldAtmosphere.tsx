@@ -167,15 +167,15 @@ export function WorldAtmosphere({
             col += shockTint * (skyWave * 0.58 + uAtomicShock.y * (1.0 - h) * 0.18);
           }
 
-          // Dramatic Crimson-Gold Furnace Horizon & Storm Sky during 10s+ Igris Wrath Blast
+          // Dramatic dark storm-ash zenith & crisp crimson-ember horizon during 10s+ Igris Furnace
           float furnaceSky = clamp(uIgrisFurnace.y, 0.0, 1.0);
           if (furnaceSky > 0.01) {
-            vec3 furnaceZenith = vec3(0.09, 0.04, 0.08);
-            vec3 furnaceEmber = vec3(1.05, 0.34, 0.08);
-            vec3 furnaceTarget = mix(furnaceEmber, furnaceZenith, smoothstep(0.0, 0.58, abs(h)));
-            col = mix(col, furnaceTarget, furnaceSky * 0.72);
-            float rimBand = exp(-abs(h - 0.06) * 10.0) * furnaceSky;
-            col += vec3(0.95, 0.42, 0.11) * rimBand * 0.52;
+            vec3 furnaceZenith = vec3(0.075, 0.06, 0.105);
+            vec3 furnaceEmber = vec3(0.52, 0.15, 0.045);
+            vec3 furnaceTarget = mix(furnaceEmber, furnaceZenith, smoothstep(0.0, 0.36, abs(h)));
+            col = mix(col, furnaceTarget, furnaceSky * 0.62);
+            float rimBand = exp(-abs(h - 0.03) * 14.0) * furnaceSky;
+            col += vec3(0.55, 0.18, 0.05) * rimBand * 0.42;
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -213,11 +213,11 @@ export function WorldAtmosphere({
       fogRef.current.color
         .copy(dayFogCol)
         .lerp(atomicFogCol, Math.min(1, b + shockPulse * 0.25))
-        .lerp(furnaceFogCol, furnaceInferno * 0.76);
+        .lerp(furnaceFogCol, furnaceInferno * 0.44);
       fogRef.current.density =
         THREE.MathUtils.lerp(0.00022, 0.0018, b) +
         shockPulse * 0.00035 +
-        furnaceInferno * 0.00075;
+        furnaceInferno * 0.00028;
     }
     if (ambientRef.current) {
       ambientRef.current.color

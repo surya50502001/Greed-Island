@@ -481,7 +481,7 @@ function createFlameSpiralMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     toneMapped: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: { value: 0 },
@@ -532,27 +532,29 @@ function createFlameSpiralMaterial(): THREE.ShaderMaterial {
         float n2 = flameNoise(vec2(vUv.x * 32.0 - uTime * 18.0, vUv.y * 10.0 + 3.1));
         float licks = smoothstep(0.24, 0.85, n1 * 0.65 + n2 * 0.45 + ribbonEdge * 0.35);
 
-        vec3 crimson = vec3(0.92, 0.15, 0.06);
-        vec3 amber = vec3(1.0, 0.46, 0.08);
-        vec3 whiteHot = vec3(1.0, 0.94, 0.64);
-        vec3 col = mix(crimson, amber, ribbonEdge);
-        col = mix(col, whiteHot, pow(ribbonEdge * n1, 1.4));
+        vec3 sootTip = vec3(0.06, 0.015, 0.015);
+        vec3 crimson = vec3(0.76, 0.06, 0.015);
+        vec3 amber = vec3(0.96, 0.34, 0.03);
+        vec3 goldVein = vec3(1.18, 0.76, 0.16);
+        vec3 col = mix(sootTip, crimson, smoothstep(0.15, 0.55, licks));
+        col = mix(col, amber, smoothstep(0.45, 0.85, ribbonEdge * n1));
+        col = mix(col, goldVein, pow(ribbonEdge * n1, 2.2));
 
-        float alpha = clamp(ribbonEdge * lengthMask * licks * uOpacity * 1.45, 0.0, 1.0);
-        gl_FragColor = vec4(col * 1.85, alpha);
+        float alpha = clamp(ribbonEdge * lengthMask * smoothstep(0.18, 0.65, licks) * uOpacity, 0.0, 0.90);
+        gl_FragColor = vec4(col, alpha);
       }
     `,
   });
 }
 
-/** Sukuna-style Furnace thermobaric crimson-gold firestorm pillar shader. */
+/** Sukuna-style Furnace textured multi-octave turbulent firestorm & dark smoke vortex shader. */
 function createIgrisFurnaceMaterial(isInnerCore = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     toneMapped: false,
     blending: isInnerCore ? THREE.AdditiveBlending : THREE.NormalBlending,
-    side: THREE.DoubleSide,
+    side: isInnerCore ? THREE.FrontSide : THREE.FrontSide,
     uniforms: {
       uTime: { value: 0 },
       uProgress: { value: 0 },
@@ -563,17 +565,28 @@ function createIgrisFurnaceMaterial(isInnerCore = false): THREE.ShaderMaterial {
       uniform float uTime;
       uniform float uProgress;
       varying vec2 vUv;
-      varying vec3 vNormalDir;
+      varying vec3 vNormView;
+      varying vec3 vViewPos;
       void main() {
         vUv = uv;
-        vNormalDir = normalize(normalMatrix * normal);
         vec3 p = position;
-        float flare = 1.0 + pow(vUv.y, 1.45) * 0.55;
+        float angle = atan(p.z, p.x);
+        float flare = 1.0 + pow(vUv.y, 1.55) * 0.48;
         p.xz *= flare;
-        float twist = sin(vUv.y * 9.0 - uTime * 8.5) * 0.14 * (0.2 + vUv.y);
+        float radialLen = max(0.001, length(p.xz));
+        vec2 radialDir = p.xz / radialLen;
+        // Organic billow & jagged rising flame silhouette ripples along column edges
+        float ripple =
+          sin(angle * 7.0 + vUv.y * 9.0 - uTime * 7.5) * 0.11 +
+          cos(angle * 13.0 - vUv.y * 14.0 + uTime * 11.0) * 0.055;
+        p.xz += radialDir * ripple * (0.25 + vUv.y * 0.85);
+        float twist = sin(vUv.y * 7.0 - uTime * 6.5) * 0.10 * vUv.y;
         p.x += twist;
-        p.z += cos(vUv.y * 8.0 - uTime * 7.8) * 0.14 * (0.2 + vUv.y);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        p.z += cos(vUv.y * 6.5 - uTime * 6.0) * 0.10 * vUv.y;
+        vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+        vViewPos = -mvPos.xyz;
+        vNormView = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * mvPos;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -582,7 +595,118 @@ function createIgrisFurnaceMaterial(isInnerCore = false): THREE.ShaderMaterial {
       uniform float uOpacity;
       uniform float uIsCore;
       varying vec2 vUv;
-      varying vec3 vNormalDir;
+      varying vec3 vNormView;
+      varying vec3 vViewPos;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.5);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      float fbm4(vec2 p) {
+        float sum = 0.0;
+        float amp = 0.5;
+        for (int i = 0; i < 4; i++) {
+          sum += amp * vnoise(p);
+          p = p * 2.07 + vec2(11.3, 17.7);
+          amp *= 0.5;
+        }
+        return sum;
+      }
+
+      void main() {
+        float yFade = smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.60, vUv.y);
+        // Periodic cylindrical wrap + diagonal spiral lift
+        float swirlU = vUv.x + vUv.y * 0.95;
+        vec2 baseUv = vec2(swirlU * 14.0, vUv.y * 8.0 - uTime * 3.8);
+
+        // 2-stage domain warp creates crisp billowing fire & smoke tendrils
+        float warpX = fbm4(baseUv + vec2(-uTime * 1.4, uTime * 0.9));
+        float warpY = fbm4(baseUv * 1.4 + vec2(5.2, -uTime * 2.4));
+        vec2 warped = vec2(swirlU * 18.0, vUv.y * 12.0 - uTime * 5.8) + vec2(warpX, warpY) * 2.6;
+
+        // Contrast-stretched FBM (full 0..1 dynamic range so gaps between flames carve cleanly!)
+        float rawBody = fbm4(warped);
+        float body = clamp((rawBody - 0.24) * 2.15, 0.0, 1.0);
+        float fineFlicker = clamp((fbm4(warped * 2.4 - vec2(0.0, uTime * 6.5)) - 0.25) * 2.1, 0.0, 1.0);
+        float tongueRibs = pow(0.5 + 0.5 * sin(swirlU * 56.548 + warpX * 6.2 - uTime * 5.2), 2.8);
+        float heat = body * 0.56 + fineFlicker * 0.22 + tongueRibs * 0.36;
+        // Thin out smoothly toward the upper crown into licking flame tips
+        heat -= smoothstep(0.45, 1.0, vUv.y) * 0.34;
+
+        vec3 col;
+        float alpha;
+        // Aggressive view-space silhouette fade eliminates all hard cone edges cleanly
+        float ndotv = abs(dot(normalize(vNormView), normalize(vViewPos)));
+        float edgeFeather = smoothstep(0.22, 0.76, ndotv);
+        if (uIsCore > 0.5) {
+          float coreMask = smoothstep(0.60, 0.94, heat);
+          if (coreMask < 0.02) discard;
+          vec3 cRed = vec3(0.72, 0.08, 0.015);
+          vec3 cOrange = vec3(0.98, 0.32, 0.03);
+          vec3 cGold = vec3(1.24, 0.76, 0.16);
+          col = mix(cRed, cOrange, coreMask);
+          col = mix(col, cGold, pow(coreMask, 2.0));
+          alpha = clamp(yFade * coreMask * edgeFeather * 0.56 * uOpacity, 0.0, 0.55);
+        } else {
+          // Bold dark volcanic smoke + sharp crimson/orange flames kept below whiteout bloom threshold
+          float edgeCut = smoothstep(0.42, 0.52, heat);
+          if (edgeCut < 0.02 || edgeFeather < 0.01) discard;
+
+          vec3 sootSmoke = vec3(0.045, 0.018, 0.018);
+          vec3 deepCrimson = vec3(0.68, 0.045, 0.012);
+          vec3 fireOrange = vec3(0.96, 0.28, 0.025);
+          vec3 hotGold = vec3(1.18, 0.68, 0.12);
+
+          col = mix(sootSmoke, deepCrimson, smoothstep(0.42, 0.62, heat));
+          col = mix(col, fireOrange, smoothstep(0.62, 0.80, heat));
+          col = mix(col, hotGold, pow(smoothstep(0.78, 0.96, heat), 1.6) * (1.0 - vUv.y * 0.3));
+
+          alpha = clamp(yFade * edgeCut * edgeFeather * 0.94 * uOpacity, 0.0, 0.94);
+        }
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
+/** Scorched crater + glowing magma fissure ground seal under Furnace detonation. */
+function createIgrisCraterMaterial(scorchTex: THREE.Texture): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.NormalBlending,
+    uniforms: {
+      uScorchMap: { value: scorchTex },
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uScorchMap;
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
 
       float hash21(vec2 p) {
         p = fract(p * vec2(127.1, 311.7));
@@ -602,34 +726,20 @@ function createIgrisFurnaceMaterial(isInnerCore = false): THREE.ShaderMaterial {
       }
 
       void main() {
-        float yFade = smoothstep(0.0, 0.025, vUv.y) * smoothstep(1.0, 0.60, vUv.y);
-        float swirl = vUv.x + vUv.y * 0.65;
-        float n1 = vnoise(vec2(swirl * 10.0 - uTime * 3.4, vUv.y * 5.5 - uTime * 8.5));
-        float n2 = vnoise(vec2(swirl * 22.0 + uTime * 4.6, vUv.y * 12.0 - uTime * 14.0));
-        float rib = 0.5 + 0.5 * sin(swirl * 31.4159 + n1 * 4.5 - uTime * 6.5);
-        float raw = n1 * 0.46 + n2 * 0.28 + rib * 0.30;
+        vec4 tex = texture2D(uScorchMap, vUv);
+        vec2 d = vUv - vec2(0.5);
+        float r = length(d) * 2.0;
+        if (r > 1.0) discard;
+        float n1 = vnoise(d * 28.0 + uTime * 0.18);
+        float n2 = vnoise(d * 56.0 - uTime * 0.35);
+        float scorchBody = (1.0 - smoothstep(0.32, 0.88, r + (n1 - 0.5) * 0.22));
+        float magmaCrack = smoothstep(0.83, 0.95, 1.0 - abs(n1 - n2) * 3.8) * scorchBody;
+        float fireRing = exp(-pow((r - 0.36) * 10.0, 2.0)) * (0.4 + 0.6 * sin(atan(d.y, d.x) * 16.0 - uTime * 5.0));
 
-        vec3 col;
-        float alpha;
-        if (uIsCore > 0.5) {
-          float coreMask = smoothstep(0.34, 0.90, raw);
-          vec3 coreCrimson = vec3(0.95, 0.12, 0.025);
-          vec3 coreAmber = vec3(1.35, 0.46, 0.07);
-          vec3 coreGold = vec3(1.65, 0.92, 0.24);
-          col = mix(coreCrimson, coreAmber, coreMask);
-          col = mix(col, coreGold, pow(coreMask * (1.0 - vUv.y * 0.3), 1.8));
-          alpha = clamp(yFade * (0.14 + coreMask * 0.52) * uOpacity, 0.0, 0.58);
-        } else {
-          vec3 soot = vec3(0.06, 0.008, 0.008);
-          vec3 bloodRed = vec3(0.76, 0.055, 0.018);
-          vec3 flameOrange = vec3(1.18, 0.34, 0.045);
-          vec3 hotGold = vec3(1.42, 0.78, 0.18);
-          col = mix(soot, bloodRed, smoothstep(0.24, 0.52, raw));
-          col = mix(col, flameOrange, smoothstep(0.50, 0.76, raw));
-          col = mix(col, hotGold, pow(smoothstep(0.74, 0.98, raw), 1.5) * (1.0 - vUv.y * 0.35));
-          float silhouetteFade = 0.28 + 0.72 * abs(vNormalDir.z);
-          alpha = clamp(yFade * smoothstep(0.32, 0.74, raw) * silhouetteFade * 0.84 * uOpacity, 0.0, 0.80);
-        }
+        vec3 ash = vec3(0.02, 0.012, 0.01);
+        vec3 ember = vec3(1.12, 0.24, 0.025);
+        vec3 col = mix(ash, ember, clamp(magmaCrack * 1.1 + fireRing * 0.55, 0.0, 1.0));
+        float alpha = clamp((scorchBody * 0.78 + tex.a * 0.35 + magmaCrack * 0.35 + fireRing * 0.25) * (1.0 - smoothstep(0.78, 1.0, r)) * uOpacity, 0.0, 0.88);
         if (alpha < 0.015) discard;
         gl_FragColor = vec4(col, alpha);
       }
@@ -1577,6 +1687,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const igrisFurnaceMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const igrisFurnaceCoreMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const igrisFurnaceDomeMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const igrisFurnaceSpiralMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
+    const igrisFurnaceScorchMeshRefs = useRef<Array<THREE.Mesh | null>>([]);
     const igrisArrowBuilds = useMemo(
       () => Array.from({ length: IGRIS_ARROW_POOL_SIZE }, () => buildSculptedGreatarrowGroup(1.35)),
       []
@@ -1869,6 +1981,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       igrisFurnaceCoreMaterials,
       igrisFurnaceDomeGeo,
       igrisFurnaceDomeMaterials,
+      igrisSpiralGeo,
+      igrisSpiralMaterials,
+      igrisScorchGeo,
+      igrisScorchMaterials,
       zoneGeo,
       zoneMaterials,
       decoyHologramGeo,
@@ -1939,7 +2055,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       const fsmats = Array.from({ length: FLAME_SPIRAL_POOL_SIZE }, () =>
         createFlameSpiralMaterial()
       );
-      const ifg = createAtomicColumnGeometry(1.0, 0.55, 1.38, 1.0, 32);
+      const ifg = createAtomicColumnGeometry(0.68, 0.42, 1.48, 1.0, 44);
       const ifmats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
         createIgrisFurnaceMaterial(false)
       );
@@ -1949,6 +2065,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       const ifDomeGeo = new THREE.SphereGeometry(1, 36, 22, 0, Math.PI * 2, 0, Math.PI * 0.56);
       const ifDomeMats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
         createIgrisDomeMaterial()
+      );
+      const isg = createFlameSpiralGeometry(4, 72, 0.44, 1.38, 1.0, 2.35);
+      const ismats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
+        createFlameSpiralMaterial()
       );
 
       const zg = new THREE.PlaneGeometry(12, 12);
@@ -1965,6 +2085,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       const acm = createAtomicMagicCircleMaterial();
       const ascm = createAtomicMagicCircleMaterial();
       const scorchTex = createDarkScorchCraterTexture(1024);
+      const iscGeo = new THREE.CircleGeometry(1, 48);
+      const iscMats = Array.from({ length: IGRIS_FURNACE_POOL_SIZE }, () =>
+        createIgrisCraterMaterial(scorchTex)
+      );
       const sealTex = createCrispMagicSealTexture(1024);
       const ascrG = new THREE.CircleGeometry(48, 48);
       const ascrM = new THREE.MeshBasicMaterial({
@@ -2068,6 +2192,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         igrisFurnaceCoreMaterials: ifCoreMats,
         igrisFurnaceDomeGeo: ifDomeGeo,
         igrisFurnaceDomeMaterials: ifDomeMats,
+        igrisSpiralGeo: isg,
+        igrisSpiralMaterials: ismats,
+        igrisScorchGeo: iscGeo,
+        igrisScorchMaterials: iscMats,
         zoneGeo: zg,
         zoneMaterials: zmats,
         decoyHologramGeo: dhg,
@@ -2136,6 +2264,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         for (const m of igrisFurnaceCoreMaterials) m.dispose();
         igrisFurnaceDomeGeo.dispose();
         for (const m of igrisFurnaceDomeMaterials) m.dispose();
+        igrisSpiralGeo.dispose();
+        for (const m of igrisSpiralMaterials) m.dispose();
+        igrisScorchGeo.dispose();
+        for (const m of igrisScorchMaterials) m.dispose();
         for (const ab of igrisArrowBuilds) ab.dispose();
         zoneGeo.dispose();
         for (const m of zoneMaterials) m.dispose();
@@ -2203,6 +2335,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       igrisFurnaceCoreMaterials,
       igrisFurnaceDomeGeo,
       igrisFurnaceDomeMaterials,
+      igrisSpiralGeo,
+      igrisSpiralMaterials,
+      igrisScorchGeo,
+      igrisScorchMaterials,
       igrisArrowBuilds,
       zoneGeo,
       zoneMaterials,
@@ -3487,11 +3623,15 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         const mesh = igrisFurnaceMeshRefs.current[i];
         const coreMesh = igrisFurnaceCoreMeshRefs.current[i];
         const domeMesh = igrisFurnaceDomeMeshRefs.current[i];
+        const spiralMesh = igrisFurnaceSpiralMeshRefs.current[i];
+        const scorchMesh = igrisFurnaceScorchMeshRefs.current[i];
         if (!mesh) continue;
         if (!furnace.active) {
           mesh.visible = false;
           if (coreMesh) coreMesh.visible = false;
           if (domeMesh) domeMesh.visible = false;
+          if (spiralMesh) spiralMesh.visible = false;
+          if (scorchMesh) scorchMesh.visible = false;
           continue;
         }
         furnace.life -= dt;
@@ -3500,6 +3640,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           mesh.visible = false;
           if (coreMesh) coreMesh.visible = false;
           if (domeMesh) domeMesh.visible = false;
+          if (spiralMesh) spiralMesh.visible = false;
+          if (scorchMesh) scorchMesh.visible = false;
           continue;
         }
         const p = 1 - furnace.life / furnace.maxLife;
@@ -3511,9 +3653,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
 
         mesh.visible = true;
         mesh.position.copy(furnace.pos);
-        mesh.rotation.y += dt * 4.2;
-        const radScale = furnace.radius * (0.45 + rise * 0.65) * pulse;
-        const heightScale = (28.0 + furnace.charge01 * 14.0) * (0.28 + rise * 0.72);
+        mesh.rotation.y += dt * 4.6;
+        // Sized cleanly so the sculpted dark-smoke & crimson-flame tornado reads sharply over the crater
+        const radScale = (3.1 + furnace.charge01 * 1.4) * (0.42 + rise * 0.58) * pulse;
+        const heightScale = (28.0 + furnace.charge01 * 12.0) * (0.28 + rise * 0.72);
         mesh.scale.set(radScale, heightScale, radScale);
 
         const mat = igrisFurnaceMaterials[i];
@@ -3524,24 +3667,45 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         if (coreMesh) {
           coreMesh.visible = true;
           coreMesh.position.copy(furnace.pos);
-          coreMesh.rotation.y -= dt * 6.2;
-          coreMesh.scale.set(radScale * 0.28, heightScale * 1.12, radScale * 0.28);
+          coreMesh.rotation.y -= dt * 7.2;
+          coreMesh.scale.set(radScale * 0.24, heightScale * 1.08, radScale * 0.24);
           const cMat = igrisFurnaceCoreMaterials[i];
           cMat.uniforms.uTime.value = tNow * 1.35 + 2.1;
           cMat.uniforms.uProgress.value = p;
-          cMat.uniforms.uOpacity.value = Math.min(1, p * 18) * fadeOut * 0.95;
+          cMat.uniforms.uOpacity.value = Math.min(1, p * 18) * fadeOut * 0.75;
+        }
+
+        if (spiralMesh) {
+          spiralMesh.visible = true;
+          spiralMesh.position.copy(furnace.pos);
+          spiralMesh.rotation.y += dt * 6.4;
+          spiralMesh.scale.set(radScale * 1.15, heightScale * 0.96, radScale * 1.15);
+          const spMat = igrisSpiralMaterials[i];
+          spMat.uniforms.uTime.value = tNow * 0.9;
+          spMat.uniforms.uProgress.value = p * 0.35;
+          spMat.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut * 0.92;
+        }
+
+        if (scorchMesh) {
+          scorchMesh.visible = true;
+          scorchMesh.position.set(furnace.pos.x, furnace.pos.y + 0.06, furnace.pos.z);
+          const scorchRad = (9.5 + furnace.charge01 * 3.5) * (0.35 + Math.min(1, p * 6) * 0.65);
+          scorchMesh.scale.setScalar(scorchRad);
+          const scMat = igrisScorchMaterials[i];
+          scMat.uniforms.uTime.value = tNow;
+          scMat.uniforms.uOpacity.value = Math.min(1, p * 14) * fadeOut;
         }
 
         if (domeMesh) {
-          const domeP = Math.min(1, p * 4.5);
-          const domeFade = p < 0.26 ? Math.min(1, p * 18) * (1 - p / 0.26) : 0;
+          const domeP = Math.min(1, p * 5.5);
+          const domeFade = p < 0.18 ? Math.min(1, p * 22) * (1 - p / 0.18) : 0;
           domeMesh.visible = domeFade > 0.01;
           domeMesh.position.copy(furnace.pos);
-          const domeRad = furnace.radius * (0.65 + domeP * 1.75);
+          const domeRad = (8.0 + furnace.charge01 * 4.5) * (0.5 + domeP * 1.45);
           domeMesh.scale.set(domeRad, domeRad * 0.85, domeRad);
           const dMat = igrisFurnaceDomeMaterials[i];
           dMat.uniforms.uTime.value = tNow;
-          dMat.uniforms.uOpacity.value = domeFade * 0.82;
+          dMat.uniforms.uOpacity.value = domeFade * 0.72;
         }
 
         const infernoVal = Math.min(1, p * 16) * fadeOut;
@@ -4626,6 +4790,31 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             }}
             geometry={igrisFurnaceDomeGeo}
             material={igrisFurnaceDomeMaterials[i]}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+        {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`igris-furnace-spiral-${i}`}
+            ref={(el) => {
+              igrisFurnaceSpiralMeshRefs.current[i] = el;
+            }}
+            geometry={igrisSpiralGeo}
+            material={igrisSpiralMaterials[i]}
+            visible={false}
+            frustumCulled={false}
+          />
+        ))}
+        {Array.from({ length: IGRIS_FURNACE_POOL_SIZE }).map((_, i) => (
+          <mesh
+            key={`igris-furnace-scorch-${i}`}
+            ref={(el) => {
+              igrisFurnaceScorchMeshRefs.current[i] = el;
+            }}
+            geometry={igrisScorchGeo}
+            material={igrisScorchMaterials[i]}
+            rotation={[-Math.PI / 2, 0, 0]}
             visible={false}
             frustumCulled={false}
           />
