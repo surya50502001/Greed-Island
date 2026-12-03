@@ -24,15 +24,39 @@ import {
   FloatingMonolithSpec,
   MonumentalStoneArchSpec,
   PHOTOREAL_WATER_LEVEL,
+  STONE_CELL_SALT,
+  TREE_CELL_SALT,
   fbm2D,
   getPhotorealGroundHeight,
   getPhotorealTerrainNormal,
   getValleyRiverCenterX,
   getValleyRiverHalfWidth,
   hash2D,
+  sampleCellStone,
   sampleCellTree,
   samplePhotorealBiome,
 } from '../world/photorealWorld';
+import {
+  STONE_NEAR_CELL_SIZE,
+  TREE_NEAR_CELL_SIZE,
+  getPropDamageRevision,
+  tickDestructibleProps,
+} from '../world/destructibleProps';
+import {
+  createAlpinePineCrownGeometry,
+  createAlpinePineTrunkGeometry,
+  createAncientElderCrownGeometry,
+  createAncientElderTrunkGeometry,
+  createAngularCragGeometry,
+  createColossalMonolithGeometry,
+  createColossalRedwoodCrownGeometry,
+  createColossalRedwoodTrunkGeometry,
+  createFlatSlabGeometry,
+  createMossyBoulderGeometry,
+  createOakCrownGeometry,
+  createOakTrunkGeometry,
+  createSplinteredStumpGeometry,
+} from '../world/nprNatureGeometry';
 import {
   getTerrainDamageRevision,
   sampleTerrainBlastFlora,
@@ -75,8 +99,15 @@ const RING2_SIZE = 11200;
 const RING2_SEGS = 112;
 const RING2_SNAP = 200;
 
-const MAX_NEAR_DECIDUOUS = 1350;
-const MAX_NEAR_PINE = 950;
+const MAX_NEAR_OAK = 720;
+const MAX_NEAR_ELDER = 520;
+const MAX_NEAR_PINE = 700;
+const MAX_NEAR_REDWOOD = 340;
+const MAX_STUMPS = 256;
+const MAX_STONES_MOSSY = 360;
+const MAX_STONES_CRAG = 280;
+const MAX_STONES_SLAB = 260;
+const MAX_STONES_MONOLITH = 180;
 const MAX_FAR_CANOPY = 9200;
 const MAX_GRASS_TUFTS = 4200;
 const MAX_WILDFLOWERS = 780;
@@ -295,49 +326,6 @@ function createFloatingMonolithGeometry(spec: FloatingMonolithSpec): THREE.Buffe
   return geo;
 }
 
-/** Sculpted flared organic twisted tree trunk BufferGeometry (no CylinderGeometry). */
-function createOrganicTrunkGeometry(height: number, baseRadius: number, topRadius: number): THREE.BufferGeometry {
-  const segU = 9;
-  const segV = 8;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let iv = 0; iv <= segV; iv++) {
-    const v = iv / segV;
-    const y = v * height;
-    const rootFlare = v < 0.22 ? Math.pow(1 - v / 0.22, 2) * baseRadius * 0.65 : 0;
-    const r = THREE.MathUtils.lerp(baseRadius, topRadius, Math.pow(v, 0.8)) + rootFlare;
-    const bendX = Math.sin(v * Math.PI * 1.1) * 0.22 * v;
-    const bendZ = Math.cos(v * Math.PI * 0.9) * 0.14 * v;
-
-    for (let iu = 0; iu <= segU; iu++) {
-      const u = iu / segU;
-      const ang = u * Math.PI * 2;
-      const buttress = v < 0.25 ? 1 + Math.sin(ang * 5) * 0.16 * (1 - v / 0.25) : 1;
-      positions.push(bendX + Math.cos(ang) * r * buttress, y, bendZ + Math.sin(ang) * r * buttress);
-      uvs.push(u, v * 2.5);
-    }
-  }
-
-  for (let iv = 0; iv < segV; iv++) {
-    for (let iu = 0; iu < segU; iu++) {
-      const a = iv * (segU + 1) + iu;
-      const b = a + 1;
-      const c = a + (segU + 1);
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
 /**
  * Builds a lush multi-frond botanical deciduous broadleaf canopy by assembling organically curved,
  * pitched leaf-cluster shells mapped to our runtime alpha-cutout leaf texture (zero spheres/cones!).
@@ -423,78 +411,6 @@ function createBotanicalCanopyGeometry(
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   return geo;
-}
-
-function createDeciduousCrownGeometry(): THREE.BufferGeometry {
-  const specs = [
-    // Lower skirt boughs
-    { cx: 1.5, cy: 4.5, cz: 0.4, size: 4.2, rotX: 0.35, rotY: 0.2, rotZ: 0.15, cup: 0.35, ao: 0.68 },
-    { cx: -1.6, cy: 4.7, cz: 0.9, size: 4.3, rotX: -0.25, rotY: 1.8, rotZ: -0.18, cup: 0.35, ao: 0.68 },
-    { cx: 0.2, cy: 4.6, cz: -1.7, size: 4.2, rotX: 0.30, rotY: 3.3, rotZ: 0.12, cup: 0.35, ao: 0.66 },
-    { cx: -0.3, cy: 4.8, cz: 1.6, size: 4.1, rotX: -0.32, rotY: 4.9, rotZ: -0.1, cup: 0.35, ao: 0.70 },
-    // Mid billowing oak lobes
-    { cx: 1.9, cy: 6.3, cz: -1.0, size: 4.7, rotX: 0.22, rotY: 0.9, rotZ: 0.2, cup: 0.38, ao: 0.84 },
-    { cx: -1.8, cy: 6.5, cz: -1.1, size: 4.6, rotX: 0.28, rotY: 2.6, rotZ: -0.22, cup: 0.38, ao: 0.82 },
-    { cx: 0.9, cy: 6.6, cz: 1.7, size: 4.6, rotX: -0.24, rotY: 4.1, rotZ: 0.16, cup: 0.38, ao: 0.86 },
-    { cx: -1.2, cy: 6.4, cz: 1.4, size: 4.5, rotX: -0.22, rotY: 5.5, rotZ: -0.15, cup: 0.38, ao: 0.84 },
-    // Crossed vertical volume cards so canopy stays thick from side AND overhead cliff vistas!
-    { cx: 0.0, cy: 6.2, cz: 0.0, size: 5.6, rotX: 1.28, rotY: 0.4, rotZ: 0.0, cup: 0.28, ao: 0.92 },
-    { cx: 0.3, cy: 7.7, cz: -0.2, size: 5.0, rotX: 1.42, rotY: 1.9, rotZ: 0.08, cup: 0.32, ao: 1.02 },
-    // Sunlit top crown lobes
-    { cx: 0.9, cy: 8.2, cz: 0.5, size: 4.0, rotX: 0.18, rotY: 1.2, rotZ: 0.12, cup: 0.34, ao: 1.04 },
-    { cx: -0.8, cy: 8.3, cz: -0.6, size: 4.1, rotX: -0.16, rotY: 3.7, rotZ: -0.1, cup: 0.34, ao: 1.05 },
-  ];
-  return createBotanicalCanopyGeometry(specs);
-}
-
-function createPineCrownGeometry(): THREE.BufferGeometry {
-  const specs: Array<{
-    cx: number;
-    cy: number;
-    cz: number;
-    size: number;
-    rotX: number;
-    rotY: number;
-    rotZ: number;
-    cup: number;
-    ao: number;
-  }> = [];
-  // 5 layered radiating evergreen conifer bough tiers tapering cleanly to spire tip
-  const tiers = [
-    { y: 3.2, size: 5.2, ao: 0.65 },
-    { y: 5.3, size: 4.5, ao: 0.76 },
-    { y: 7.4, size: 3.8, ao: 0.88 },
-    { y: 9.4, size: 3.0, ao: 0.98 },
-    { y: 11.2, size: 2.1, ao: 1.08 },
-  ];
-  for (let i = 0; i < tiers.length; i++) {
-    const t = tiers[i];
-    // Horizontal drooping conifer bough whorl
-    specs.push({
-      cx: 0,
-      cy: t.y,
-      cz: 0,
-      size: t.size,
-      rotX: Math.PI * 0.5 + 0.12,
-      rotY: i * 1.15,
-      rotZ: 0.08,
-      cup: 0.42,
-      ao: t.ao,
-    });
-    // Crossed vertical spire frond
-    specs.push({
-      cx: 0,
-      cy: t.y + 0.6,
-      cz: 0,
-      size: t.size * 0.92,
-      rotX: 0.08,
-      rotY: i * 1.57 + 0.4,
-      rotZ: 0,
-      cup: 0.24,
-      ao: t.ao + 0.04,
-    });
-  }
-  return createBotanicalCanopyGeometry(specs);
 }
 
 /** Lush compact multi-card canopy cluster for the endless 9,200-tree distant valley forest sea. */
@@ -1068,6 +984,151 @@ function createStratifiedRockMaterial(
   return mat;
 }
 
+/**
+ * Stylized NPR + realistic stratified stone shader for instanced boulders, crags, river slabs, and giant monoliths.
+ * Combines planar granite/sandstone mineral detail, 3-band NPR cel lighting, screen-space crevice hatching,
+ * and grazing silhouette ink contour accent while honoring craters and atmospheric haze.
+ */
+function createStylizedRockPropMaterial(
+  detailNormal: THREE.DataTexture,
+  detailRough: THREE.DataTexture
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    vertexColors: true,
+    roughness: 0.88,
+    metalness: 0.04,
+    normalMap: detailNormal,
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughnessMap: detailRough,
+    envMapIntensity: 0.3,
+  });
+  mat.customProgramCacheKey = () => 'npr_stylized_stone_prop_v1_igris';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSunDir = sharedSunDirUniform;
+    shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
+    shader.uniforms.uIgrisFurnace = sharedIgrisFurnaceUniform;
+    shader.uniforms.uIgrisCraterGeom = sharedIgrisCraterGeomUniform;
+    shader.uniforms.uIgrisCraterState = sharedIgrisCraterStateUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vRockWPos;
+        varying vec3 vRockWNorm;
+        varying float vRockCamDist;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 wp4 = modelMatrix * vec4(transformed, 1.0);
+        vec3 wnLocal = objectNormal;
+        #ifdef USE_INSTANCING
+          wp4 = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          wnLocal = mat3(instanceMatrix) * objectNormal;
+        #endif
+        vRockWPos = wp4.xyz;
+        vRockWNorm = normalize(mat3(modelMatrix) * wnLocal);
+        vRockCamDist = length(cameraPosition - wp4.xyz);`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uSunDir;
+        uniform vec3 uIgrisOrigin;
+        uniform vec4 uIgrisFurnace;
+        uniform vec4 uIgrisCraterGeom[4];
+        uniform vec4 uIgrisCraterState[4];
+        varying vec3 vRockWPos;
+        varying vec3 vRockWNorm;
+        varying float vRockCamDist;
+        float rpHash(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.5);
+          return fract(p.x * p.y);
+        }
+        float rpNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(rpHash(i), rpHash(i + vec2(1.0, 0.0)), u.x),
+            mix(rpHash(i + vec2(0.0, 1.0)), rpHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 wnR = normalize(vRockWNorm);
+        float strataWarp = rpNoise(vRockWPos.xz * 0.24 + vRockWPos.y * 0.08) * 3.2;
+        float vein = sin(vRockWPos.y * 2.6 + strataWarp + rpNoise(vRockWPos.xz * 0.65) * 2.1);
+        float mineralGrain = rpNoise(vRockWPos.xy * 1.4 + vRockWPos.yz * 1.3);
+        vec3 mineralCol = mix(vec3(0.46, 0.44, 0.43), vec3(0.84, 0.80, 0.75), mineralGrain * 0.72 + (vein * 0.5 + 0.5) * 0.28);
+        diffuseColor.rgb = diffuseColor.rgb * mineralCol * 1.48;
+        float creviceBand = smoothstep(0.62, 0.96, abs(vein));
+        diffuseColor.rgb *= mix(1.0, 0.76, creviceBand * 0.35);`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `vec3 wnLit = normalize(vRockWNorm);
+        vec3 sunN = normalize(uSunDir);
+        vec3 viewD = normalize(cameraPosition - vRockWPos);
+        float nDotL = dot(wnLit, sunN);
+
+        // Stylized NPR 3-band geological cel terminator with crisp shadow cool-shift
+        float celMid = smoothstep(-0.16, 0.14, nDotL);
+        float celHi = smoothstep(0.42, 0.72, nDotL);
+        float celLight = mix(0.56, mix(0.95, 1.24, celHi), celMid);
+        vec3 nprRockTint = mix(vec3(0.75, 0.82, 0.98), vec3(1.06, 1.02, 0.93), celMid);
+        gl_FragColor.rgb *= celLight * nprRockTint;
+
+        // Clean NPR shadow ink pen hatching in shadowed cleavage faces (distance faded)
+        float distFade = 1.0 - smoothstep(26.0, 125.0, vRockCamDist);
+        if (nDotL < -0.08 && distFade > 0.01) {
+          float diag = sin((gl_FragCoord.x + gl_FragCoord.y) * 0.78);
+          float hatch = smoothstep(0.28, 0.78, diag) * smoothstep(-0.08, -0.58, nDotL) * distFade;
+          gl_FragColor.rgb *= 1.0 - hatch * 0.32;
+        }
+
+        // Crisp NPR grazing ink rim outline along silhouette rock edges
+        float rimN = abs(dot(wnLit, viewD));
+        float inkRim = (1.0 - smoothstep(0.11, 0.26, rimN)) * distFade;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.06, 0.055, 0.065), inkRim * 0.72);
+
+        // Crater scorch & Igris blast flash
+        for (int ci = 0; ci < 4; ci++) {
+          vec4 cg = uIgrisCraterGeom[ci];
+          if (cg.z > 0.1) {
+            float dC = length(vRockWPos.xz - cg.xy);
+            if (dC < cg.w) {
+              vec4 cs = uIgrisCraterState[ci];
+              float sAmt = (1.0 - smoothstep(cg.z, cg.w, dC)) * cs.x;
+              gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.05, 0.036, 0.03), clamp(sAmt * 0.84, 0.0, 0.88));
+              gl_FragColor.rgb += vec3(1.15, 0.32, 0.05) * sAmt * cs.y * 0.35;
+            }
+          }
+        }
+        if (uIgrisFurnace.y > 0.005) {
+          float distFI = length(vRockWPos.xz - uIgrisOrigin.xz);
+          float waveFI = uIgrisFurnace.x >= 0.0 ? exp(-pow((distFI - uIgrisFurnace.x) / 22.0, 2.0)) * uIgrisFurnace.y : 0.0;
+          gl_FragColor.rgb += vec3(1.05, 0.34, 0.09) * waveFI * 0.45;
+        }
+
+        // Atmospheric distance aerial haze
+        float aerialR = 1.0 - exp(-max(0.0, vRockCamDist - 220.0) * 0.00058);
+        vec3 rockHaze = mix(vec3(0.46, 0.62, 0.80), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, rockHaze, clamp(aerialR * 0.72, 0.0, 0.78));
+        #include <dithering_fragment>`
+      );
+  };
+  return mat;
+}
+
 /** Photoreal animated winding river PBR water shader (Fresnel reflections, scrolling wave ripples, nuclear shockwave heave). */
 function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -1186,7 +1247,7 @@ function injectPhotorealFoliageShader(
   isBark = false
 ): void {
   mat.customProgramCacheKey = () =>
-    `photoreal_foliage_v4_${windAmp.toFixed(2)}_${maxH.toFixed(1)}_${isFarSea ? 1 : 0}_${isBark ? 1 : 0}`;
+    `photoreal_npr_foliage_v5_${windAmp.toFixed(2)}_${maxH.toFixed(1)}_${isFarSea ? 1 : 0}_${isBark ? 1 : 0}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
@@ -1210,6 +1271,7 @@ function injectPhotorealFoliageShader(
         uniform vec4 uIgrisCataclysm;
         varying float vFolHFrac;
         varying vec3 vFolWPos;
+        varying vec3 vFolWNorm;
         varying float vFolCamDist;`
       )
       .replace(
@@ -1252,10 +1314,13 @@ function injectPhotorealFoliageShader(
         '#include <project_vertex>',
         `#include <project_vertex>
         vec4 fw4 = modelMatrix * vec4(transformed, 1.0);
+        vec3 fwnLocal = objectNormal;
         #ifdef USE_INSTANCING
           fw4 = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          fwnLocal = mat3(instanceMatrix) * objectNormal;
         #endif
         vFolWPos = fw4.xyz;
+        vFolWNorm = normalize(mat3(modelMatrix) * fwnLocal);
         vFolCamDist = length(cameraPosition - fw4.xyz);`
       );
 
@@ -1270,14 +1335,34 @@ function injectPhotorealFoliageShader(
         uniform vec4 uIgrisCraterState[4];
         varying float vFolHFrac;
         varying vec3 vFolWPos;
+        varying vec3 vFolWNorm;
         varying float vFolCamDist;`
       )
       .replace(
         '#include <dithering_fragment>',
-        `// Warm sunlit leaf subsurface scattering translucency
-        ${isBark ? '' : `vec3 viewD = normalize(cameraPosition - vFolWPos);
-        float sss = pow(clamp(dot(viewD, -normalize(uSunDir)), 0.0, 1.0), 3.0);
-        gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.55, 0.65, 0.18) * sss * 0.42;`}
+        `// Stylized Botanical NPR cel diffuse bands, cool shadow shift, and subtle ink hatching
+        vec3 nW = normalize(vFolWNorm);
+        vec3 sunN = normalize(uSunDir);
+        vec3 viewD = normalize(cameraPosition - vFolWPos);
+        float nDotL = dot(nW, sunN);
+        float celMid = smoothstep(-0.18, 0.14, nDotL);
+        float celHi = smoothstep(0.38, 0.68, nDotL);
+        float celLight = mix(0.68, mix(0.98, 1.24, celHi), celMid);
+        vec3 nprTint = mix(vec3(0.78, 0.86, 0.99), vec3(1.06, 1.02, 0.92), celMid);
+        gl_FragColor.rgb *= celLight * nprTint;
+
+        float hatchDist = 1.0 - smoothstep(22.0, 95.0, vFolCamDist);
+        if (nDotL < -0.10 && hatchDist > 0.01) {
+          float diag = sin((gl_FragCoord.x + gl_FragCoord.y) * 0.78);
+          float hatchMask = smoothstep(0.28, 0.76, diag) * smoothstep(-0.10, -0.58, nDotL) * hatchDist;
+          gl_FragColor.rgb *= 1.0 - hatchMask * ${isBark ? '0.32' : '0.16'};
+        }
+        ${isBark ? `float barkRim = (1.0 - smoothstep(0.12, 0.27, abs(dot(nW, viewD)))) * hatchDist;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.065, 0.055, 0.055), barkRim * 0.68);` : ''}
+
+        // Warm sunlit leaf subsurface scattering translucency
+        ${isBark ? '' : `float sss = pow(clamp(dot(viewD, -sunN), 0.0, 1.0), 3.0);
+        gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.55, 0.65, 0.18) * sss * 0.44;`}
 
         // Persistent scorched canopy/trunk char & smoldering ember tips near carved nuclear craters
         for (int ci = 0; ci < 4; ci++) {
@@ -1323,10 +1408,19 @@ export function PhotorealProceduralWorld({
   const ring2Ref = useRef<THREE.Mesh>(null);
   const riverRef = useRef<THREE.Mesh>(null);
 
-  const decidTrunkRef = useRef<THREE.InstancedMesh>(null);
-  const decidCrownRef = useRef<THREE.InstancedMesh>(null);
+  const oakTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const oakCrownRef = useRef<THREE.InstancedMesh>(null);
+  const elderTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const elderCrownRef = useRef<THREE.InstancedMesh>(null);
   const pineTrunkRef = useRef<THREE.InstancedMesh>(null);
   const pineCrownRef = useRef<THREE.InstancedMesh>(null);
+  const redwoodTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const redwoodCrownRef = useRef<THREE.InstancedMesh>(null);
+  const stumpRef = useRef<THREE.InstancedMesh>(null);
+  const mossyBoulderRef = useRef<THREE.InstancedMesh>(null);
+  const angularCragRef = useRef<THREE.InstancedMesh>(null);
+  const flatSlabRef = useRef<THREE.InstancedMesh>(null);
+  const colossalMonolithRef = useRef<THREE.InstancedMesh>(null);
   const farCanopyRef = useRef<THREE.InstancedMesh>(null);
   const grassRef = useRef<THREE.InstancedMesh>(null);
   const flowerRef = useRef<THREE.InstancedMesh>(null);
@@ -1344,11 +1438,14 @@ export function PhotorealProceduralWorld({
     riverZ: Number.NaN,
     nearTreeX: Number.NaN,
     nearTreeZ: Number.NaN,
+    nearStoneX: Number.NaN,
+    nearStoneZ: Number.NaN,
     farTreeX: Number.NaN,
     farTreeZ: Number.NaN,
     grassX: Number.NaN,
     grassZ: Number.NaN,
     dmgRev: -1,
+    propRev: -1,
   });
 
   const assets = useMemo(() => {
@@ -1372,41 +1469,56 @@ export function PhotorealProceduralWorld({
       texPack.terrainDetailRoughnessMap
     );
 
-    const decidTrunkGeo = createOrganicTrunkGeometry(4.8, 0.42, 0.16);
-    const pineTrunkGeo = createOrganicTrunkGeometry(6.4, 0.36, 0.11);
+    const oakTrunkGeo = createOakTrunkGeometry();
+    const elderTrunkGeo = createAncientElderTrunkGeometry();
+    const pineTrunkGeo = createAlpinePineTrunkGeometry();
+    const redwoodTrunkGeo = createColossalRedwoodTrunkGeometry();
+    const stumpGeo = createSplinteredStumpGeometry();
     const barkMat = new THREE.MeshStandardMaterial({
       map: texPack.barkAlbedoMap,
       normalMap: texPack.barkNormalMap,
-      normalScale: new THREE.Vector2(1.1, 1.1),
-      roughness: 0.92,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      vertexColors: true,
+      roughness: 0.9,
       metalness: 0.02,
       envMapIntensity: 0.25,
     });
-    injectPhotorealFoliageShader(barkMat, 0.04, 6.0, false, true);
+    injectPhotorealFoliageShader(barkMat, 0.04, 11.5, false, true);
 
-    const decidCrownGeo = createDeciduousCrownGeometry();
+    const oakCrownGeo = createOakCrownGeometry();
+    const elderCrownGeo = createAncientElderCrownGeometry();
     const decidCrownMat = new THREE.MeshStandardMaterial({
       map: texPack.deciduousLeafMap,
       alphaTest: 0.42,
       side: THREE.DoubleSide,
       vertexColors: true,
-      roughness: 0.84,
+      roughness: 0.82,
       metalness: 0.02,
-      envMapIntensity: 0.32,
+      envMapIntensity: 0.34,
     });
-    injectPhotorealFoliageShader(decidCrownMat, 0.22, 9.5, false);
+    injectPhotorealFoliageShader(decidCrownMat, 0.22, 11.2, false);
 
-    const pineCrownGeo = createPineCrownGeometry();
+    const pineCrownGeo = createAlpinePineCrownGeometry();
+    const redwoodCrownGeo = createColossalRedwoodCrownGeometry();
     const pineCrownMat = new THREE.MeshStandardMaterial({
       map: texPack.pineFrondMap,
       alphaTest: 0.36,
       side: THREE.DoubleSide,
       vertexColors: true,
-      roughness: 0.86,
+      roughness: 0.84,
       metalness: 0.02,
-      envMapIntensity: 0.28,
+      envMapIntensity: 0.3,
     });
-    injectPhotorealFoliageShader(pineCrownMat, 0.18, 12.0, false);
+    injectPhotorealFoliageShader(pineCrownMat, 0.18, 13.5, false);
+
+    const mossyBoulderGeo = createMossyBoulderGeometry();
+    const angularCragGeo = createAngularCragGeometry();
+    const flatSlabGeo = createFlatSlabGeometry();
+    const colossalMonolithGeo = createColossalMonolithGeometry();
+    const stonePropMat = createStylizedRockPropMaterial(
+      texPack.terrainDetailNormalMap,
+      texPack.terrainDetailRoughnessMap
+    );
 
     const farCanopyGeo = createFarCanopySeaGeometry();
     const farCanopyMat = new THREE.MeshStandardMaterial({
@@ -1463,13 +1575,23 @@ export function PhotorealProceduralWorld({
       archGeos,
       monolithGeos,
       rockMat,
-      decidTrunkGeo,
+      oakTrunkGeo,
+      elderTrunkGeo,
       pineTrunkGeo,
+      redwoodTrunkGeo,
+      stumpGeo,
       barkMat,
-      decidCrownGeo,
+      oakCrownGeo,
+      elderCrownGeo,
       decidCrownMat,
       pineCrownGeo,
+      redwoodCrownGeo,
       pineCrownMat,
+      mossyBoulderGeo,
+      angularCragGeo,
+      flatSlabGeo,
+      colossalMonolithGeo,
+      stonePropMat,
       farCanopyGeo,
       farCanopyMat,
       shrubGeo,
@@ -1493,13 +1615,23 @@ export function PhotorealProceduralWorld({
       assets.archGeos.forEach((g) => g.dispose());
       assets.monolithGeos.forEach((g) => g.dispose());
       assets.rockMat.dispose();
-      assets.decidTrunkGeo.dispose();
+      assets.oakTrunkGeo.dispose();
+      assets.elderTrunkGeo.dispose();
       assets.pineTrunkGeo.dispose();
+      assets.redwoodTrunkGeo.dispose();
+      assets.stumpGeo.dispose();
       assets.barkMat.dispose();
-      assets.decidCrownGeo.dispose();
+      assets.oakCrownGeo.dispose();
+      assets.elderCrownGeo.dispose();
       assets.decidCrownMat.dispose();
       assets.pineCrownGeo.dispose();
+      assets.redwoodCrownGeo.dispose();
       assets.pineCrownMat.dispose();
+      assets.mossyBoulderGeo.dispose();
+      assets.angularCragGeo.dispose();
+      assets.flatSlabGeo.dispose();
+      assets.colossalMonolithGeo.dispose();
+      assets.stonePropMat.dispose();
       assets.farCanopyGeo.dispose();
       assets.farCanopyMat.dispose();
       assets.shrubGeo.dispose();
@@ -1511,7 +1643,9 @@ export function PhotorealProceduralWorld({
     };
   }, [assets]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, delta) => {
+    tickDestructibleProps(Math.min(0.05, delta));
+
     const px = playerPosRef.current.x;
     const pz = playerPosRef.current.z;
     const snap = snapRef.current;
@@ -1519,6 +1653,11 @@ export function PhotorealProceduralWorld({
     const dmgDirty = curDmgRev !== snap.dmgRev;
     if (dmgDirty) {
       snap.dmgRev = curDmgRev;
+    }
+    const curPropRev = getPropDamageRevision();
+    const propDirty = curPropRev !== snap.propRev;
+    if (propDirty) {
+      snap.propRev = curPropRev;
     }
 
     // 1. Update 3-Ring Nested Terrain Clipmap seamlessly around player (and immediately on crater impact!)
@@ -1556,81 +1695,235 @@ export function PhotorealProceduralWorld({
       updateValleyRiverRibbon(assets.riverGeo, riverZ, 2400, 240, 8);
     }
 
-    // 3. Stream Near/Mid High-Detail Forest Trees (0..310m, 14m cells -> dense photoreal trunks & leaf fronds!)
-    const nearCell = 14;
+    // 3. Stream Near/Mid High-Detail Varied Forest Trees & Giant Groves (0..310m, 14m cells)
+    const nearCell = TREE_NEAR_CELL_SIZE;
     const ntX = Math.round(px / (nearCell * 2)) * (nearCell * 2);
     const ntZ = Math.round(pz / (nearCell * 2)) * (nearCell * 2);
-    if (dmgDirty || ntX !== snap.nearTreeX || ntZ !== snap.nearTreeZ) {
+    if (dmgDirty || propDirty || ntX !== snap.nearTreeX || ntZ !== snap.nearTreeZ) {
       snap.nearTreeX = ntX;
       snap.nearTreeZ = ntZ;
 
-      const dTrunk = decidTrunkRef.current;
-      const dCrown = decidCrownRef.current;
+      const oTrunk = oakTrunkRef.current;
+      const oCrown = oakCrownRef.current;
+      const eTrunk = elderTrunkRef.current;
+      const eCrown = elderCrownRef.current;
       const pTrunk = pineTrunkRef.current;
       const pCrown = pineCrownRef.current;
+      const rTrunk = redwoodTrunkRef.current;
+      const rCrown = redwoodCrownRef.current;
+      const stumps = stumpRef.current;
 
-      if (dTrunk && dCrown && pTrunk && pCrown) {
-        const radiusCells = reducedEffects ? 17 : 22; // ~308m radius
+      if (oTrunk && oCrown && eTrunk && eCrown && pTrunk && pCrown && rTrunk && rCrown && stumps) {
+        const radiusCells = reducedEffects ? 17 : 22;
         const cOriginX = Math.round(ntX / nearCell);
         const cOriginZ = Math.round(ntZ / nearCell);
-        const maxDecid = reducedEffects ? 820 : MAX_NEAR_DECIDUOUS;
-        const maxPine = reducedEffects ? 580 : MAX_NEAR_PINE;
-        let dTrunkCount = 0;
-        let dCrownCount = 0;
-        let pTrunkCount = 0;
-        let pCrownCount = 0;
+        const maxOak = reducedEffects ? 420 : MAX_NEAR_OAK;
+        const maxElder = reducedEffects ? 300 : MAX_NEAR_ELDER;
+        const maxPine = reducedEffects ? 420 : MAX_NEAR_PINE;
+        const maxRedwood = reducedEffects ? 200 : MAX_NEAR_REDWOOD;
+        let oT = 0, oC = 0;
+        let eT = 0, eC = 0;
+        let pT = 0, pC = 0;
+        let rT = 0, rC = 0;
+        let sCount = 0;
 
         for (let dz = -radiusCells; dz <= radiusCells; dz++) {
           for (let dx = -radiusCells; dx <= radiusCells; dx++) {
             if (dx * dx + dz * dz > radiusCells * radiusCells) continue;
-            const tree = sampleCellTree(cOriginX + dx, cOriginZ + dz, nearCell, 1);
+            const tree = sampleCellTree(cOriginX + dx, cOriginZ + dz, nearCell, TREE_CELL_SALT);
             if (!tree) continue;
 
+            // Destroyed trees display splintered stump once felling begins
+            if (tree.destroyed && tree.fallProgress > 0.14 && sCount < MAX_STUMPS) {
+              _dummy.position.set(tree.x, tree.y, tree.z);
+              _dummy.rotation.set(0, tree.yaw, 0);
+              const stumpScale =
+                tree.scale *
+                (tree.variant === 'ancient_elder' || tree.variant === 'colossal_redwood' ? 1.48 : 0.95);
+              _dummy.scale.setScalar(stumpScale);
+              _dummy.updateMatrix();
+              stumps.setMatrixAt(sCount, _dummy.matrix);
+              const dShade = 1 - tree.damageRatio * 0.25;
+              _tmpColor.setRGB(dShade, dShade * 0.92, dShade * 0.85);
+              stumps.setColorAt(sCount, _tmpColor);
+              sCount++;
+            }
+
+            if (tree.destroyed && tree.fallProgress >= 0.99) {
+              continue;
+            }
+
             _dummy.position.set(tree.x, tree.y, tree.z);
-            if (tree.leanAngle && tree.leanAngle > 0.005) {
+            const fallEase = tree.destroyed ? 1 - Math.pow(1 - tree.fallProgress, 2) : 0;
+            const tilt =
+              (tree.leanAngle ?? 0) +
+              Math.sin(tree.wobblePhase) * tree.wobble * 0.075 +
+              fallEase * 1.48;
+            if (Math.abs(tilt) > 0.004) {
               _yawQuat.setFromAxisAngle(_upAxis, tree.yaw);
               _leanAxis.set(-(tree.pushDirZ ?? 0), 0, tree.pushDirX ?? 1).normalize();
-              _leanQuat.setFromAxisAngle(_leanAxis, tree.leanAngle);
+              _leanQuat.setFromAxisAngle(_leanAxis, tilt);
               _dummy.quaternion.copy(_leanQuat).multiply(_yawQuat);
             } else {
               _dummy.rotation.set(0, tree.yaw, 0);
             }
+            const fallSink = tree.destroyed ? fallEase * 0.45 : 0;
+            _dummy.position.y = tree.y - fallSink;
             _dummy.scale.setScalar(tree.scale);
             _dummy.updateMatrix();
-            _tmpColor.setRGB(tree.tint[0], tree.tint[1], tree.tint[2]);
 
-            if (tree.isPine) {
-              if (pTrunkCount < maxPine) {
-                pTrunk.setMatrixAt(pTrunkCount, _dummy.matrix);
-                pTrunkCount++;
-                if (!tree.crownStripped && pCrownCount < maxPine) {
-                  pCrown.setMatrixAt(pCrownCount, _dummy.matrix);
-                  pCrown.setColorAt(pCrownCount, _tmpColor);
-                  pCrownCount++;
+            _tmpColor.setRGB(tree.tint[0], tree.tint[1], tree.tint[2]);
+            const barkShade = 1 - tree.damageRatio * 0.42 - (tree.scorchFactor ?? 0) * 0.45;
+            const barkR = Math.max(0.24, barkShade);
+            const barkG = Math.max(0.2, barkShade * 0.95);
+            const barkB = Math.max(0.18, barkShade * 0.9);
+
+            if (tree.variant === 'colossal_redwood') {
+              if (rT < maxRedwood) {
+                rTrunk.setMatrixAt(rT, _dummy.matrix);
+                _tmpColor.setRGB(barkR, barkG, barkB);
+                rTrunk.setColorAt(rT, _tmpColor);
+                rT++;
+                if (!tree.crownStripped && rC < maxRedwood) {
+                  rCrown.setMatrixAt(rC, _dummy.matrix);
+                  _tmpColor.setRGB(tree.tint[0], tree.tint[1], tree.tint[2]);
+                  rCrown.setColorAt(rC, _tmpColor);
+                  rC++;
                 }
               }
-            } else if (dTrunkCount < maxDecid) {
-              dTrunk.setMatrixAt(dTrunkCount, _dummy.matrix);
-              dTrunkCount++;
-              if (!tree.crownStripped && dCrownCount < maxDecid) {
-                dCrown.setMatrixAt(dCrownCount, _dummy.matrix);
-                dCrown.setColorAt(dCrownCount, _tmpColor);
-                dCrownCount++;
+            } else if (tree.variant === 'alpine_pine') {
+              if (pT < maxPine) {
+                pTrunk.setMatrixAt(pT, _dummy.matrix);
+                _tmpColor.setRGB(barkR, barkG, barkB);
+                pTrunk.setColorAt(pT, _tmpColor);
+                pT++;
+                if (!tree.crownStripped && pC < maxPine) {
+                  pCrown.setMatrixAt(pC, _dummy.matrix);
+                  _tmpColor.setRGB(tree.tint[0], tree.tint[1], tree.tint[2]);
+                  pCrown.setColorAt(pC, _tmpColor);
+                  pC++;
+                }
+              }
+            } else if (tree.variant === 'ancient_elder') {
+              if (eT < maxElder) {
+                eTrunk.setMatrixAt(eT, _dummy.matrix);
+                _tmpColor.setRGB(barkR, barkG, barkB);
+                eTrunk.setColorAt(eT, _tmpColor);
+                eT++;
+                if (!tree.crownStripped && eC < maxElder) {
+                  eCrown.setMatrixAt(eC, _dummy.matrix);
+                  _tmpColor.setRGB(tree.tint[0], tree.tint[1], tree.tint[2]);
+                  eCrown.setColorAt(eC, _tmpColor);
+                  eC++;
+                }
+              }
+            } else {
+              if (oT < maxOak) {
+                oTrunk.setMatrixAt(oT, _dummy.matrix);
+                _tmpColor.setRGB(barkR, barkG, barkB);
+                oTrunk.setColorAt(oT, _tmpColor);
+                oT++;
+                if (!tree.crownStripped && oC < maxOak) {
+                  oCrown.setMatrixAt(oC, _dummy.matrix);
+                  _tmpColor.setRGB(tree.tint[0], tree.tint[1], tree.tint[2]);
+                  oCrown.setColorAt(oC, _tmpColor);
+                  oC++;
+                }
               }
             }
           }
         }
 
-        dTrunk.count = dTrunkCount;
-        dCrown.count = dCrownCount;
-        pTrunk.count = pTrunkCount;
-        pCrown.count = pCrownCount;
-        dTrunk.instanceMatrix.needsUpdate = true;
-        dCrown.instanceMatrix.needsUpdate = true;
-        if (dCrown.instanceColor) dCrown.instanceColor.needsUpdate = true;
-        pTrunk.instanceMatrix.needsUpdate = true;
-        pCrown.instanceMatrix.needsUpdate = true;
-        if (pCrown.instanceColor) pCrown.instanceColor.needsUpdate = true;
+        const flushPair = (
+          tr: THREE.InstancedMesh,
+          tCount: number,
+          cr: THREE.InstancedMesh,
+          cCount: number
+        ) => {
+          tr.count = tCount;
+          cr.count = cCount;
+          tr.instanceMatrix.needsUpdate = true;
+          if (tr.instanceColor) tr.instanceColor.needsUpdate = true;
+          cr.instanceMatrix.needsUpdate = true;
+          if (cr.instanceColor) cr.instanceColor.needsUpdate = true;
+        };
+        flushPair(oTrunk, oT, oCrown, oC);
+        flushPair(eTrunk, eT, eCrown, eC);
+        flushPair(pTrunk, pT, pCrown, pC);
+        flushPair(rTrunk, rT, rCrown, rC);
+        stumps.count = sCount;
+        stumps.instanceMatrix.needsUpdate = true;
+        if (stumps.instanceColor) stumps.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // 3B. Stream Multi-Variant Sculpted Boulders, Crags, Slabs & Enormous Monolith Formations
+    const stoneCell = STONE_NEAR_CELL_SIZE;
+    const nsX = Math.round(px / (stoneCell * 2)) * (stoneCell * 2);
+    const nsZ = Math.round(pz / (stoneCell * 2)) * (stoneCell * 2);
+    if (dmgDirty || propDirty || nsX !== snap.nearStoneX || nsZ !== snap.nearStoneZ) {
+      snap.nearStoneX = nsX;
+      snap.nearStoneZ = nsZ;
+
+      const mBould = mossyBoulderRef.current;
+      const aCrag = angularCragRef.current;
+      const fSlab = flatSlabRef.current;
+      const cMono = colossalMonolithRef.current;
+
+      if (mBould && aCrag && fSlab && cMono) {
+        const sRadiusCells = reducedEffects ? 15 : 20; // ~360m stone visibility
+        const sOriginX = Math.round(nsX / stoneCell);
+        const sOriginZ = Math.round(nsZ / stoneCell);
+        let mC = 0, aC = 0, fC = 0, monoC = 0;
+
+        for (let dz = -sRadiusCells; dz <= sRadiusCells; dz++) {
+          for (let dx = -sRadiusCells; dx <= sRadiusCells; dx++) {
+            if (dx * dx + dz * dz > sRadiusCells * sRadiusCells) continue;
+            const st = sampleCellStone(sOriginX + dx, sOriginZ + dz, stoneCell, STONE_CELL_SALT);
+            if (!st || st.destroyed) continue;
+
+            const jolt = Math.sin(st.wobblePhase) * st.wobble * 0.055;
+            _dummy.position.set(st.x, st.y, st.z);
+            _dummy.rotation.set(st.pitchTilt + jolt, st.yaw, st.rollTilt - jolt * 0.8);
+            _dummy.scale.set(st.scale, st.scale * st.scaleYMult, st.scale);
+            _dummy.updateMatrix();
+            _tmpColor.setRGB(st.tint[0], st.tint[1], st.tint[2]);
+
+            if (st.variant === 'colossal_monolith') {
+              if (monoC < MAX_STONES_MONOLITH) {
+                cMono.setMatrixAt(monoC, _dummy.matrix);
+                cMono.setColorAt(monoC, _tmpColor);
+                monoC++;
+              }
+            } else if (st.variant === 'angular_crag') {
+              if (aC < MAX_STONES_CRAG) {
+                aCrag.setMatrixAt(aC, _dummy.matrix);
+                aCrag.setColorAt(aC, _tmpColor);
+                aC++;
+              }
+            } else if (st.variant === 'flat_slab') {
+              if (fC < MAX_STONES_SLAB) {
+                fSlab.setMatrixAt(fC, _dummy.matrix);
+                fSlab.setColorAt(fC, _tmpColor);
+                fC++;
+              }
+            } else if (mC < MAX_STONES_MOSSY) {
+              mBould.setMatrixAt(mC, _dummy.matrix);
+              mBould.setColorAt(mC, _tmpColor);
+              mC++;
+            }
+          }
+        }
+
+        const flushStone = (m: THREE.InstancedMesh, cnt: number) => {
+          m.count = cnt;
+          m.instanceMatrix.needsUpdate = true;
+          if (m.instanceColor) m.instanceColor.needsUpdate = true;
+        };
+        flushStone(mBould, mC);
+        flushStone(aCrag, aC);
+        flushStone(fSlab, fC);
+        flushStone(cMono, monoC);
       }
     }
 
@@ -1869,17 +2162,31 @@ export function PhotorealProceduralWorld({
         />
       ))}
 
-      {/* Tier 1: High-Detail Streaming Broadleaf Oaks & Alpine Conifers (Near/Mid 310m) */}
+      {/* Tier 1: High-Detail Streaming Multi-Species Forest & Titan Groves (Near/Mid 310m) */}
       <instancedMesh
-        ref={decidTrunkRef}
-        args={[assets.decidTrunkGeo, assets.barkMat, MAX_NEAR_DECIDUOUS]}
+        ref={oakTrunkRef}
+        args={[assets.oakTrunkGeo, assets.barkMat, MAX_NEAR_OAK]}
         castShadow
         receiveShadow
         frustumCulled={false}
       />
       <instancedMesh
-        ref={decidCrownRef}
-        args={[assets.decidCrownGeo, assets.decidCrownMat, MAX_NEAR_DECIDUOUS]}
+        ref={oakCrownRef}
+        args={[assets.oakCrownGeo, assets.decidCrownMat, MAX_NEAR_OAK]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={elderTrunkRef}
+        args={[assets.elderTrunkGeo, assets.barkMat, MAX_NEAR_ELDER]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={elderCrownRef}
+        args={[assets.elderCrownGeo, assets.decidCrownMat, MAX_NEAR_ELDER]}
         castShadow
         receiveShadow
         frustumCulled={false}
@@ -1894,6 +2201,57 @@ export function PhotorealProceduralWorld({
       <instancedMesh
         ref={pineCrownRef}
         args={[assets.pineCrownGeo, assets.pineCrownMat, MAX_NEAR_PINE]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={redwoodTrunkRef}
+        args={[assets.redwoodTrunkGeo, assets.barkMat, MAX_NEAR_REDWOOD]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={redwoodCrownRef}
+        args={[assets.redwoodCrownGeo, assets.pineCrownMat, MAX_NEAR_REDWOOD]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={stumpRef}
+        args={[assets.stumpGeo, assets.barkMat, MAX_STUMPS]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+
+      {/* Sculpted Multi-Variant Boulders, Crags, Slabs & Enormous Stone Monoliths */}
+      <instancedMesh
+        ref={mossyBoulderRef}
+        args={[assets.mossyBoulderGeo, assets.stonePropMat, MAX_STONES_MOSSY]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={angularCragRef}
+        args={[assets.angularCragGeo, assets.stonePropMat, MAX_STONES_CRAG]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={flatSlabRef}
+        args={[assets.flatSlabGeo, assets.stonePropMat, MAX_STONES_SLAB]}
+        castShadow
+        receiveShadow
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={colossalMonolithRef}
+        args={[assets.colossalMonolithGeo, assets.stonePropMat, MAX_STONES_MONOLITH]}
         castShadow
         receiveShadow
         frustumCulled={false}

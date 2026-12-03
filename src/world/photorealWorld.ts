@@ -1,5 +1,17 @@
 import { Vec3 } from '../domain/math/vec3';
 import {
+  TREE_NEAR_CELL_SIZE,
+  STONE_NEAR_CELL_SIZE,
+  TreeVariant,
+  StoneVariant,
+  getTreeVariantDimensions,
+  getStoneVariantDimensions,
+  getPropState,
+  makeTreePropId,
+  makeStonePropId,
+  applyDamageToWorldProp,
+} from './destructibleProps';
+import {
   getTerrainDamageDisplacement,
   sampleTerrainBlastFlora,
 } from './terrainDamage';
@@ -406,8 +418,8 @@ function getArchBasePillars(): ArchBasePillar[] {
 }
 
 /**
- * Resolves solid collisions against monumental stone arch piers (never blocking spawn,
- * open meadows, or high flight above arch feet).
+ * Resolves solid collisions against monumental stone arch piers, standing trees,
+ * and sculpted stones/boulders (skipping destroyed props cleanly).
  */
 export function resolvePhotorealCollision(
   pos: { x: number; y: number; z: number },
@@ -440,10 +452,78 @@ export function resolvePhotorealCollision(
       hit = true;
     }
   }
+
+  // Solid collision against intact trees (14m cell grid)
+  const treeCx = Math.round(pos.x / TREE_NEAR_CELL_SIZE);
+  const treeCz = Math.round(pos.z / TREE_NEAR_CELL_SIZE);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const tree = sampleCellTree(treeCx + dx, treeCz + dz, TREE_NEAR_CELL_SIZE, TREE_CELL_SALT);
+      if (!tree || tree.destroyed) continue;
+      if (pos.y > tree.y + tree.height) continue;
+      const dX = pos.x - tree.x;
+      const dZ = pos.z - tree.z;
+      const minDist = tree.colliderRadius + actorRadius;
+      const distSq = dX * dX + dZ * dZ;
+      if (distSq < minDist * minDist) {
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 1e-4 ? dX / dist : 1;
+        const nz = dist > 1e-4 ? dZ / dist : 0;
+        pos.x = tree.x + nx * minDist;
+        pos.z = tree.z + nz * minDist;
+        if (vel) {
+          const vn = vel.x * nx + vel.z * nz;
+          if (vn < 0) {
+            vel.x -= vn * nx;
+            vel.z -= vn * nz;
+          }
+        }
+        hit = true;
+      }
+    }
+  }
+
+  // Solid collision against intact boulders, slabs, and colossal monolith stones (18m cell grid)
+  const stoneCx = Math.round(pos.x / STONE_NEAR_CELL_SIZE);
+  const stoneCz = Math.round(pos.z / STONE_NEAR_CELL_SIZE);
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const stone = sampleCellStone(stoneCx + dx, stoneCz + dz, STONE_NEAR_CELL_SIZE, STONE_CELL_SALT);
+      if (!stone || stone.destroyed) continue;
+      const topY = stone.y + stone.height * 0.86;
+      if (pos.y > topY + 0.25) continue;
+      const dX = pos.x - stone.x;
+      const dZ = pos.z - stone.z;
+      const minDist = stone.colliderRadius + actorRadius;
+      const distSq = dX * dX + dZ * dZ;
+      if (distSq < minDist * minDist) {
+        // Allow climbing/standing on top of flat stones or boulders when jumping near the crest
+        if (pos.y >= topY - 0.55) {
+          pos.y = topY;
+          hit = true;
+          continue;
+        }
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 1e-4 ? dX / dist : 1;
+        const nz = dist > 1e-4 ? dZ / dist : 0;
+        pos.x = stone.x + nx * minDist;
+        pos.z = stone.z + nz * minDist;
+        if (vel) {
+          const vn = vel.x * nx + vel.z * nz;
+          if (vn < 0) {
+            vel.x -= vn * nx;
+            vel.z -= vn * nz;
+          }
+        }
+        hit = true;
+      }
+    }
+  }
+
   return hit;
 }
 
-/** Prevents the third-person camera from clipping inside arch rock piers or below steep terrain. */
+/** Prevents the third-person camera from clipping inside arch rock piers, giant boulders, or steep terrain. */
 export function clampPhotorealCameraAgainstColliders(
   anchor: { x: number; y: number; z: number },
   camPos: { x: number; y: number; z: number },
@@ -462,7 +542,6 @@ export function clampPhotorealCameraAgainstColliders(
     const dz = camPos.z - p.z;
     const minDist = p.radius + camRadius;
     if (dx * dx + dz * dz < minDist * minDist) {
-      // Pull camera cleanly toward anchor outside the rock pier
       const ax = anchor.x - p.x;
       const az = anchor.z - p.z;
       const aLen = Math.hypot(ax, az) || 1;
@@ -470,14 +549,38 @@ export function clampPhotorealCameraAgainstColliders(
       camPos.z = p.z + (az / aLen) * (minDist + 0.15);
     }
   }
+
+  const stoneCx = Math.round(camPos.x / STONE_NEAR_CELL_SIZE);
+  const stoneCz = Math.round(camPos.z / STONE_NEAR_CELL_SIZE);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const stone = sampleCellStone(stoneCx + dx, stoneCz + dz, STONE_NEAR_CELL_SIZE, STONE_CELL_SALT);
+      if (!stone || stone.destroyed) continue;
+      if (camPos.y > stone.y + stone.height * 0.85) continue;
+      const dX = camPos.x - stone.x;
+      const dZ = camPos.z - stone.z;
+      const minDist = stone.colliderRadius + camRadius;
+      if (dX * dX + dZ * dZ < minDist * minDist) {
+        const ax = anchor.x - stone.x;
+        const az = anchor.z - stone.z;
+        const aLen = Math.hypot(ax, az) || 1;
+        camPos.x = stone.x + (ax / aLen) * (minDist + 0.15);
+        camPos.z = stone.z + (az / aLen) * (minDist + 0.15);
+      }
+    }
+  }
 }
 
+export const TREE_CELL_SALT = 1;
+export const STONE_CELL_SALT = 11;
+
 /**
- * Deterministic spatial cell flora sampler used by the streaming forest & wildflower system.
- * Because every tree/bush/grass tuft is derived strictly from its integer world cell `(cx, cz)`,
- * flora stays permanently anchored at exact world coordinates while streaming smoothly across 1,000 km!
+ * Deterministic spatial cell flora & stone sampler used by the streaming forest, megalith,
+ * collision, and hidden-HP destructible world prop systems.
  */
 export interface ProceduralTreePlacement {
+  id: string;
+  variant: TreeVariant;
   x: number;
   y: number;
   z: number;
@@ -485,39 +588,102 @@ export interface ProceduralTreePlacement {
   yaw: number;
   isPine: boolean;
   tint: [number, number, number];
+  colliderRadius: number;
+  height: number;
   crownStripped?: boolean;
   leanAngle?: number;
   pushDirX?: number;
   pushDirZ?: number;
   scorchFactor?: number;
+  damageRatio: number;
+  wobble: number;
+  wobblePhase: number;
+  fallProgress: number;
+  destroyed: boolean;
+}
+
+export interface ProceduralStonePlacement {
+  id: string;
+  variant: StoneVariant;
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  scaleYMult: number;
+  yaw: number;
+  pitchTilt: number;
+  rollTilt: number;
+  tint: [number, number, number];
+  colliderRadius: number;
+  height: number;
+  scorchFactor: number;
+  damageRatio: number;
+  wobble: number;
+  wobblePhase: number;
+  destroyed: boolean;
 }
 
 const DECIDUOUS_PALETTE: ReadonlyArray<[number, number, number]> = [
-  [0.36, 0.58, 0.21], // lush sunlit forest green
-  [0.27, 0.48, 0.17], // deep shaded oak emerald
-  [0.46, 0.64, 0.23], // warm sunlit olive canopy crown
-  [0.22, 0.42, 0.15], // dense valley woodland green
-  [0.54, 0.68, 0.25], // bright sunlit lime-olive treetop
-  [0.62, 0.49, 0.21], // rare golden-ochre autumn accent
+  [0.34, 0.59, 0.21], // sunlit stylized emerald
+  [0.24, 0.48, 0.17], // deep oak canopy
+  [0.45, 0.65, 0.22], // warm sunlit olive crown
+  [0.19, 0.42, 0.16], // woodland jade shadow
+  [0.54, 0.69, 0.24], // vibrant springtime lime-leaf
+  [0.64, 0.47, 0.19], // golden autumn amber accent
+  [0.72, 0.36, 0.20], // rare copper-crimson elder
 ];
 
 const PINE_PALETTE: ReadonlyArray<[number, number, number]> = [
-  [0.20, 0.39, 0.16], // dark alpine spruce
-  [0.25, 0.47, 0.19], // sunlit mountain pine
-  [0.31, 0.52, 0.20], // highland cedar green
-  [0.17, 0.34, 0.14], // deep conifer shadow
+  [0.18, 0.39, 0.17], // deep alpine spruce
+  [0.24, 0.47, 0.20], // sunlit highland pine
+  [0.29, 0.53, 0.22], // cedar viridian
+  [0.15, 0.34, 0.15], // redwood emerald gloom
 ];
+
+const STONE_PALETTE: ReadonlyArray<[number, number, number]> = [
+  [0.42, 0.43, 0.46], // cool alpine granite
+  [0.48, 0.44, 0.39], // warm weathered limestone
+  [0.36, 0.38, 0.42], // dark slate tor rock
+  [0.52, 0.47, 0.40], // ochre bluff sandstone
+  [0.39, 0.44, 0.37], // mossy forest gneiss
+];
+
+function applyScorchAndDamageTint(
+  base: [number, number, number],
+  scorchFactor: number,
+  damageRatio: number
+): [number, number, number] {
+  const sf = clamp01(scorchFactor);
+  const dr = clamp01(damageRatio);
+  let r = base[0];
+  let g = base[1];
+  let b = base[2];
+  if (sf > 0.02) {
+    r = r * (1 - sf * 0.78) + 0.14 * sf;
+    g = g * (1 - sf * 0.88) + 0.06 * sf;
+    b = b * (1 - sf * 0.86) + 0.05 * sf;
+  }
+  if (dr > 0.01) {
+    // Subtle dark structural strain/bruising as hidden damage accumulates (no UI bars!)
+    const darken = 1 - dr * 0.34;
+    r = r * darken + dr * 0.06;
+    g = g * darken;
+    b = b * darken;
+  }
+  return [r, g, b];
+}
 
 export function sampleCellTree(
   cx: number,
   cz: number,
   cellSize: number,
-  seedSalt = 0
+  seedSalt = TREE_CELL_SALT
 ): ProceduralTreePlacement | null {
   const r0 = hash2D(cx + seedSalt * 131, cz - seedSalt * 97);
   const r1 = hash2D(cx * 3 + 19 + seedSalt, cz * 5 - 41);
   const r2 = hash2D(cx * 7 - 11, cz * 3 + 53 + seedSalt);
   const r3 = hash2D(cx * 11 + 29, cz * 13 - 17 + seedSalt);
+  const r4 = hash2D(cx * 17 - 43, cz * 19 + 31 + seedSalt);
 
   const x = (cx + 0.12 + r0 * 0.76) * cellSize;
   const z = (cz + 0.12 + r1 * 0.76) * cellSize;
@@ -541,32 +707,480 @@ export function sampleCellTree(
     if (Math.hypot(x - p.x, z - p.z) < p.radius + 5) return null;
   }
 
-  const isPine = biome.height > 28 || r3 > 0.62;
-  const palette = isPine ? PINE_PALETTE : DECIDUOUS_PALETTE;
+  // Macro Titan Grove mask creates dramatic pockets of colossal ancient trees across the landscape
+  const titanPatch = fbm2D(x * 0.0052 + 12.4, z * 0.0052 - 7.8, 3) * 0.5 + 0.5;
+  const valleyHeroGrove =
+    Math.exp(-Math.pow((Math.hypot(x - 86, z - 118)) / 72, 2)) * 0.42;
+  const titanWeight = clamp01(titanPatch + valleyHeroGrove);
+  const distFromSpawn = Math.hypot(x, z);
+  const allowHuge = distFromSpawn > 24;
+  const isGiantSpot = allowHuge && ((titanWeight > 0.61 && r4 > 0.58) || r4 > 0.955);
+
+  let variant: TreeVariant;
+  if (biome.height > 28 || r3 > 0.62) {
+    variant = isGiantSpot && r3 > 0.55 ? 'colossal_redwood' : 'alpine_pine';
+  } else {
+    variant = isGiantSpot || r4 > 0.72 ? 'ancient_elder' : 'oak';
+  }
+
+  const dims = getTreeVariantDimensions(variant);
+  const palette = dims.isPineLike ? PINE_PALETTE : DECIDUOUS_PALETTE;
   const baseTint = palette[Math.floor(hash2D(cx + 71, cz - 83) * palette.length) % palette.length];
+
+  let baseScale: number;
+  if (isGiantSpot) {
+    // Enormous landmark World Trees (26m - 56m+ tall!)
+    baseScale =
+      variant === 'colossal_redwood'
+        ? 2.75 + r3 * 1.75
+        : variant === 'ancient_elder'
+        ? 2.45 + r3 * 1.65
+        : 2.15 + r3 * 1.25;
+  } else {
+    baseScale = 0.78 + r3 * 0.78;
+  }
+
   const sf = blast.scorchFactor;
-  const tint: [number, number, number] =
-    sf > 0.02
-      ? [
-          baseTint[0] * (1 - sf * 0.78) + 0.14 * sf,
-          baseTint[1] * (1 - sf * 0.88) + 0.06 * sf,
-          baseTint[2] * (1 - sf * 0.86) + 0.05 * sf,
-        ]
-      : baseTint;
-  const scale = (isPine ? 0.88 + r3 * 0.68 : 0.85 + r3 * 0.65) * (blast.crownStripped ? 0.72 : 1 - sf * 0.18);
+  const scale = baseScale * (blast.crownStripped ? 0.74 : 1 - sf * 0.16);
+
+  const id = makeTreePropId(cx, cz, seedSalt);
+  const propRec = getPropState(id);
+  const damageRatio = propRec?.damageRatio ?? 0;
+  const wobble = propRec?.wobble ?? 0;
+  const wobblePhase = propRec?.wobblePhase ?? 0;
+  const fallProgress = propRec?.fallProgress ?? 0;
+  const destroyed = propRec?.destroyed ?? false;
+
+  const pushDirX = propRec && propRec.damageRatio > 0.01 ? propRec.hitDirX : blast.pushDirX;
+  const pushDirZ = propRec && propRec.damageRatio > 0.01 ? propRec.hitDirZ : blast.pushDirZ;
+  const leanAngle = blast.leanAngle + damageRatio * 0.15;
 
   return {
+    id,
+    variant,
     x,
-    y: biome.height - 0.25,
+    y: biome.height - 0.28,
     z,
     scale,
     yaw: r0 * Math.PI * 2,
-    isPine,
-    tint,
+    isPine: dims.isPineLike,
+    tint: applyScorchAndDamageTint(baseTint, sf, damageRatio),
+    colliderRadius: dims.baseColliderRadius * scale,
+    height: dims.baseHeight * scale,
     crownStripped: blast.crownStripped,
-    leanAngle: blast.leanAngle,
-    pushDirX: blast.pushDirX,
-    pushDirZ: blast.pushDirZ,
+    leanAngle,
+    pushDirX,
+    pushDirZ,
     scorchFactor: sf,
+    damageRatio,
+    wobble,
+    wobblePhase,
+    fallProgress,
+    destroyed,
   };
+}
+
+/**
+ * Deterministic cell stone/boulder/colossal-monolith sampler.
+ * Spawns sculpted rocks along cliffs, hillsides, riverbanks, clearings, and giant megalith fields.
+ */
+export function sampleCellStone(
+  cx: number,
+  cz: number,
+  cellSize = STONE_NEAR_CELL_SIZE,
+  seedSalt = STONE_CELL_SALT
+): ProceduralStonePlacement | null {
+  const r0 = hash2D(cx + seedSalt * 157, cz - seedSalt * 113);
+  const r1 = hash2D(cx * 5 + 23 + seedSalt, cz * 3 - 59);
+  const r2 = hash2D(cx * 9 - 17, cz * 7 + 41 + seedSalt);
+  const r3 = hash2D(cx * 13 + 37, cz * 11 - 29 + seedSalt);
+  const r4 = hash2D(cx * 19 - 61, cz * 17 + 47 + seedSalt);
+
+  const x = (cx + 0.14 + r0 * 0.72) * cellSize;
+  const z = (cz + 0.14 + r1 * 0.72) * cellSize;
+
+  // Keep spawn combat pad open so player & Colossus don't spawn pinned inside a boulder
+  const distSpawnArena = Math.hypot(x, z - 4);
+  if (distSpawnArena < 18) return null;
+
+  // Vaporize stones directly inside deep Igris caldera cores
+  const blast = sampleTerrainBlastFlora(x, z, false);
+  if (blast.obliterated) return null;
+
+  const id = makeStonePropId(cx, cz, seedSalt);
+  const propRec = getPropState(id);
+  if (propRec?.destroyed) return null;
+
+  const pillars = getArchBasePillars();
+  for (let i = 0; i < pillars.length; i++) {
+    const p = pillars[i];
+    if (Math.hypot(x - p.x, z - p.z) < p.radius + 6) return null;
+  }
+
+  const biome = samplePhotorealBiome(x, z);
+  const nearRiver = biome.riverDist < biome.riverWidth + 14;
+  const n = getPhotorealTerrainNormal(x, z);
+  const slopeFactor = clamp01((1 - n.y) * 2.4);
+
+  // Macro Megalith Field mask creates localized towering monolith stone formations
+  const megalithPatch = fbm2D(x * 0.0048 - 14.3, z * 0.0048 + 9.2, 3) * 0.5 + 0.5;
+  const nearViewOutcrop =
+    Math.exp(-Math.pow(Math.hypot(x + 42, z - 62) / 55, 2)) * 0.36;
+  const megalithWeight = clamp01(megalithPatch + nearViewOutcrop);
+
+  const spawnChance = clamp01(
+    0.18 +
+      slopeFactor * 0.34 +
+      biome.alpineFactor * 0.26 +
+      (nearRiver ? 0.22 : 0) +
+      megalithWeight * 0.16
+  );
+  if (r2 > spawnChance) return null;
+
+  // Avoid deep underwater riverbed middle (keep shore boulders!)
+  if (biome.height < PHOTOREAL_WATER_LEVEL - 0.6) return null;
+
+  const allowEnormous = distSpawnArena > 28;
+  const isEnormous =
+    allowEnormous && ((megalithWeight > 0.62 && r4 > 0.64) || r4 > 0.945);
+
+  let variant: StoneVariant;
+  if (isEnormous) {
+    variant = r3 > 0.35 ? 'colossal_monolith' : 'angular_crag';
+  } else if (nearRiver && r3 < 0.55) {
+    variant = 'flat_slab';
+  } else if (biome.alpineFactor > 0.35 || slopeFactor > 0.35 || r3 > 0.62) {
+    variant = 'angular_crag';
+  } else {
+    variant = 'mossy_boulder';
+  }
+
+  const dims = getStoneVariantDimensions(variant);
+  let scale: number;
+  let scaleYMult = 0.85 + r4 * 0.38;
+  if (isEnormous) {
+    // Enormous megalith boulders & cliff spires (14m - 36m tall!)
+    scale = variant === 'colossal_monolith' ? 3.2 + r3 * 3.4 : 3.0 + r3 * 2.8;
+    scaleYMult = 0.95 + r4 * 0.45;
+  } else {
+    scale = variant === 'flat_slab' ? 0.95 + r3 * 1.15 : 0.78 + r3 * 1.25;
+  }
+
+  const baseTint =
+    STONE_PALETTE[Math.floor(hash2D(cx - 53, cz + 91) * STONE_PALETTE.length) % STONE_PALETTE.length];
+  const damageRatio = propRec?.damageRatio ?? 0;
+
+  return {
+    id,
+    variant,
+    x,
+    y: biome.height - 0.35 * scale,
+    z,
+    scale,
+    scaleYMult,
+    yaw: r0 * Math.PI * 2,
+    pitchTilt: (r1 - 0.5) * 0.24,
+    rollTilt: (r4 - 0.5) * 0.24,
+    tint: applyScorchAndDamageTint(baseTint, blast.scorchFactor, damageRatio),
+    colliderRadius: dims.baseColliderRadius * scale,
+    height: dims.baseHeight * scale * scaleYMult,
+    scorchFactor: blast.scorchFactor,
+    damageRatio,
+    wobble: propRec?.wobble ?? 0,
+    wobblePhase: propRec?.wobblePhase ?? 0,
+    destroyed: false,
+  };
+}
+
+export interface WorldPropDamageSummary {
+  hitCount: number;
+  destroyedCount: number;
+  hitWoodCount: number;
+  hitStoneCount: number;
+}
+
+/**
+ * Applies silent physical damage to all destructible trees & stones intersecting a sphere/cylinder blast.
+ * Used by AoE spells, Ignis detonations, Crimson Cleave, Flame Spiral, Igris Wrath, and Atomic.
+ */
+export function damageWorldPropsInRadius(
+  x: number,
+  y: number,
+  z: number,
+  radius: number,
+  damage: number,
+  opts?: {
+    heavy?: boolean;
+    hitSet?: Set<string>;
+    excludeYCheck?: boolean;
+  }
+): WorldPropDamageSummary {
+  const summary: WorldPropDamageSummary = {
+    hitCount: 0,
+    destroyedCount: 0,
+    hitWoodCount: 0,
+    hitStoneCount: 0,
+  };
+  if (radius <= 0 || damage <= 0) return summary;
+
+  const heavy = opts?.heavy ?? damage >= 85;
+  const hitSet = opts?.hitSet;
+  const checkY = !opts?.excludeYCheck;
+
+  // 1. Damage trees within radius
+  const treeSpan = Math.ceil((radius + 6) / TREE_NEAR_CELL_SIZE);
+  const tCx = Math.round(x / TREE_NEAR_CELL_SIZE);
+  const tCz = Math.round(z / TREE_NEAR_CELL_SIZE);
+  for (let dz = -treeSpan; dz <= treeSpan; dz++) {
+    for (let dx = -treeSpan; dx <= treeSpan; dx++) {
+      const tree = sampleCellTree(tCx + dx, tCz + dz, TREE_NEAR_CELL_SIZE, TREE_CELL_SALT);
+      if (!tree || tree.destroyed) continue;
+      if (hitSet?.has(tree.id)) continue;
+
+      const dX = tree.x - x;
+      const dZ = tree.z - z;
+      const maxD = radius + tree.colliderRadius + 0.65;
+      const dist = Math.hypot(dX, dZ);
+      if (dist > maxD) continue;
+      if (checkY && (y < tree.y - radius - 1.2 || y > tree.y + tree.height + radius + 1.0)) {
+        continue;
+      }
+
+      const falloff = dist <= tree.colliderRadius + radius * 0.45 ? 1.0 : Math.max(0.42, 1 - dist / (maxD * 1.15));
+      const res = applyDamageToWorldProp({
+        id: tree.id,
+        kind: 'tree',
+        variant: tree.variant,
+        x: tree.x,
+        y: tree.y,
+        z: tree.z,
+        scale: tree.scale,
+        damage: damage * falloff,
+        impactDirX: dist > 0.01 ? dX / dist : 0,
+        impactDirZ: dist > 0.01 ? dZ / dist : 1,
+        hitPointY: Math.max(tree.y + 0.6, Math.min(tree.y + tree.height * 0.6, y)),
+        heavy,
+      });
+      if (res.damaged) {
+        hitSet?.add(tree.id);
+        summary.hitCount++;
+        summary.hitWoodCount++;
+        if (res.destroyedNow) summary.destroyedCount++;
+      }
+    }
+  }
+
+  // 2. Damage stones within radius
+  const stoneSpan = Math.ceil((radius + 12) / STONE_NEAR_CELL_SIZE);
+  const sCx = Math.round(x / STONE_NEAR_CELL_SIZE);
+  const sCz = Math.round(z / STONE_NEAR_CELL_SIZE);
+  for (let dz = -stoneSpan; dz <= stoneSpan; dz++) {
+    for (let dx = -stoneSpan; dx <= stoneSpan; dx++) {
+      const stone = sampleCellStone(sCx + dx, sCz + dz, STONE_NEAR_CELL_SIZE, STONE_CELL_SALT);
+      if (!stone || stone.destroyed) continue;
+      if (hitSet?.has(stone.id)) continue;
+
+      const dX = stone.x - x;
+      const dZ = stone.z - z;
+      const maxD = radius + stone.colliderRadius + 0.7;
+      const dist = Math.hypot(dX, dZ);
+      if (dist > maxD) continue;
+      if (checkY && (y < stone.y - radius - 1.2 || y > stone.y + stone.height + radius + 1.2)) {
+        continue;
+      }
+
+      const falloff = dist <= stone.colliderRadius + radius * 0.45 ? 1.0 : Math.max(0.45, 1 - dist / (maxD * 1.15));
+      const res = applyDamageToWorldProp({
+        id: stone.id,
+        kind: 'stone',
+        variant: stone.variant,
+        x: stone.x,
+        y: stone.y,
+        z: stone.z,
+        scale: stone.scale,
+        damage: damage * falloff,
+        impactDirX: dist > 0.01 ? dX / dist : 0,
+        impactDirZ: dist > 0.01 ? dZ / dist : 1,
+        hitPointY: Math.max(stone.y + 0.4, Math.min(stone.y + stone.height * 0.75, y)),
+        heavy,
+      });
+      if (res.damaged) {
+        hitSet?.add(stone.id);
+        summary.hitCount++;
+        summary.hitStoneCount++;
+        if (res.destroyedNow) summary.destroyedCount++;
+      }
+    }
+  }
+
+  return summary;
+}
+
+function pointToSegDistXZSq(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number
+): number {
+  const abx = bx - ax;
+  const abz = bz - az;
+  const lenSq = abx * abx + abz * abz;
+  if (lenSq < 1e-6) return (px - ax) * (px - ax) + (pz - az) * (pz - az);
+  const t = clamp01(((px - ax) * abx + (pz - az) * abz) / lenSq);
+  const cx = ax + abx * t;
+  const cz = az + abz * t;
+  return (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+}
+
+/**
+ * Applies silent melee blade / dash-arc damage against standing trees & stones intersecting a segment.
+ */
+export function damageWorldPropsInSegment(
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  bladeRadius: number,
+  damage: number,
+  hitSet?: Set<string>,
+  heavy = false
+): WorldPropDamageSummary {
+  const summary: WorldPropDamageSummary = {
+    hitCount: 0,
+    destroyedCount: 0,
+    hitWoodCount: 0,
+    hitStoneCount: 0,
+  };
+  if (damage <= 0) return summary;
+
+  const midX = (x0 + x1) * 0.5;
+  const midY = (y0 + y1) * 0.5;
+  const midZ = (z0 + z1) * 0.5;
+  const minY = Math.min(y0, y1) - 0.85;
+  const maxY = Math.max(y0, y1) + 0.85;
+  const segHalf = Math.hypot(x1 - x0, z1 - z0) * 0.5;
+
+  const tCx = Math.round(midX / TREE_NEAR_CELL_SIZE);
+  const tCz = Math.round(midZ / TREE_NEAR_CELL_SIZE);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const tree = sampleCellTree(tCx + dx, tCz + dz, TREE_NEAR_CELL_SIZE, TREE_CELL_SALT);
+      if (!tree || tree.destroyed || hitSet?.has(tree.id)) continue;
+      if (maxY < tree.y || minY > tree.y + tree.height) continue;
+      const reach = tree.colliderRadius + bladeRadius + 0.25;
+      if (Math.hypot(tree.x - midX, tree.z - midZ) > reach + segHalf + 1.0) continue;
+      if (pointToSegDistXZSq(tree.x, tree.z, x0, z0, x1, z1) <= reach * reach) {
+        const dX = tree.x - x0;
+        const dZ = tree.z - z0;
+        const dLen = Math.hypot(dX, dZ) || 1;
+        const res = applyDamageToWorldProp({
+          id: tree.id,
+          kind: 'tree',
+          variant: tree.variant,
+          x: tree.x,
+          y: tree.y,
+          z: tree.z,
+          scale: tree.scale,
+          damage,
+          impactDirX: dX / dLen,
+          impactDirZ: dZ / dLen,
+          hitPointY: midY,
+          heavy,
+        });
+        if (res.damaged) {
+          hitSet?.add(tree.id);
+          summary.hitCount++;
+          summary.hitWoodCount++;
+          if (res.destroyedNow) summary.destroyedCount++;
+        }
+      }
+    }
+  }
+
+  const sCx = Math.round(midX / STONE_NEAR_CELL_SIZE);
+  const sCz = Math.round(midZ / STONE_NEAR_CELL_SIZE);
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const stone = sampleCellStone(sCx + dx, sCz + dz, STONE_NEAR_CELL_SIZE, STONE_CELL_SALT);
+      if (!stone || stone.destroyed || hitSet?.has(stone.id)) continue;
+      if (maxY < stone.y || minY > stone.y + stone.height) continue;
+      const reach = stone.colliderRadius + bladeRadius + 0.3;
+      if (Math.hypot(stone.x - midX, stone.z - midZ) > reach + segHalf + 1.0) continue;
+      if (pointToSegDistXZSq(stone.x, stone.z, x0, z0, x1, z1) <= reach * reach) {
+        const dX = stone.x - x0;
+        const dZ = stone.z - z0;
+        const dLen = Math.hypot(dX, dZ) || 1;
+        const res = applyDamageToWorldProp({
+          id: stone.id,
+          kind: 'stone',
+          variant: stone.variant,
+          x: stone.x,
+          y: stone.y,
+          z: stone.z,
+          scale: stone.scale,
+          damage,
+          impactDirX: dX / dLen,
+          impactDirZ: dZ / dLen,
+          hitPointY: midY,
+          heavy,
+        });
+        if (res.damaged) {
+          hitSet?.add(stone.id);
+          summary.hitCount++;
+          summary.hitStoneCount++;
+          if (res.destroyedNow) summary.destroyedCount++;
+        }
+      }
+    }
+  }
+
+  return summary;
+}
+
+/**
+ * Checks whether a flying projectile intersects an intact tree trunk or stone formation.
+ */
+export function findBlockingWorldProp(
+  x: number,
+  y: number,
+  z: number,
+  projRadius = 0.65
+): { kind: 'tree' | 'stone'; id: string; x: number; y: number; z: number } | null {
+  const sCx = Math.round(x / STONE_NEAR_CELL_SIZE);
+  const sCz = Math.round(z / STONE_NEAR_CELL_SIZE);
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const stone = sampleCellStone(sCx + dx, sCz + dz, STONE_NEAR_CELL_SIZE, STONE_CELL_SALT);
+      if (!stone || stone.destroyed) continue;
+      if (y < stone.y - projRadius || y > stone.y + stone.height * 0.92 + projRadius) continue;
+      const r = stone.colliderRadius * 0.88 + projRadius;
+      const dX = x - stone.x;
+      const dZ = z - stone.z;
+      if (dX * dX + dZ * dZ <= r * r) {
+        return { kind: 'stone', id: stone.id, x: stone.x, y, z: stone.z };
+      }
+    }
+  }
+
+  const tCx = Math.round(x / TREE_NEAR_CELL_SIZE);
+  const tCz = Math.round(z / TREE_NEAR_CELL_SIZE);
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const tree = sampleCellTree(tCx + dx, tCz + dz, TREE_NEAR_CELL_SIZE, TREE_CELL_SALT);
+      if (!tree || tree.destroyed) continue;
+      if (y < tree.y - projRadius || y > tree.y + tree.height * 0.85) continue;
+      const r = tree.colliderRadius + projRadius;
+      const dX = x - tree.x;
+      const dZ = z - tree.z;
+      if (dX * dX + dZ * dZ <= r * r) {
+        return { kind: 'tree', id: tree.id, x: tree.x, y, z: tree.z };
+      }
+    }
+  }
+
+  return null;
 }

@@ -34,6 +34,15 @@ import {
   resetNuclearBlastPhysics,
 } from '../vfx/nuclearBlastPhysics';
 import { carveIgrisTerrainCrater } from '../world/terrainDamage';
+import {
+  PropHitBurstEvent,
+  drainPropHitBursts,
+  resetDestructibleProps,
+} from '../world/destructibleProps';
+import {
+  damageWorldPropsInRadius,
+  findBlockingWorldProp,
+} from '../world/photorealWorld';
 import { buildSculptedGreatarrowGroup } from '../vfx/IgrisBowChargeVFX';
 import {
   IgrisVortexDebrisHandle,
@@ -2138,6 +2147,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         for (const m of dustMaterials) m.dispose();
         resetAtomicEnvState();
         resetNuclearBlastPhysics();
+        resetDestructibleProps();
       };
     }, [
       sparkGeo,
@@ -2210,6 +2220,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
     const tempDir = useRef(new THREE.Vector3());
     const tempQuat = useRef(new THREE.Quaternion());
     const windTrailAccumRef = useRef(0);
+    const propBurstsScratchRef = useRef<PropHitBurstEvent[]>([]);
 
     const emitHitImpact = useCallback(
       (pos: Vec3, dirX: number, dirZ: number, colorHex: string, isFinisher: boolean) => {
@@ -2407,6 +2418,9 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           }
         }
         onHitBossLatestRef.current?.(center, radius + 1.2, Math.round(damage), label, isCrit);
+        damageWorldPropsInRadius(center.x, center.y, center.z, radius + 0.85, damage, {
+          heavy: isCrit || damage >= 85,
+        });
       },
       [damageEnemy]
     );
@@ -2878,6 +2892,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
             'I Am Atomic · OBLITERATED',
             true
           );
+          damageWorldPropsInRadius(origin.x, gy, origin.z, 140, 999999, {
+            heavy: true,
+            excludeYCheck: true,
+          });
         },
 
         startAtomicRevert(durationSec = 3.0) {
@@ -2972,6 +2990,57 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
       const dt = Math.min(delta, 0.05);
       const tNow = clock.elapsedTime;
       lanceMaterial.uniforms.uTime.value = tNow;
+
+      // Spawn physical wood-splinter / rock-shard bursts for destructible tree & stone hits (zero HP bars shown)
+      const propBursts = propBurstsScratchRef.current;
+      if (drainPropHitBursts(propBursts) > 0) {
+        for (let bIdx = 0; bIdx < propBursts.length; bIdx++) {
+          const ev = propBursts[bIdx];
+          const isWood = ev.kind === 'tree';
+          const burstCol = isWood ? '#d97706' : '#e2e8f0';
+          const subCol = isWood ? '#65a30d' : '#94a3b8';
+          const sparkCount = ev.destroyed ? (isMobileGpu ? 10 : 18) : (isMobileGpu ? 4 : 7);
+          const posObj = { x: ev.x, y: ev.y, z: ev.z };
+          if (ev.destroyed) {
+            emitHitImpact(posObj, ev.dirX, ev.dirZ, burstCol, true);
+            emitShockwave(posObj, burstCol, Math.min(9.5, 2.8 + ev.scale * 1.4));
+          }
+          for (let k = 0; k < sparkCount; k++) {
+            const ang = (k / sparkCount) * Math.PI * 2 + Math.random() * 0.45;
+            const spd = (ev.destroyed ? 5.2 : 2.6) + Math.random() * (ev.destroyed ? 6.5 : 3.2);
+            emitSlashSpark(
+              {
+                x: ev.x + Math.cos(ang) * 0.45,
+                y: ev.y + Math.random() * 0.85,
+                z: ev.z + Math.sin(ang) * 0.45,
+              },
+              ev.dirX * 1.8 + Math.cos(ang) * spd,
+              2.2 + Math.random() * (ev.destroyed ? 5.2 : 2.6),
+              ev.dirZ * 1.8 + Math.sin(ang) * spd,
+              k % 2 === 0 ? burstCol : subCol,
+              ev.destroyed ? 2 : 1
+            );
+          }
+          const dustN = ev.destroyed ? (isMobileGpu ? 3 : 6) : 2;
+          let dSpawned = 0;
+          for (const d of dustRef.current) {
+            if (d.active) continue;
+            d.active = true;
+            d.maxLife = ev.destroyed ? 0.58 + Math.random() * 0.25 : 0.36;
+            d.life = d.maxLife;
+            const dAng = Math.random() * Math.PI * 2;
+            d.pos.set(
+              ev.x + Math.cos(dAng) * (0.4 + Math.random() * 0.8),
+              ev.y * 0.25 + resolveGroundY(ev.x, ev.z) * 0.75 + 0.35,
+              ev.z + Math.sin(dAng) * (0.4 + Math.random() * 0.8)
+            );
+            d.vel.set(Math.cos(dAng) * (2.2 + Math.random() * 2.5), 1.1 + Math.random() * 1.4, Math.sin(dAng) * (2.2 + Math.random() * 2.5));
+            d.scale = (ev.destroyed ? 1.35 : 0.75) * Math.min(2.6, 0.7 + ev.scale * 0.35);
+            dSpawned++;
+            if (dSpawned >= dustN) break;
+          }
+        }
+      }
 
       // Update pooled sparks
       for (let i = 0; i < SPARK_POOL_SIZE; i++) {
@@ -3131,6 +3200,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           slot.power = Math.round(slot.power * 0.45); // still allow nearby mob splash
         }
 
+        if (!detonated && findBlockingWorldProp(slot.pos.x, slot.pos.y, slot.pos.z, 0.72)) {
+          detonated = true;
+        }
+
         if (detonated) {
           slot.active = false;
           grp.visible = false;
@@ -3218,6 +3291,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         ) {
           wave.hitBoss = true;
         }
+        damageWorldPropsInRadius(wave.pos.x, wave.pos.y, wave.pos.z, 3.0, wave.power, {
+          heavy: true,
+          hitSet: wave.hitEnemyIds,
+        });
       }
 
       // Update pooled Three.js Flame Spiral vortices (-25% Max HP per target)
@@ -3307,6 +3384,17 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         ) {
           spiral.hitBoss = true;
         }
+        damageWorldPropsInRadius(
+          spiral.pos.x,
+          spiral.pos.y,
+          spiral.pos.z,
+          spiral.radius + 0.6,
+          Math.max(240, Math.round(1000 * spiral.hpFraction)),
+          {
+            heavy: true,
+            hitSet: spiral.hitEnemyIds,
+          }
+        );
       }
 
       // Update pooled Igris Wrath Flame Arrows
@@ -3372,6 +3460,10 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           detonated = true;
         }
 
+        if (!detonated && findBlockingWorldProp(slot.pos.x, slot.pos.y, slot.pos.z, 1.35)) {
+          detonated = true;
+        }
+
         if (detonated) {
           slot.active = false;
           grp.visible = false;
@@ -3380,6 +3472,14 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           carveIgrisTerrainCrater(slot.pos.x, slot.pos.z, slot.charge01);
           const blastY = resolveGroundY(slot.pos.x, slot.pos.z) + 0.08;
           const coreVaporizeRadius = 32.0 + slot.charge01 * 18.0;
+          damageWorldPropsInRadius(
+            slot.pos.x,
+            blastY,
+            slot.pos.z,
+            82 + slot.charge01 * 56,
+            3600,
+            { heavy: true, excludeYCheck: true }
+          );
           playIgrisFurnaceExplosionSound(Math.max(0.75, slot.charge01));
 
           for (let k = 0; k < 56; k++) {

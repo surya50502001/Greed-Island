@@ -7,6 +7,10 @@ import {
   ISLAND_WORLD_PHYSICS,
   WorldPhysicsProvider,
 } from '../systems/worldPhysics';
+import {
+  damageWorldPropsInRadius,
+  damageWorldPropsInSegment,
+} from '../world/photorealWorld';
 import { EnemyEntity } from './Enemies';
 import {
   ActiveComboStep,
@@ -365,6 +369,7 @@ export function Player({
   const rightDownTimeRef = useRef(0);
   const rightDragDistRef = useRef(0);
   const hitEnemiesThisAttackRef = useRef<Set<string>>(new Set());
+  const hitPropsThisAttackRef = useRef<Set<string>>(new Set());
   const lastAttackIdRef = useRef<number>(0);
   const finisherShockwaveFiredRef = useRef<boolean>(false);
   const swingWhooshFiredRef = useRef<boolean>(false);
@@ -588,6 +593,7 @@ export function Player({
       })
     ) {
       hitEnemiesThisAttackRef.current.clear();
+hitPropsThisAttackRef.current.clear();
     }
   }, [hasWeapon, isFlying, isGrimoireOpen, activeTravel, isCardCastingLocked, findNearestEnemyTarget]);
 
@@ -711,6 +717,7 @@ export function Player({
             )
           ) {
             hitEnemiesThisAttackRef.current.clear();
+hitPropsThisAttackRef.current.clear();
           }
         },
         triggerDodge: () => {
@@ -1012,6 +1019,7 @@ export function Player({
           )
         ) {
           hitEnemiesThisAttackRef.current.clear();
+hitPropsThisAttackRef.current.clear();
         }
       }
       ctrl.setKey(e.code, true);
@@ -1076,6 +1084,7 @@ export function Player({
           )
         ) {
           hitEnemiesThisAttackRef.current.clear();
+hitPropsThisAttackRef.current.clear();
         }
       } else if (e.button === 2) {
         isDraggingRef.current = true;
@@ -1103,6 +1112,7 @@ export function Player({
           )
         ) {
           hitEnemiesThisAttackRef.current.clear();
+hitPropsThisAttackRef.current.clear();
         } else {
           tryStartFlashAssault();
         }
@@ -1940,6 +1950,7 @@ export function Player({
     if (step.attackId !== lastAttackIdRef.current) {
       lastAttackIdRef.current = step.attackId;
       hitEnemiesThisAttackRef.current.clear();
+hitPropsThisAttackRef.current.clear();
       finisherShockwaveFiredRef.current = false;
       swingWhooshFiredRef.current = false;
       hasPrevBladeRef.current = false;
@@ -2191,8 +2202,66 @@ export function Player({
       }
 
       if (step.isAttackActiveHitWindow) {
+        if (step.attackId !== lastAttackIdRef.current) {
+          lastAttackIdRef.current = step.attackId;
+          hitPropsThisAttackRef.current.clear();
+        }
         const pFwdX = Math.sin(ctrl.yaw);
         const pFwdZ = Math.cos(ctrl.yaw);
+
+        // Silent physical sword/Flash-Assault damage against destructible trees & stones (no UI/HP bars shown)
+        const meleePropDamage = calculateMeleeDamage(specDamage, weaponAttackBonus);
+        const bladePropRadius = specIsAoe360 ? specReach + 0.35 : isFinisher ? 0.95 : 0.72;
+        const propSegRes = specIsAoe360
+          ? damageWorldPropsInRadius(
+              ctrl.position.x,
+              ctrl.position.y + 1.0,
+              ctrl.position.z,
+              specReach + 0.55,
+              meleePropDamage,
+              { heavy: true, hitSet: hitPropsThisAttackRef.current }
+            )
+          : damageWorldPropsInSegment(
+              bladeBaseRef.current.x,
+              bladeBaseRef.current.y,
+              bladeBaseRef.current.z,
+              bladeTipRef.current.x,
+              bladeTipRef.current.y,
+              bladeTipRef.current.z,
+              bladePropRadius,
+              meleePropDamage,
+              hitPropsThisAttackRef.current,
+              isFinisher || isHeavyStep
+            );
+        let propSweepHit = propSegRes.hitCount > 0;
+        let propSweepDestroy = propSegRes.destroyedCount > 0;
+        if (!specIsAoe360 && hasPrevBladeRef.current) {
+          const sweptRes = damageWorldPropsInSegment(
+            prevBladeTipRef.current.x,
+            prevBladeTipRef.current.y,
+            prevBladeTipRef.current.z,
+            bladeTipRef.current.x,
+            bladeTipRef.current.y,
+            bladeTipRef.current.z,
+            bladePropRadius,
+            meleePropDamage,
+            hitPropsThisAttackRef.current,
+            isFinisher || isHeavyStep
+          );
+          if (sweptRes.hitCount > 0) propSweepHit = true;
+          if (sweptRes.destroyedCount > 0) propSweepDestroy = true;
+        }
+        if (propSweepHit) {
+          hitStopTimerRef.current = Math.max(
+            hitStopTimerRef.current,
+            propSweepDestroy ? Math.max(0.055, customHitStop) : Math.min(0.038, customHitStop)
+          );
+          shakeIntensityRef.current = Math.max(
+            shakeIntensityRef.current,
+            propSweepDestroy ? 0.22 : isFinisher ? 0.14 : 0.055
+          );
+          playSwordHitSound(propSweepDestroy || isFinisher || isHeavyStep);
+        }
 
         if (onMeleeHitCheck) {
           const hitBoss = onMeleeHitCheck({

@@ -66,6 +66,10 @@ export function getTerrainDamageRevision(): number {
   return terrainDamageRevision;
 }
 
+export function bumpTerrainDamageRevision(): void {
+  terrainDamageRevision++;
+}
+
 export function getActiveTerrainCraters(): ReadonlyArray<TerrainCraterRecord> {
   return activeCraters;
 }
