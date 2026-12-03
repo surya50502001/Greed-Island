@@ -485,6 +485,7 @@ export interface ProceduralTreePlacement {
   yaw: number;
   isPine: boolean;
   tint: [number, number, number];
+  crownStripped?: boolean;
   leanAngle?: number;
   pushDirX?: number;
   pushDirZ?: number;
@@ -552,7 +553,7 @@ export function sampleCellTree(
           baseTint[2] * (1 - sf * 0.86) + 0.05 * sf,
         ]
       : baseTint;
-  const scale = (isPine ? 0.88 + r3 * 0.68 : 0.85 + r3 * 0.65) * (1 - sf * 0.22);
+  const scale = (isPine ? 0.88 + r3 * 0.68 : 0.85 + r3 * 0.65) * (blast.crownStripped ? 0.72 : 1 - sf * 0.18);
 
   return {
     x,
@@ -562,6 +563,7 @@ export function sampleCellTree(
     yaw: r0 * Math.PI * 2,
     isPine,
     tint,
+    crownStripped: blast.crownStripped,
     leanAngle: blast.leanAngle,
     pushDirX: blast.pushDirX,
     pushDirZ: blast.pushDirZ,

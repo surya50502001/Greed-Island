@@ -3434,11 +3434,22 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
         grp.quaternion.copy(tempQuat.current);
         const arrowScale = 2.6 + slot.charge01 * 1.4;
         grp.scale.setScalar(arrowScale);
+        const fireCoreGrp = grp.children[0];
+        if (fireCoreGrp) {
+          fireCoreGrp.rotation.z += dt * 18.0;
+          fireCoreGrp.traverse((obj) => {
+            if (obj instanceof THREE.Mesh && obj.material instanceof THREE.ShaderMaterial) {
+              obj.material.uniforms.uTime.value = tNow;
+              obj.material.uniforms.uTwistSpin.value = tNow * 14.0;
+              obj.material.uniforms.uOpacity.value = 1;
+            }
+          });
+        }
         const trailMat = igrisArrowTrailMaterials[i];
         trailMat.uniforms.uTime.value = tNow;
         trailMat.uniforms.uOpacity.value = 1;
         const trailMesh = igrisArrowTrailMeshRefs.current[i];
-        if (trailMesh) trailMesh.rotation.z += dt * 11.0;
+        if (trailMesh) trailMesh.rotation.z += dt * 14.0;
       }
       sharedIgrisArrowInFlightState.active = anyIgrisArrowActive;
       sharedIgrisArrowInFlightState.charge01 = anyIgrisArrowActive ? Math.max(0.65, maxFlyingCharge) : 0;

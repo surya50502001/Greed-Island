@@ -62,13 +62,13 @@ const _leanQuat = new THREE.Quaternion();
 const _leanAxis = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 
-// Streaming LOD terrain ring specs (world-snapped around player across the entire 1,000 km continent)
+// Streaming LOD terrain ring specs (high-resolution inner/mid rings so crater terraces & faults read crisply!)
 const RING0_SIZE = 260;
-const RING0_SEGS = 128;
+const RING0_SEGS = 192;
 const RING0_SNAP = 10;
 
-const RING1_SIZE = 1560;
-const RING1_SEGS = 120;
+const RING1_SIZE = 1480;
+const RING1_SEGS = 176;
 const RING1_SNAP = 52;
 
 const RING2_SIZE = 11200;
@@ -730,7 +730,7 @@ function createPhotorealTerrainMaterial(
     envMapIntensity: 0.34,
   });
 
-  mat.customProgramCacheKey = () => 'photoreal_procedural_pbr_terrain_v3_igris_craters';
+  mat.customProgramCacheKey = () => 'photoreal_procedural_pbr_terrain_v4_igris_craters';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
@@ -872,10 +872,10 @@ function createPhotorealTerrainMaterial(
           groundCol += vec3(0.32, 0.58, 1.05) * ringA * 0.45;
         }
 
-        // Persistent Real Igris Wrath Blast Craters: charred obsidian caldera, vitrified rim, scorched wasteland & molten fissures
-        float veinBaseA = phFbm(vWPos.xz * 0.13);
-        float veinBaseB = phFbm(vWPos.xz * 0.27 + vec2(4.2, -3.1));
-        float tectonicCrack = smoothstep(0.82, 0.955, 1.0 - abs(veinBaseA - veinBaseB) * 4.0);
+        // Persistent High-Detail Geological Blast Craters: exposed sheared strata walls, ash-dusted scour, basalt crust & magma canyons
+        float veinBaseA = phFbm(vWPos.xz * 0.14);
+        float veinBaseB = phFbm(vWPos.xz * 0.29 + vec2(4.2, -3.1));
+        float tectonicCrack = smoothstep(0.80, 0.955, 1.0 - abs(veinBaseA - veinBaseB) * 4.2);
 
         for (int ci = 0; ci < 4; ci++) {
           vec4 cg = uIgrisCraterGeom[ci];
@@ -885,27 +885,39 @@ function createPhotorealTerrainMaterial(
             float distC = length(relC);
             if (distC < cg.w * 1.08) {
               float angC = atan(relC.y, relC.x);
-              float radialStreak = phNoise(vec2(angC * 9.5, distC * 0.085));
-              float warpedDist = distC + (radialStreak - 0.5) * 9.5;
+              float radialStreak = phNoise(vec2(angC * 12.0, distC * 0.08));
+              float warpedDist = distC + (radialStreak - 0.5) * 7.5;
+              float rockGrain = phFbm(vWPos.xz * 0.55);
 
-              // 1. Wide radial scorched ash & charcoal wasteland (up to ~135m radius)
-              float scorchZone = (1.0 - smoothstep(cg.z * 0.95, cg.w, warpedDist)) * cs.x;
-              vec3 sootSoil = mix(vec3(0.048, 0.038, 0.036), vec3(0.11, 0.075, 0.055), microVar);
-              groundCol = mix(groundCol, sootSoil, clamp(scorchZone * 0.92, 0.0, 0.95));
+              // 1. Outer radial blast scour & ash-dusted scorched wasteland (contrasty ash + clay + charcoal streaks!)
+              float scorchZone = (1.0 - smoothstep(cg.z * 0.96, cg.w, warpedDist)) * cs.x;
+              vec3 ashDust = mix(vec3(0.24, 0.21, 0.20), vec3(0.11, 0.082, 0.072), rockGrain);
+              vec3 bakedClay = vec3(0.32, 0.18, 0.12);
+              vec3 sootSoil = mix(ashDust, bakedClay, smoothstep(0.55, 0.92, radialStreak) * 0.55);
+              groundCol = mix(groundCol, sootSoil, clamp(scorchZone * 0.90, 0.0, 0.93));
 
-              // 2. Deep carved obsidian & vitrified basalt caldera bowl + fractured rim
-              float calderaMask = (1.0 - smoothstep(cg.z * 0.78, cg.z * 1.32, warpedDist)) * cs.x;
-              vec3 obsidianRock = mix(vec3(0.024, 0.020, 0.025), vec3(0.072, 0.052, 0.048), strataFine);
-              groundCol = mix(groundCol, obsidianRock, clamp(calderaMask, 0.0, 1.0));
+              // 2. Uplifted Shattered Rim & Steep Stratified Cliff Walls (exposed pale slate & burnt sandstone strata!)
+              float cliffExposure = smoothstep(0.18, 0.52, slope) * (1.0 - smoothstep(cg.z * 0.95, cg.z * 1.65, distC));
+              float rawStrata = sin(h * 1.45 + phFbm(vWPos.xz * 0.09) * 4.2) * 0.5 + 0.5;
+              vec3 shearedRock = mix(vec3(0.16, 0.145, 0.155), vec3(0.42, 0.31, 0.24), rawStrata * 0.78);
+              shearedRock *= 0.72 + rockGrain * 0.48;
+              groundCol = mix(groundCol, shearedRock, clamp(cliffExposure * 0.92 * cs.x, 0.0, 0.95));
 
-              // 3. Smoldering molten magma pool in crater floor & glowing tectonic fissure veins (> 65s)
+              // 3. Fractured gunmetal-basalt caldera plates (crisp crevice contrast instead of flat void black)
+              float calderaMask = (1.0 - smoothstep(cg.z * 0.72, cg.z * 1.06, warpedDist)) * cs.x;
+              float plateFacet = smoothstep(0.28, 0.72, rockGrain);
+              vec3 basaltPlate = mix(vec3(0.065, 0.055, 0.062), vec3(0.20, 0.17, 0.165), plateFacet);
+              basaltPlate = mix(basaltPlate, shearedRock * 1.05, cliffExposure * 0.65);
+              groundCol = mix(groundCol, basaltPlate, clamp(calderaMask * (1.0 - cliffExposure * 0.35), 0.0, 0.95));
+
+              // 4. Molten magma rivers strictly inside deep floor & canyon fissures (> 65s)
               float molten = cs.y;
               if (molten > 0.01) {
-                float pulseM = 0.82 + 0.18 * sin(uWindTime * 2.6 - distC * 0.14 + float(ci) * 1.7);
-                float corePool = (1.0 - smoothstep(0.0, cg.z * 0.58, distC)) * (0.45 + 0.55 * smoothstep(0.35, 0.78, veinBaseA));
-                float veinReach = 1.0 - smoothstep(cg.z * 0.35, cg.w * 0.88, warpedDist);
-                float magmaAmt = clamp((corePool * 0.95 + tectonicCrack * veinReach * 1.25) * molten * pulseM, 0.0, 1.45);
-                vec3 lavaCol = mix(vec3(1.35, 0.24, 0.04), vec3(2.35, 1.12, 0.24), clamp(magmaAmt * 0.78, 0.0, 1.0));
+                float pulseM = 0.84 + 0.16 * sin(uWindTime * 2.6 - distC * 0.14 + float(ci) * 1.7);
+                float corePool = (1.0 - smoothstep(0.0, cg.z * 0.44, distC)) * (0.35 + 0.65 * smoothstep(0.45, 0.82, veinBaseA));
+                float veinReach = 1.0 - smoothstep(cg.z * 0.32, cg.w * 0.85, warpedDist);
+                float magmaAmt = clamp((corePool * 0.85 + tectonicCrack * veinReach * 1.35) * molten * pulseM, 0.0, 1.5);
+                vec3 lavaCol = mix(vec3(1.35, 0.24, 0.04), vec3(2.45, 1.18, 0.25), clamp(magmaAmt * 0.75, 0.0, 1.0));
                 groundCol += lavaCol * magmaAmt;
               }
             }
@@ -933,6 +945,27 @@ function createPhotorealTerrainMaterial(
         }
 
         diffuseColor.rgb = groundCol;`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        // Sharp procedural rock-fracture & strata micro-normal relief inside blast craters and scour trenches
+        float reliefWeight = 0.0;
+        for (int ci = 0; ci < 4; ci++) {
+          vec4 cg = uIgrisCraterGeom[ci];
+          if (cg.z > 0.1) {
+            float dR = length(vWPos.xz - cg.xy);
+            reliefWeight = max(reliefWeight, 1.0 - smoothstep(cg.z * 0.85, cg.w * 0.65, dR));
+          }
+        }
+        if (reliefWeight > 0.02) {
+          float e = 0.24;
+          float hC = phFbm(vWPos.xz * 0.48) * 0.7 + sin(vWPos.y * 2.2 + phNoise(vWPos.xz * 0.25) * 3.0) * 0.3;
+          float hX = phFbm((vWPos.xz + vec2(e, 0.0)) * 0.48) * 0.7 + sin(vWPos.y * 2.2 + phNoise((vWPos.xz + vec2(e, 0.0)) * 0.25) * 3.0) * 0.3;
+          float hZ = phFbm((vWPos.xz + vec2(0.0, e)) * 0.48) * 0.7 + sin(vWPos.y * 2.2 + phNoise((vWPos.xz + vec2(0.0, e)) * 0.25) * 3.0) * 0.3;
+          vec3 worldBump = vec3((hC - hX) / e, 0.0, (hC - hZ) / e) * (0.48 * reliefWeight);
+          normal = normalize(normal + (viewMatrix * vec4(worldBump, 0.0)).xyz);
+        }`
       )
       .replace(
         '#include <dithering_fragment>',
@@ -1542,8 +1575,10 @@ export function PhotorealProceduralWorld({
         const cOriginZ = Math.round(ntZ / nearCell);
         const maxDecid = reducedEffects ? 820 : MAX_NEAR_DECIDUOUS;
         const maxPine = reducedEffects ? 580 : MAX_NEAR_PINE;
-        let dCount = 0;
-        let pCount = 0;
+        let dTrunkCount = 0;
+        let dCrownCount = 0;
+        let pTrunkCount = 0;
+        let pCrownCount = 0;
 
         for (let dz = -radiusCells; dz <= radiusCells; dz++) {
           for (let dx = -radiusCells; dx <= radiusCells; dx++) {
@@ -1565,25 +1600,31 @@ export function PhotorealProceduralWorld({
             _tmpColor.setRGB(tree.tint[0], tree.tint[1], tree.tint[2]);
 
             if (tree.isPine) {
-              if (pCount < maxPine) {
-                pTrunk.setMatrixAt(pCount, _dummy.matrix);
-                pCrown.setMatrixAt(pCount, _dummy.matrix);
-                pCrown.setColorAt(pCount, _tmpColor);
-                pCount++;
+              if (pTrunkCount < maxPine) {
+                pTrunk.setMatrixAt(pTrunkCount, _dummy.matrix);
+                pTrunkCount++;
+                if (!tree.crownStripped && pCrownCount < maxPine) {
+                  pCrown.setMatrixAt(pCrownCount, _dummy.matrix);
+                  pCrown.setColorAt(pCrownCount, _tmpColor);
+                  pCrownCount++;
+                }
               }
-            } else if (dCount < maxDecid) {
-              dTrunk.setMatrixAt(dCount, _dummy.matrix);
-              dCrown.setMatrixAt(dCount, _dummy.matrix);
-              dCrown.setColorAt(dCount, _tmpColor);
-              dCount++;
+            } else if (dTrunkCount < maxDecid) {
+              dTrunk.setMatrixAt(dTrunkCount, _dummy.matrix);
+              dTrunkCount++;
+              if (!tree.crownStripped && dCrownCount < maxDecid) {
+                dCrown.setMatrixAt(dCrownCount, _dummy.matrix);
+                dCrown.setColorAt(dCrownCount, _tmpColor);
+                dCrownCount++;
+              }
             }
           }
         }
 
-        dTrunk.count = dCount;
-        dCrown.count = dCount;
-        pTrunk.count = pCount;
-        pCrown.count = pCount;
+        dTrunk.count = dTrunkCount;
+        dCrown.count = dCrownCount;
+        pTrunk.count = pTrunkCount;
+        pCrown.count = pCrownCount;
         dTrunk.instanceMatrix.needsUpdate = true;
         dCrown.instanceMatrix.needsUpdate = true;
         if (dCrown.instanceColor) dCrown.instanceColor.needsUpdate = true;
@@ -1616,7 +1657,7 @@ export function PhotorealProceduralWorld({
             if (d2 < innerSkipSq || d2 > outerRCells * outerRCells) continue;
 
             const tree = sampleCellTree(cOriginX + dx, cOriginZ + dz, farCell, 7);
-            if (!tree) continue;
+            if (!tree || tree.crownStripped) continue;
 
             const crownScale = tree.scale * 1.48;
             _dummy.position.set(tree.x, tree.y - 0.5, tree.z);

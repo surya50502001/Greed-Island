@@ -5,22 +5,18 @@ import {
 } from '../vfx/atomicEnvState';
 
 /**
- * Real Physical Terrain Damage & Environmental Scar System for Igris Wrath.
+ * Real Physical Terrain Damage & Geological Crater System for Igris Wrath.
  *
- * - Carves colossal, walkable, collision-accurate 3D nuclear blast craters directly
- *   into world heightmaps (`photorealWorld.ts`, `terrain.ts`, `proceduralArena.ts`).
- * - Vaporizes flora inside the fireball core (`~42m–64m` radius) and snaps/tilts
- *   outer forest trunks radially away from ground zero across a massive wasteland
- *   (`185m–290m` radius = `370m–580m` across).
- * - Sustains glowing magma caldera veins, scorched ash earth, and apocalyptic fallout
- *   skies for 76 seconds (> 1 full minute) after detonation.
+ * - Carves sharp, terraced, multi-tiered volcanic blast craters with uplifted jagged rims
+ *   and radiating tectonic canyon fissures into world heightmaps (never a soft sagging bowl).
+ * - Vaporizes flora inside the caldera core, strips canopies off outer ring trees into
+ *   snapped charred trunks, and tilts/chars surviving forest further out across 170m–260m radius.
+ * - Sustains molten lava fissures, scorched earth, and apocalyptic skies for 76s (> 1 minute).
  */
 
-/** Full environmental storm & sky transformation lasts 76s (> 1 full minute: 62s full hold + 14s gradual clearing). */
 export const IGRIS_ENV_AFTERMATH_HOLD_SEC = 62.0;
 export const IGRIS_ENV_AFTERMATH_TOTAL_SEC = 76.0;
 
-/** Molten magma veins inside carved craters burn bright for 65s before cooling to smoldering obsidian embers. */
 export const IGRIS_CRATER_MOLTEN_HOLD_SEC = 65.0;
 export const IGRIS_CRATER_MOLTEN_COOL_SEC = 92.0;
 
@@ -40,14 +36,16 @@ export interface TerrainCraterRecord {
 }
 
 export interface BlastFloraSample {
-  /** True when fireball/mach-stem core vaporizes trees/grass/wildflowers completely. */
+  /** True when the inner caldera blast vaporizes trees/grass completely. */
   obliterated: boolean;
-  /** 0..1 ash/charcoal scorching intensity across the wide horizontal wasteland. */
+  /** True when the inner blast wave strips branches/leaves off, leaving a snapped charred trunk. */
+  crownStripped: boolean;
+  /** 0..1 ash/charcoal scorching intensity across the surrounding wasteland. */
   scorchFactor: number;
   /** Outward radial unit vector away from nearest blast hypocenter. */
   pushDirX: number;
   pushDirZ: number;
-  /** Permanent radial shockwave blowdown lean in radians for surviving outer trees. */
+  /** Permanent radial shockwave blowdown lean in radians. */
   leanAngle: number;
 }
 
@@ -64,7 +62,6 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Monotonic revision counter so streaming terrain clipmaps & instanced flora rebuild immediately on impact. */
 export function getTerrainDamageRevision(): number {
   return terrainDamageRevision;
 }
@@ -73,7 +70,6 @@ export function getActiveTerrainCraters(): ReadonlyArray<TerrainCraterRecord> {
   return activeCraters;
 }
 
-/** Syncs the newest `MAX_SHADER_CRATERS` craters into shared zero-allocation WebGL uniforms. */
 export function syncCraterShaderUniforms(): void {
   const count = activeCraters.length;
   const startIdx = Math.max(0, count - MAX_SHADER_CRATERS);
@@ -111,8 +107,7 @@ export function syncCraterShaderUniforms(): void {
 }
 
 /**
- * Carves a colossal real 3D nuclear blast crater & wide horizontal scorched wasteland at `(x, z)`.
- * Immediately increments `terrainDamageRevision` so terrain clipmap meshes & flora update on impact.
+ * Carves a detailed, terraced geological crater & radial scorch/fault wasteland at `(x, z)`.
  */
 export function carveIgrisTerrainCrater(
   x: number,
@@ -121,17 +116,16 @@ export function carveIgrisTerrainCrater(
 ): TerrainCraterRecord {
   const c = clamp(charge01, 0, 1);
 
-  // If impacting near an existing hypocenter (< 14m), deepen & widen that caldera in place
   for (let i = activeCraters.length - 1; i >= 0; i--) {
     const existing = activeCraters[i];
-    if (Math.hypot(x - existing.x, z - existing.z) < 14.0) {
+    if (Math.hypot(x - existing.x, z - existing.z) < 12.0) {
       existing.x = (existing.x + x) * 0.5;
       existing.z = (existing.z + z) * 0.5;
       existing.charge01 = Math.max(existing.charge01, c);
-      existing.craterRadius = Math.min(56, Math.max(existing.craterRadius, 30 + c * 18) + 3.5);
-      existing.scorchRadius = Math.min(340, Math.max(existing.scorchRadius, 185 + c * 105) + 14.0);
-      existing.depth = Math.min(12.0, Math.max(existing.depth, 5.6 + c * 3.8) + 1.1);
-      existing.rimHeight = Math.min(3.6, Math.max(existing.rimHeight, 1.5 + c * 1.25) + 0.3);
+      existing.craterRadius = Math.min(44, Math.max(existing.craterRadius, 24 + c * 14) + 2.5);
+      existing.scorchRadius = Math.min(320, Math.max(existing.scorchRadius, 170 + c * 95) + 12.0);
+      existing.depth = Math.min(11.5, Math.max(existing.depth, 6.2 + c * 3.0) + 0.9);
+      existing.rimHeight = Math.min(4.2, Math.max(existing.rimHeight, 1.9 + c * 1.25) + 0.3);
       existing.ageSec = 0;
       terrainDamageRevision++;
       syncCraterShaderUniforms();
@@ -148,10 +142,10 @@ export function carveIgrisTerrainCrater(
     id: nextCraterId++,
     x,
     z,
-    craterRadius: 30.0 + c * 18.0, // 30m..48m radius (60m..96m wide nuclear caldera!)
-    scorchRadius: 185.0 + c * 105.0, // 185m..290m radius (370m..580m wide thermal wasteland!)
-    depth: 5.6 + c * 3.8, // 5.6m..9.4m deep sunken caldera (walkable slopes!)
-    rimHeight: 1.5 + c * 1.25, // 1.5m..2.75m uplifted fractured ejecta rim
+    craterRadius: 24.0 + c * 14.0, // 24m..38m radius (48m..76m crisp terraced caldera!)
+    scorchRadius: 170.0 + c * 95.0, // 170m..265m radius (340m..530m scorched blast zone!)
+    depth: 6.2 + c * 3.0, // 6.2m..9.2m deep stepped rock caldera
+    rimHeight: 1.9 + c * 1.25, // 1.9m..3.15m sharp uplifted ejecta rim
     charge01: c,
     ageSec: 0,
     seed,
@@ -164,8 +158,11 @@ export function carveIgrisTerrainCrater(
 }
 
 /**
- * Evaluates cumulative vertical terrain height displacement `dy` (in meters) at world `(x, z)`
- * from all carved nuclear craters. Fast O(1) early-out when outside crater bounds.
+ * Evaluates sculpted terraced crater displacement `dy` (in meters) at world `(x, z)`:
+ *  - Crisp uplifted jagged blast rim around `u ≈ 1.0`
+ *  - 2 stepped bedrock terrace shelves along the inner escarpment (`u = 0.35..0.95`)
+ *  - Rugged rocky caldera floor with jagged relief (no mushy smooth sinkhole!)
+ *  - 7 radiating jagged fault canyons cutting through the rim out to `1.88 * R`
  */
 export function getTerrainDamageDisplacement(x: number, z: number): number {
   const len = activeCraters.length;
@@ -174,7 +171,7 @@ export function getTerrainDamageDisplacement(x: number, z: number): number {
   let totalDy = 0;
   for (let i = 0; i < len; i++) {
     const c = activeCraters[i];
-    const outerLimit = c.craterRadius * 1.58;
+    const outerLimit = c.craterRadius * 1.92;
     const dx = x - c.x;
     if (dx > outerLimit || dx < -outerLimit) continue;
     const dz = z - c.z;
@@ -185,38 +182,57 @@ export function getTerrainDamageDisplacement(x: number, z: number): number {
 
     const dist = Math.sqrt(distSq);
     const ang = Math.atan2(dz, dx);
-    // Natural jagged asymmetric nuclear crater contour
+
+    // Multi-frequency jagged crater boundary so rims look fractured & geological
     const jag =
       1.0 +
-      0.095 * Math.sin(ang * 5.0 + c.seed) +
-      0.06 * Math.cos(ang * 9.0 - c.seed * 1.7);
+      0.11 * Math.sin(ang * 5.0 + c.seed) +
+      0.065 * Math.cos(ang * 9.0 - c.seed * 1.7) +
+      0.04 * Math.sin(ang * 15.0 + c.seed * 2.9);
     const u = dist / (c.craterRadius * jag);
 
     let dy = 0;
-    if (u < 1.0) {
-      const bowl = 1.0 - u * u;
-      dy -= c.depth * bowl * (0.70 + 0.30 * bowl);
 
-      // Radial tectonic fracture gullies etched down crater slopes
-      const gully = Math.pow(Math.max(0, Math.sin(ang * 7.0 + c.seed * 2.1)), 4.0);
-      dy -= gully * c.depth * 0.13 * Math.sin(u * Math.PI);
+    // 1. Steep Terraced Inner Caldera (sharp outer drop + bedrock shelf + deep inner pit)
+    if (u < 1.02) {
+      const outerWall = smoothstep(1.02, 0.80, u);
+      const midShelf = smoothstep(0.70, 0.52, u);
+      const innerPit = smoothstep(0.42, 0.24, u);
+      const terraced = outerWall * 0.44 + midShelf * 0.30 + innerPit * 0.26;
+      dy -= c.depth * terraced;
+
+      // Craggy fractured bedrock islands & shattered floor ridges inside the crater
+      const crag =
+        Math.sin(x * 0.38 + c.seed) * Math.cos(z * 0.36 - c.seed) * 0.65 +
+        Math.cos((x + z) * 0.72) * 0.35;
+      dy += crag * 0.68 * (1.0 - smoothstep(0.65, 0.96, u));
     }
 
-    // Uplifted volcanic ejecta berm encircling the crater rim
-    if (u > 0.74 && u < 1.56) {
-      const rimOffset = (u - 1.06) / 0.30;
-      const rimWave = 0.80 + 0.32 * Math.sin(ang * 6.0 - c.seed * 1.3);
-      dy += c.rimHeight * Math.exp(-rimOffset * rimOffset * 2.0) * rimWave;
+    // 2. Sharp Asymmetric Uplifted Rim Crest peaking cleanly at u ≈ 1.01
+    if (u > 0.78 && u < 1.46) {
+      const rimOffset = (u - 1.01) / 0.16;
+      const rimNoise = 0.76 + 0.36 * Math.sin(ang * 7.0 - c.seed * 1.4) + 0.16 * Math.cos(ang * 13.0);
+      dy += c.rimHeight * Math.exp(-rimOffset * rimOffset * 1.45) * rimNoise;
+    }
+
+    // 3. Radiating Tectonic Fault Canyons & Outward Blast-Scour Trenches (0.18R -> 1.88R)
+    if (u > 0.16 && u < 1.88) {
+      const riftAng = ang + Math.sin(dist * 0.12 + c.seed) * 0.16;
+      const riftPeak = Math.pow(Math.max(0, Math.cos(riftAng * 7.0 + c.seed * 2.3)), 9.0);
+      const riftReach =
+        smoothstep(0.16, 0.45, u) * (1.0 - smoothstep(1.15, 1.88, u));
+      dy -= riftPeak * riftReach * (1.45 + c.charge01 * 1.15);
     }
 
     totalDy += dy;
   }
 
-  return clamp(totalDy, -15.5, 5.2);
+  return clamp(totalDy, -15.5, 5.8);
 }
 
 const _floraScratch: BlastFloraSample = {
   obliterated: false,
+  crownStripped: false,
   scorchFactor: 0,
   pushDirX: 1,
   pushDirZ: 0,
@@ -224,7 +240,10 @@ const _floraScratch: BlastFloraSample = {
 };
 
 /**
- * Samples nuclear blast destruction, scorching, and radial Tunguska-style tree blowdown at `(x, z)`.
+ * Samples blast destruction across 3 realistic physical zones:
+ *  - Inside crater core (`< 1.02R`): vaporized completely
+ *  - Inner blast ring (`1.02R .. 1.72R`): leaf canopies stripped off -> charred broken tree trunks!
+ *  - Outer shockwave wasteland (`1.72R .. scorchRadius`): scorched canopies leaning radially outward
  */
 export function sampleTerrainBlastFlora(
   x: number,
@@ -233,6 +252,7 @@ export function sampleTerrainBlastFlora(
   out: BlastFloraSample = _floraScratch
 ): BlastFloraSample {
   out.obliterated = false;
+  out.crownStripped = false;
   out.scorchFactor = 0;
   out.pushDirX = 1;
   out.pushDirZ = 0;
@@ -250,27 +270,29 @@ export function sampleTerrainBlastFlora(
     const dist = Math.hypot(dx, dz);
     if (dist >= c.scorchRadius) continue;
 
-    // Ground-zero thermal fireball vaporizes trees out to ~1.35 * craterRadius (40..65m),
-    // and incinerates delicate meadow grass/wildflowers out to ~0.48 * scorchRadius (90..140m).
+    // Delicate ground grass/flowers vaporize well out into the scorch zone
     const vaporizeR = isDelicateGroundCover
-      ? Math.max(c.craterRadius * 1.7, c.scorchRadius * 0.45)
-      : c.craterRadius * 1.35;
+      ? Math.max(c.craterRadius * 1.85, c.scorchRadius * 0.42)
+      : c.craterRadius * 1.02;
     if (dist < vaporizeR) {
       out.obliterated = true;
       out.scorchFactor = 1;
       return out;
     }
 
-    const scorch = 1.0 - smoothstep(c.craterRadius * 1.05, c.scorchRadius, dist);
+    if (!isDelicateGroundCover && dist < c.craterRadius * 1.72) {
+      out.crownStripped = true;
+    }
+
+    const scorch = 1.0 - smoothstep(c.craterRadius * 0.98, c.scorchRadius, dist);
     if (scorch > out.scorchFactor) {
       out.scorchFactor = scorch;
       if (dist > 0.01) {
         out.pushDirX = dx / dist;
         out.pushDirZ = dz / dist;
       }
-      // Strong radial shockwave blowdown leaning outer surviving trees away from hypocenter (up to ~48 deg)
-      const treeShock = 1.0 - smoothstep(c.craterRadius * 1.35, c.scorchRadius * 0.85, dist);
-      out.leanAngle = Math.max(out.leanAngle, treeShock * (0.48 + c.charge01 * 0.36));
+      const treeShock = 1.0 - smoothstep(c.craterRadius * 1.02, c.scorchRadius * 0.85, dist);
+      out.leanAngle = Math.max(out.leanAngle, treeShock * (0.48 + c.charge01 * 0.38));
     }
   }
 
@@ -278,11 +300,8 @@ export function sampleTerrainBlastFlora(
 }
 
 export interface TerrainAftermathSummary {
-  /** 0..1 sustained environmental storm / nuclear fallout sky intensity (lasts 76s > 1 min after impact). */
   aftermathEnvIntensity: number;
-  /** 0..1 hottest active crater magma intensity. */
   maxMoltenHeat: number;
-  /** Age in seconds of the freshest active crater (-1 if none). */
   freshestCraterAgeSec: number;
 }
 
@@ -292,9 +311,6 @@ const _aftermathScratch: TerrainAftermathSummary = {
   freshestCraterAgeSec: -1,
 };
 
-/**
- * Advances crater thermal cooling & computes the sustained (>= 1 minute) environmental storm intensity.
- */
 export function tickTerrainDamage(dt: number): TerrainAftermathSummary {
   const len = activeCraters.length;
   if (len === 0) {
@@ -351,7 +367,6 @@ export function tickTerrainDamage(dt: number): TerrainAftermathSummary {
   return _aftermathScratch;
 }
 
-/** Clears all craters (used in unit tests or world resets). */
 export function resetTerrainDamage(): void {
   if (activeCraters.length > 0) {
     activeCraters.length = 0;

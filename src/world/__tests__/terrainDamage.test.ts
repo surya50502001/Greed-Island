@@ -37,24 +37,24 @@ describe('Igris Wrath Real Terrain Damage & 1m+ Environmental Aftermath', () => 
 
     const crater = carveIgrisTerrainCrater(x, z, 1.0);
     expect(getTerrainDamageRevision()).toBeGreaterThan(revBefore);
-    expect(crater.craterRadius).toBeGreaterThanOrEqual(45);
-    expect(crater.scorchRadius).toBeGreaterThanOrEqual(280);
+    expect(crater.craterRadius).toBeGreaterThanOrEqual(36);
+    expect(crater.scorchRadius).toBeGreaterThanOrEqual(260);
 
     const afterCenter = getPhotorealGroundHeight(x, z);
-    expect(beforePhotoreal - afterCenter).toBeGreaterThan(8.5);
-    expect(beforeIsland - getGroundHeight(x, z)).toBeGreaterThan(8.5);
+    expect(beforePhotoreal - afterCenter).toBeGreaterThan(8.0);
+    expect(beforeIsland - getGroundHeight(x, z)).toBeGreaterThan(8.0);
     expect(beforeArena - getArenaGroundHeight(x, z)).toBeGreaterThan(6.5);
 
-    // Uplifted ejecta berm peaks just outside craterRadius (~1.06 * R)
+    // Uplifted shattered rim peaks cleanly near ~1.02 * R
     let foundRaisedRim = false;
-    for (let a = 0; a < Math.PI * 2; a += Math.PI / 6) {
-      const rx = x + Math.cos(a) * crater.craterRadius * 1.08;
-      const rz = z + Math.sin(a) * crater.craterRadius * 1.08;
+    for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+      const rx = x + Math.cos(a) * crater.craterRadius * 1.02;
+      const rz = z + Math.sin(a) * crater.craterRadius * 1.02;
       resetTerrainDamage();
       const baseRimY = getPhotorealGroundHeight(rx, rz);
       carveIgrisTerrainCrater(x, z, 1.0);
       const afterRimY = getPhotorealGroundHeight(rx, rz);
-      if (afterRimY > baseRimY + 0.6) {
+      if (afterRimY > baseRimY + 1.0) {
         foundRaisedRim = true;
         break;
       }
@@ -103,13 +103,24 @@ describe('Igris Wrath Real Terrain Damage & 1m+ Environmental Aftermath', () => 
     expect(sampleCellTree(targetCx, targetCz, 14, 1)).toBeNull();
     expect(sampleTerrainBlastFlora(baseTree!.x, baseTree!.z, true).obliterated).toBe(true);
 
-    // Check shockwave ring (~1.6x craterRadius): flora is scorched & receives outward blast lean
+    // Inner blast ring (~1.35 * R): tree leaves stripped -> snapped charred trunk!
+    const strippedSample = sampleTerrainBlastFlora(
+      baseTree!.x + crater.craterRadius * 1.35,
+      baseTree!.z,
+      false
+    );
+    expect(strippedSample.obliterated).toBe(false);
+    expect(strippedSample.crownStripped).toBe(true);
+    expect(strippedSample.leanAngle).toBeGreaterThan(0.35);
+
+    // Outer shockwave ring (~2.0 * R): charred canopy leaning radially outward
     const ringSample = sampleTerrainBlastFlora(
-      baseTree!.x + crater.craterRadius * 1.6,
+      baseTree!.x + crater.craterRadius * 2.0,
       baseTree!.z,
       false
     );
     expect(ringSample.obliterated).toBe(false);
+    expect(ringSample.crownStripped).toBe(false);
     expect(ringSample.scorchFactor).toBeGreaterThan(0.5);
     expect(ringSample.leanAngle).toBeGreaterThan(0.3);
     expect(ringSample.pushDirX).toBeGreaterThan(0.95);

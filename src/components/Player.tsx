@@ -1718,14 +1718,14 @@ export function Player({
     const isTwoHandSlash =
       hasWeapon && (animState === 'Attack1' || animState === 'Attack');
     const rightFingerPose: 'open' | 'grip' | 'bowstring' = isIgrisAiming
-      ? 'bowstring'
+      ? 'open'
       : ig.phase === 'releasing'
         ? 'open'
         : hasWeapon
           ? 'grip'
           : 'open';
     const leftFingerPose: 'open' | 'grip' | 'bowstring' = isIgrisAiming
-      ? 'grip'
+      ? 'open'
       : isTwoHandSlash
         ? 'grip'
         : 'open';

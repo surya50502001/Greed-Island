@@ -48,7 +48,7 @@ const DESKTOP_PLUME_PUFFS = 1500;
 const REDUCED_PLUME_PUFFS = 720;
 const DESKTOP_SHOCK_PUFFS = 480;
 const REDUCED_SHOCK_PUFFS = 220;
-const RIM_SLABS_PER_CRATER = 24;
+const RIM_SLABS_PER_CRATER = 64;
 const EJECTA_PER_BLAST = 96;
 const EARTH_GRAVITY = 9.81;
 
@@ -435,7 +435,7 @@ function createShockVaporDustMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/** Instanced scorched volcanic basalt & crater megalith rock shader. */
+/** Instanced stratified volcanic basalt & fractured bedrock shader with crisp mineral grain & ember under-glow. */
 function createInstancedBasaltRockMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: false,
@@ -443,7 +443,7 @@ function createInstancedBasaltRockMaterial(): THREE.ShaderMaterial {
     toneMapped: false,
     uniforms: {
       uLightDir: { value: new THREE.Vector3(0.55, 0.82, 0.38).normalize() },
-      uEmberColor: { value: new THREE.Color('#ff4d12') },
+      uEmberColor: { value: new THREE.Color('#ff5318') },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldNormal;
@@ -467,13 +467,21 @@ function createInstancedBasaltRockMaterial(): THREE.ShaderMaterial {
 
       void main() {
         vec3 N = normalize(vWorldNormal);
-        float ndl = clamp(dot(N, normalize(uLightDir)) * 0.5 + 0.5, 0.0, 1.0);
-        vec3 darkRock = vec3(0.055, 0.045, 0.048);
-        vec3 litRock = vec3(0.24, 0.18, 0.16);
-        vec3 col = mix(darkRock, litRock, ndl);
-        // Incandescent molten under-glow on lower rock faces
+        float ndl = clamp(dot(N, normalize(uLightDir)) * 0.55 + 0.45, 0.0, 1.0);
+        float strata = sin(vWorldPos.y * 4.2 + vWorldPos.x * 0.85) * 0.5 + 0.5;
+        float grain = fract(sin(dot(floor(vWorldPos.xz * 3.5), vec2(12.9898, 78.233))) * 43758.5453);
+
+        vec3 darkCrevice = vec3(0.08, 0.068, 0.072);
+        vec3 slateRock = vec3(0.24, 0.22, 0.225);
+        vec3 shearedClay = vec3(0.36, 0.25, 0.19);
+        vec3 litSurface = mix(slateRock, shearedClay, strata * 0.65) * (0.86 + grain * 0.24);
+        vec3 col = mix(darkCrevice, litSurface, smoothstep(0.18, 0.92, ndl));
+
+        float ashCap = smoothstep(0.55, 0.95, N.y) * 0.35;
+        col = mix(col, vec3(0.29, 0.26, 0.25), ashCap);
+
         float underGlow = clamp(0.45 - N.y, 0.0, 0.8);
-        col += uEmberColor * underGlow * 0.42;
+        col += uEmberColor * underGlow * 0.48;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -846,18 +854,45 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
             }
           }
 
-          // Seed jagged upheaved basalt rim megaliths around the carved 3D crater lip
-          const craterR = 30.0 + c * 18.0;
+          // Seed multi-zone geological wreckage:
+          //  - Outer uplifted shattered rim megaliths (0.92R .. 1.16R)
+          //  - Inner terraced escarpment shelf slabs (0.48R .. 0.82R)
+          //  - Caldera floor & fault canyon bedrock outcrops (0.16R .. 1.54R)
+          const craterR = 24.0 + c * 14.0;
           const rimPool = rimSlabsRef.current[slotIdx];
-          const rimCount = isReduced ? 14 : RIM_SLABS_PER_CRATER;
+          const rimCount = isReduced ? 28 : RIM_SLABS_PER_CRATER;
+          const rimRingEnd = Math.floor(rimCount * 0.45);
+          const shelfRingEnd = Math.floor(rimCount * 0.78);
           for (let s = 0; s < RIM_SLABS_PER_CRATER; s++) {
             const st = rimPool[s];
             if (s >= rimCount) {
               st.active = false;
               continue;
             }
-            const ang = (s / rimCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
-            const rad = craterR * (0.94 + Math.random() * 0.24);
+            let ang: number;
+            let rad: number;
+            if (s < rimRingEnd) {
+              ang = (s / rimRingEnd) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
+              rad = craterR * (0.92 + Math.random() * 0.24);
+              st.tilt = 0.28 + Math.random() * 0.34;
+              st.scaleX = 2.1 + Math.random() * 1.4;
+              st.scaleY = 1.6 + Math.random() * 1.1;
+              st.scaleZ = 1.9 + Math.random() * 1.2;
+            } else if (s < shelfRingEnd) {
+              ang = ((s - rimRingEnd) / Math.max(1, shelfRingEnd - rimRingEnd)) * Math.PI * 2 + Math.random() * 0.25;
+              rad = craterR * (0.48 + Math.random() * 0.34);
+              st.tilt = -(0.22 + Math.random() * 0.28);
+              st.scaleX = 1.6 + Math.random() * 1.1;
+              st.scaleY = 1.2 + Math.random() * 0.9;
+              st.scaleZ = 1.5 + Math.random() * 1.0;
+            } else {
+              ang = Math.random() * Math.PI * 2;
+              rad = craterR * (0.16 + Math.random() * 1.38);
+              st.tilt = (Math.random() - 0.5) * 0.45;
+              st.scaleX = 1.2 + Math.random() * 1.4;
+              st.scaleY = 1.4 + Math.random() * 1.3;
+              st.scaleZ = 1.2 + Math.random() * 1.3;
+            }
             const sx = pos.x + Math.cos(ang) * rad;
             const sz = pos.z + Math.sin(ang) * rad;
             st.active = true;
@@ -865,11 +900,7 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
             st.z = sz;
             st.y = getY(sx, sz);
             st.angle = ang;
-            st.tilt = 0.28 + Math.random() * 0.32;
-            st.scaleX = 2.0 + Math.random() * 1.4;
-            st.scaleY = 1.6 + Math.random() * 1.1;
-            st.scaleZ = 1.8 + Math.random() * 1.2;
-            st.yawOffset = (Math.random() - 0.5) * 0.45;
+            st.yawOffset = (Math.random() - 0.5) * 0.55;
           }
 
           // Launch 96 high-arc ballistic rock/earth chunks across 25m..220m horizontally
@@ -1242,7 +1273,7 @@ export const IgrisVortexDebrisVFX = forwardRef<IgrisVortexDebrisHandle, IgrisVor
         if (slot.sparkAccum >= sparkRate && envFade > 0.08) {
           slot.sparkAccum -= sparkRate;
           const ang = Math.random() * Math.PI * 2;
-          const craterR = 30.0 + c * 18.0;
+          const craterR = 24.0 + c * 14.0;
           const rr = Math.random() * (elapsed < 8.0 ? craterR * 1.45 : craterR * 1.15);
           const sx = slot.pos.x + Math.cos(ang) * rr;
           const sz = slot.pos.z + Math.sin(ang) * rr;

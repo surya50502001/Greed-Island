@@ -872,7 +872,13 @@ export const HUD: React.FC<HUDProps> = ({
               }}
             >
               <span>
-                {igrisCharge.charge01 >= 0.98 ? '✦ FURNACE MAX' : 'IGRIS WRATH · CHARGING'}
+                {igrisCharge.charge01 >= 0.98
+                  ? '✦ FURNACE MAX · FLAME ARROW'
+                  : igrisCharge.charge01 >= 0.64
+                    ? 'IGRIS WRATH · STRETCHING ARROW'
+                    : igrisCharge.charge01 >= 0.30
+                      ? 'IGRIS WRATH · TWISTING FLAME'
+                      : 'IGRIS WRATH · SUMMON FIREBALL'}
               </span>
               <span>{Math.round(igrisCharge.charge01 * 100)}%</span>
             </div>
