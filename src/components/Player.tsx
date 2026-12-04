@@ -1048,7 +1048,7 @@ hitPropsThisAttackRef.current.clear();
       if (locked || isDraggingRef.current) {
         camYawRef.current -= e.movementX * 0.0032;
         camPitchRef.current = Math.max(
-          -0.55,
+          -1.12,
           Math.min(0.95, camPitchRef.current + e.movementY * 0.0028)
         );
         if (isDraggingRef.current) {
@@ -1153,7 +1153,7 @@ hitPropsThisAttackRef.current.clear();
           lastTouchY = t.clientY;
           camYawRef.current -= dx * 0.0055;
           camPitchRef.current = Math.max(
-            -0.55,
+            -1.12,
             Math.min(0.95, camPitchRef.current + dy * 0.0045)
           );
           break;

@@ -28,6 +28,8 @@ import {
   SignatureArtId,
 } from '../../domain/combat/rules';
 
+export const MAX_FLIGHT_ALTITUDE = 5000;
+
 export { COMBO_SPECS, FLASH_ASSAULT_COOLDOWN, FLASH_ASSAULT_MAGNET_RANGE, FLASH_ASSAULT_STAGES };
 export type {
   ActiveComboStep,
@@ -781,7 +783,8 @@ export class CharacterController {
         this.position.y = floorY;
         if (this.velocity.y < 0) this.velocity.y = 0;
       }
-      if (this.position.y > 140) this.position.y = 140;
+      const maxFlightY = Math.max(MAX_FLIGHT_ALTITUDE, floorY + 2500);
+      if (this.position.y > maxFlightY) this.position.y = maxFlightY;
       this.grounded = false;
 
       const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);

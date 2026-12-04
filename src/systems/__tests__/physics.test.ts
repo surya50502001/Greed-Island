@@ -203,4 +203,14 @@ describe('Real-world physics simulation', () => {
       expect(getMinRoadDistance(g.x, g.z)).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  it('allows high-altitude flight well above the old 140m ceiling without hitting a hidden top wall', () => {
+    const ctrl = new CharacterController(0, 0);
+    ctrl.setKey('Space', true);
+    ctrl.setKey('ShiftLeft', true);
+    for (let i = 0; i < 420; i++) {
+      ctrl.update(0.04, 0, 0, true, false, false, 1);
+    }
+    expect(ctrl.position.y).toBeGreaterThan(250);
+  });
 });
