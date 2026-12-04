@@ -1067,7 +1067,7 @@ export function App() {
 
   const handleEnemyKilled = useCallback(
     (species: string) => {
-      const reward = species === 'colossus' ? 450 : species === 'spider' ? 60 : 40;
+      const reward = species === 'spider' ? 60 : 40;
       addJenny(reward);
     },
     [addJenny]

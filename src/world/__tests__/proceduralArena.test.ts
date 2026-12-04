@@ -69,17 +69,19 @@ describe('Pure Procedural Arena & Wave Loop', () => {
     );
   });
 
-  it('spawns a single towering colossus boss grounded with escalating HP per tier', () => {
+  it('spawns escalating wild wolf and spider waves grounded with increasing HP per wave', () => {
     const w1 = spawnArenaWaveEnemies(1, getArenaGroundHeight);
     const w3 = spawnArenaWaveEnemies(3, getArenaGroundHeight);
 
     expect(WAVE_CLEAR_DELAY_SEC).toBeGreaterThanOrEqual(60);
-    expect(w1.length).toBe(1);
-    expect(w3.length).toBe(1);
     expect(w1.length).toBe(computeWaveEnemyCount(1));
-    expect(w1[0].species).toBe('colossus');
+    expect(w3.length).toBe(computeWaveEnemyCount(3));
+    expect(w3.length).toBeGreaterThan(w1.length);
+    expect(w1.some((e) => e.species === 'wolf')).toBe(true);
+    expect(w1.some((e) => e.species === 'spider')).toBe(true);
+    expect(w1.every((e) => e.species === 'wolf' || e.species === 'spider')).toBe(true);
 
-    expect(computeWaveMaxHp('colossus', 3)).toBeGreaterThan(computeWaveMaxHp('colossus', 1));
+    expect(computeWaveMaxHp('wolf', 3)).toBeGreaterThan(computeWaveMaxHp('wolf', 1));
     expect(w3[0].maxHp).toBeGreaterThan(w1[0].maxHp);
 
     for (const enemy of w1) {
@@ -89,7 +91,7 @@ describe('Pure Procedural Arena & Wave Loop', () => {
         getArenaGroundHeight(enemy.position.x, enemy.position.z),
         3
       );
-      expect(Math.hypot(enemy.patrolTarget.x, enemy.patrolTarget.z)).toBeLessThan(12);
+      expect(Math.hypot(enemy.patrolTarget.x, enemy.patrolTarget.z)).toBeLessThan(14);
     }
   });
 });

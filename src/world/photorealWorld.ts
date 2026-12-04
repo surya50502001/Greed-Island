@@ -289,7 +289,7 @@ export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample
   // 3. Spawn Sunlit Wildflower Meadow Overlook Bluff (centered slightly N/NW of valley, hero overlook at (0, 0))
   // Elongated natural grassy highland headland running north-south on the east bank of the valley river:
   //   - Steep dramatic rocky cliff drop on the west (-X toward river) & south (+Z overlooking endless forest!)
-  //   - Smooth walkable plateau around (0, 0) (r <= 34m) for spawn + Ancient Forest Colossus combat
+  //   - Smooth walkable plateau around (0, 0) (r <= 34m) for open overlook combat
   //   - Gentle walkable descent ramp to the east/northeast so you can walk straight down into the forest valley
   const bx = (x - 4) / 56;
   const bz = (z + 24) / 76;
@@ -302,7 +302,7 @@ export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample
   if (bluffMask > 0.001) {
     const meadowRoll =
       fbm2D(x * 0.018 + 2.4, z * 0.018 + 1.1, 3) * 1.45 * smoothstep(26, 52, rFromOrigin);
-    // Keep a smooth gentle sunlit combat clearing around (0, 0) -> (0, 26) for player & Colossus
+    // Keep a smooth gentle sunlit combat clearing around (0, 0) -> (0, 26)
     const clearingFlat = 1 - smoothstep(26, 46, Math.hypot(x, z - 8));
     const bluffTopY = SPAWN_BLUFF_ELEVATION + meadowRoll * (1 - clearingFlat * 0.92);
     h = h * (1 - bluffMask) + bluffTopY * bluffMask;
@@ -832,7 +832,7 @@ export function sampleCellStone(
 
   if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
 
-  // Keep spawn combat pad open so player & Colossus don't spawn pinned inside a boulder
+  // Keep spawn combat pad open so player doesn't spawn pinned inside a boulder
   const distSpawnArena = Math.hypot(x, z - 4);
   if (distSpawnArena < 18) return null;
 

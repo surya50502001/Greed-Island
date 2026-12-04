@@ -2290,10 +2290,8 @@ hitPropsThisAttackRef.current.clear();
           if (!enemy.alive || enemy.hp <= 0 || hitEnemiesThisAttackRef.current.has(enemy.id)) {
             continue;
           }
-          const hitboxRadius =
-            enemy.species === 'colossus' ? 2.6 : enemy.species === 'wolf' ? 0.78 : 0.85;
-          const hitboxHeight =
-            enemy.species === 'colossus' ? 8.5 : enemy.species === 'wolf' ? 1.25 : 1.1;
+          const hitboxRadius = enemy.species === 'wolf' ? 0.78 : 0.85;
+          const hitboxHeight = enemy.species === 'wolf' ? 1.25 : 1.1;
           const dx = enemy.position.x - ctrl.position.x;
           const dz = enemy.position.z - ctrl.position.z;
           const dist = Math.hypot(dx, dz);

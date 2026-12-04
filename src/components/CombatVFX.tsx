@@ -7,7 +7,6 @@ import { EnemyDomainState } from '../domain/enemies/types';
 import { applyEnemyDamage } from '../domain/enemies/ai';
 
 function getEnemyHitboxRadius(species: EnemyDomainState['species']): number {
-  if (species === 'colossus') return 2.6;
   return species === 'wolf' ? 0.78 : 0.85;
 }
 import {
@@ -2595,7 +2594,7 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           const dy = dir.y / len;
           const dz = dir.z / len;
           const speed = 58 + c * 32;
-          // Single-blow obliteration against the Colossus & arena waves
+          // Single-blow obliteration across arena waves
           const finalPower = Math.max(Math.round(power * (18 + c * 28) * searingMult), 9999);
 
           const hasMuzzle = muzzlePos && (muzzlePos.x !== 0 || muzzlePos.y !== 0 || muzzlePos.z !== 0);
@@ -3441,8 +3440,8 @@ export const CombatVFX = forwardRef<CombatVFXHandle, CombatVFXProps>(
           for (const enemy of enemies) {
             if (!enemy.alive || enemy.hp <= 0) continue;
             const hitbox = getEnemyHitboxRadius(enemy.species);
-            const hitCenterY = enemy.position.y + (enemy.species === 'colossus' ? 4.2 : 1.0);
-            const vertTol = enemy.species === 'colossus' ? 9.5 : 2.6;
+            const hitCenterY = enemy.position.y + 1.0;
+            const vertTol = 2.6;
             const dx = enemy.position.x - slot.pos.x;
             const dy = hitCenterY - slot.pos.y;
             const dz = enemy.position.z - slot.pos.z;
