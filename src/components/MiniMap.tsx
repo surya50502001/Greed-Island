@@ -31,7 +31,7 @@ interface MiniMapSample {
   remotes: Array<{ playerId: string; x: number; z: number }>;
 }
 
-const MINI_ZOOM = 1.65;
+const MINI_ZOOM = 2.6;
 
 export const MiniMap: React.FC<MiniMapProps> = ({
   playerPosRef,

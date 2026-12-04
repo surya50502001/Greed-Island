@@ -40,7 +40,7 @@ const BIOME_COLOR: Record<BiomeId, string> = {
 };
 
 const MAP_SIZE = 340;
-const PHOTOREAL_MAP_SPAN = 3200;
+const PHOTOREAL_MAP_SPAN = 680;
 
 function projectToMap(
   worldX: number,

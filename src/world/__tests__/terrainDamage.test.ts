@@ -63,9 +63,9 @@ describe('Igris Wrath Real Terrain Damage & 1m+ Environmental Aftermath', () => 
   });
 
   it('keeps carved valley craters dry (no phantom swimming) and walkable for CharacterController', () => {
-    // Low forest valley floor (~y = 4..8m) far from the river
-    const vx = 160;
-    const vz = 240;
+    // Low forest valley floor inside the 300m basin far from the river and mountain rim
+    const vx = 110;
+    const vz = 120;
     carveIgrisTerrainCrater(vx, vz, 1.0);
 
     const craterFloorY = getPhotorealGroundHeight(vx, vz);

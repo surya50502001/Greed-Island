@@ -1,18 +1,17 @@
 /**
  * PhotorealProceduralWorld.tsx
  *
- * 100% Runtime Procedural PBR 1,000 km Open-World Continent:
- *  - 3-Ring camera-centered streaming LOD terrain clipmap (260m near / 1.56km mid / 11km horizon)
+ * 100% Runtime Procedural PBR 300 m Basin World (Antokiba Haven Town + Wild Forest & Valley):
+ *  - Fixed high-resolution inner terrain basin (±330m) + enclosing alpine rim skirt (322m..560m)
  *    with world-space triplanar stratified cliff rock, sunlit emerald/olive meadow grass,
  *    sandy riverbanks, alpine granite mountain peaks, micro-detail PBR normals, and Rayleigh blue haze.
- *  - Streaming winding sunlit valley river with procedural PBR reflective ripple water shader.
- *  - Sculpted monumental stratified natural Stone Arches & distant Floating Sky-Cliff Monoliths.
- *  - 11,000+ streaming multi-species photoreal forest trees (sculpted flared bark trunks +
- *    multi-frond botanical alpha-cutout leaf-cluster PBR crowns + endless valley canopy sea).
- *  - Streaming foreground wind-swept grass blades, crisp white wildflower clusters, and meadow shrubs.
+ *  - Sunlit valley river ([-380..+380]m) with procedural PBR reflective ripple water shader.
+ *  - Monumental stratified natural Stone Arch & drifting Floating Sky-Cliff Monoliths.
+ *  - Multi-species destructible NPR forest trees & sculpted stones across the 300m basin.
+ *  - Foreground wind-swept grass blades, crisp white wildflower clusters, and meadow shrubs.
  *
  * Zero raw Box/Sphere/Cylinder/Cone/Torus primitives, zero external images,
- * zero per-frame heap allocations, complete GPU disposal on unmount.
+ * zero clipmap movement rebuild stalls, complete GPU disposal on unmount.
  */
 
 import { MutableRefObject, useEffect, useMemo, useRef } from 'react';
@@ -24,9 +23,9 @@ import {
   FloatingMonolithSpec,
   MonumentalStoneArchSpec,
   PHOTOREAL_WATER_LEVEL,
+  PHOTOREAL_WORLD_HALF_EXTENT,
   STONE_CELL_SALT,
   TREE_CELL_SALT,
-  fbm2D,
   getPhotorealGroundHeight,
   getPhotorealTerrainNormal,
   getValleyRiverCenterX,
@@ -86,18 +85,12 @@ const _leanQuat = new THREE.Quaternion();
 const _leanAxis = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 
-// Streaming LOD terrain ring specs (balanced vertex density for crisp craters with ~2.3x faster clipmap updates!)
-const RING0_SIZE = 260;
-const RING0_SEGS = 128;
-const RING0_SNAP = 14;
+// Compact 300m basin terrain specs (static centered rings -> zero clipmap movement rebuild stalls)
+const RING0_SIZE = 660;
+const RING0_SEGS = 144;
 
-const RING1_SIZE = 1480;
-const RING1_SEGS = 112;
-const RING1_SNAP = 64;
-
-const RING2_SIZE = 11200;
-const RING2_SEGS = 72;
-const RING2_SNAP = 240;
+const RING1_SIZE = 1120;
+const RING1_SEGS = 72;
 
 const MAX_NEAR_OAK = 720;
 const MAX_NEAR_ELDER = 520;
@@ -108,10 +101,9 @@ const MAX_STONES_MOSSY = 360;
 const MAX_STONES_CRAG = 280;
 const MAX_STONES_SLAB = 260;
 const MAX_STONES_MONOLITH = 180;
-const MAX_FAR_CANOPY = 5400;
-const MAX_GRASS_TUFTS = 3000;
-const MAX_WILDFLOWERS = 620;
-const MAX_SHRUBS = 220;
+const MAX_GRASS_TUFTS = 2600;
+const MAX_WILDFLOWERS = 520;
+const MAX_SHRUBS = 180;
 
 // ── Custom Sculpted Procedural Geometries (Zero Raw Primitives) ────────────────────────────
 
@@ -413,18 +405,6 @@ function createBotanicalCanopyGeometry(
   return geo;
 }
 
-/** Lush compact multi-card canopy cluster for the endless 9,200-tree distant valley forest sea. */
-function createFarCanopySeaGeometry(): THREE.BufferGeometry {
-  const specs = [
-    { cx: 0, cy: 7.2, cz: 0, size: 12.8, rotX: Math.PI * 0.5, rotY: 0.3, rotZ: 0.0, cup: 0.38, ao: 0.98 },
-    { cx: 0, cy: 6.2, cz: 0, size: 12.2, rotX: 0.22, rotY: 0.6, rotZ: 0.0, cup: 0.26, ao: 0.84 },
-    { cx: 0, cy: 6.2, cz: 0, size: 12.2, rotX: -0.2, rotY: 2.15, rotZ: 0.0, cup: 0.26, ao: 0.84 },
-    { cx: 2.4, cy: 5.8, cz: 1.6, size: 9.4, rotX: Math.PI * 0.44, rotY: 1.5, rotZ: 0.15, cup: 0.34, ao: 0.88 },
-    { cx: -2.2, cy: 6.4, cz: -1.8, size: 9.6, rotX: Math.PI * 0.46, rotY: 3.8, rotZ: -0.14, cup: 0.34, ao: 0.92 },
-  ];
-  return createBotanicalCanopyGeometry(specs);
-}
-
 function createWildShrubGeometry(): THREE.BufferGeometry {
   const specs = [
     { cx: 0, cy: 0.85, cz: 0, size: 2.1, rotX: 1.32, rotY: 0.3, rotZ: 0.1, cup: 0.36, ao: 0.96 },
@@ -573,7 +553,7 @@ function createValleyRiverRibbonGeometry(segsZ = 240, segsX = 8): THREE.BufferGe
       const u = ix / segsX;
       const idx = iz * (segsX + 1) + ix;
       uvs[idx * 2] = u;
-      uvs[idx * 2 + 1] = v * 90;
+      uvs[idx * 2 + 1] = v * 16;
     }
   }
 
@@ -1405,7 +1385,6 @@ export function PhotorealProceduralWorld({
 }: PhotorealProceduralWorldProps) {
   const ring0Ref = useRef<THREE.Mesh>(null);
   const ring1Ref = useRef<THREE.Mesh>(null);
-  const ring2Ref = useRef<THREE.Mesh>(null);
   const riverRef = useRef<THREE.Mesh>(null);
 
   const oakTrunkRef = useRef<THREE.InstancedMesh>(null);
@@ -1421,35 +1400,18 @@ export function PhotorealProceduralWorld({
   const angularCragRef = useRef<THREE.InstancedMesh>(null);
   const flatSlabRef = useRef<THREE.InstancedMesh>(null);
   const colossalMonolithRef = useRef<THREE.InstancedMesh>(null);
-  const farCanopyRef = useRef<THREE.InstancedMesh>(null);
   const grassRef = useRef<THREE.InstancedMesh>(null);
   const flowerRef = useRef<THREE.InstancedMesh>(null);
   const shrubRef = useRef<THREE.InstancedMesh>(null);
   const monolithRefs = useRef<Array<THREE.Mesh | null>>([]);
 
-  // Track snapped world cells so streaming updates stagger across frames cleanly (zero movement hitches)
+  // Track revisions & local grass cell snaps cleanly
   const snapRef = useRef({
     hasInit: false,
-    r0x: Number.NaN,
-    r0z: Number.NaN,
-    r1x: Number.NaN,
-    r1z: Number.NaN,
-    r2x: Number.NaN,
-    r2z: Number.NaN,
-    riverZ: Number.NaN,
-    nearTreeX: Number.NaN,
-    nearTreeZ: Number.NaN,
-    nearStoneX: Number.NaN,
-    nearStoneZ: Number.NaN,
-    farTreeX: Number.NaN,
-    farTreeZ: Number.NaN,
     grassX: Number.NaN,
     grassZ: Number.NaN,
     dmgRev: -1,
     propRev: -1,
-    craterR1: false,
-    craterR2: false,
-    craterFar: false,
     craterGrass: false,
   });
 
@@ -1458,13 +1420,12 @@ export function PhotorealProceduralWorld({
 
     const ring0Geo = createClipmapGridGeometry(RING0_SIZE, RING0_SEGS);
     const ring1Geo = createClipmapGridGeometry(RING1_SIZE, RING1_SEGS);
-    const ring2Geo = createClipmapGridGeometry(RING2_SIZE, RING2_SEGS);
     const terrainMat = createPhotorealTerrainMaterial(
       texPack.terrainDetailNormalMap,
       texPack.terrainDetailRoughnessMap
     );
 
-    const riverGeo = createValleyRiverRibbonGeometry(240, 8);
+    const riverGeo = createValleyRiverRibbonGeometry(120, 8);
     const riverMat = createPhotorealRiverWaterMaterial();
 
     const archGeos = DISTANT_STONE_ARCHES.map((spec) => createStratifiedArchGeometry(spec));
@@ -1525,18 +1486,6 @@ export function PhotorealProceduralWorld({
       texPack.terrainDetailRoughnessMap
     );
 
-    const farCanopyGeo = createFarCanopySeaGeometry();
-    const farCanopyMat = new THREE.MeshStandardMaterial({
-      map: texPack.deciduousLeafMap,
-      alphaTest: 0.38,
-      side: THREE.DoubleSide,
-      vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.02,
-      envMapIntensity: 0.26,
-    });
-    injectPhotorealFoliageShader(farCanopyMat, 0.12, 11.0, true);
-
     const shrubGeo = createWildShrubGeometry();
     const shrubMat = new THREE.MeshStandardMaterial({
       map: texPack.deciduousLeafMap,
@@ -1573,7 +1522,6 @@ export function PhotorealProceduralWorld({
       texPack,
       ring0Geo,
       ring1Geo,
-      ring2Geo,
       terrainMat,
       riverGeo,
       riverMat,
@@ -1597,8 +1545,6 @@ export function PhotorealProceduralWorld({
       flatSlabGeo,
       colossalMonolithGeo,
       stonePropMat,
-      farCanopyGeo,
-      farCanopyMat,
       shrubGeo,
       shrubMat,
       grassGeo,
@@ -1613,7 +1559,6 @@ export function PhotorealProceduralWorld({
       assets.texPack.dispose();
       assets.ring0Geo.dispose();
       assets.ring1Geo.dispose();
-      assets.ring2Geo.dispose();
       assets.terrainMat.dispose();
       assets.riverGeo.dispose();
       assets.riverMat.dispose();
@@ -1637,8 +1582,6 @@ export function PhotorealProceduralWorld({
       assets.flatSlabGeo.dispose();
       assets.colossalMonolithGeo.dispose();
       assets.stonePropMat.dispose();
-      assets.farCanopyGeo.dispose();
-      assets.farCanopyMat.dispose();
       assets.shrubGeo.dispose();
       assets.shrubMat.dispose();
       assets.grassGeo.dispose();
@@ -1658,9 +1601,6 @@ export function PhotorealProceduralWorld({
     const dmgDirty = curDmgRev !== snap.dmgRev;
     if (dmgDirty) {
       snap.dmgRev = curDmgRev;
-      snap.craterR1 = true;
-      snap.craterR2 = true;
-      snap.craterFar = true;
       snap.craterGrass = true;
     }
     const curPropRev = getPropDamageRevision();
@@ -1670,63 +1610,23 @@ export function PhotorealProceduralWorld({
     }
 
     const firstInit = !snap.hasInit;
-    let didHeavyRebuild = false;
 
-    // 1. Update inner Ring 0 immediately on crater impact or snap crossing
-    const r0x = Math.round(px / RING0_SNAP) * RING0_SNAP;
-    const r0z = Math.round(pz / RING0_SNAP) * RING0_SNAP;
-    if (firstInit || dmgDirty || (!didHeavyRebuild && (r0x !== snap.r0x || r0z !== snap.r0z))) {
-      snap.r0x = r0x;
-      snap.r0z = r0z;
-      updateClipmapGrid(assets.ring0Geo, r0x, r0z, RING0_SIZE, RING0_SEGS, 0, 0);
-      if (ring0Ref.current) ring0Ref.current.position.set(r0x, 0, r0z);
-      if (!firstInit) didHeavyRebuild = true;
+    // 1. Static 300 m basin terrain + alpine rim (rebuilt ONLY on mount or crater impact)
+    if (firstInit || dmgDirty) {
+      updateClipmapGrid(assets.ring0Geo, 0, 0, RING0_SIZE, RING0_SEGS, 0, 0);
+      if (ring0Ref.current) ring0Ref.current.position.set(0, 0, 0);
+      updateClipmapGrid(assets.ring1Geo, 0, 0, RING1_SIZE, RING1_SEGS, 322, 1.0);
+      if (ring1Ref.current) ring1Ref.current.position.set(0, 0, 0);
     }
 
-    const r1x = Math.round(px / RING1_SNAP) * RING1_SNAP;
-    const r1z = Math.round(pz / RING1_SNAP) * RING1_SNAP;
-    if (firstInit || (!didHeavyRebuild && (snap.craterR1 || r1x !== snap.r1x || r1z !== snap.r1z))) {
-      snap.r1x = r1x;
-      snap.r1z = r1z;
-      snap.craterR1 = false;
-      updateClipmapGrid(assets.ring1Geo, r1x, r1z, RING1_SIZE, RING1_SEGS, RING0_SIZE * 0.47, 0.65);
-      if (ring1Ref.current) ring1Ref.current.position.set(r1x, 0, r1z);
-      if (!firstInit) didHeavyRebuild = true;
+    // 2. Static Valley River Water Ribbon ([-380..+380]m)
+    if (firstInit) {
+      updateValleyRiverRibbon(assets.riverGeo, 0, 380, 120, 8);
     }
 
-    const r2x = Math.round(px / RING2_SNAP) * RING2_SNAP;
-    const r2z = Math.round(pz / RING2_SNAP) * RING2_SNAP;
-    if (firstInit || (!didHeavyRebuild && (snap.craterR2 || r2x !== snap.r2x || r2z !== snap.r2z))) {
-      snap.r2x = r2x;
-      snap.r2z = r2z;
-      snap.craterR2 = false;
-      updateClipmapGrid(assets.ring2Geo, r2x, r2z, RING2_SIZE, RING2_SEGS, RING1_SIZE * 0.47, 4.5);
-      if (ring2Ref.current) ring2Ref.current.position.set(r2x, 0, r2z);
-      if (!firstInit) didHeavyRebuild = true;
-    }
-
-    // 2. Stream Valley River Water Spline Ribbon
-    const riverZ = Math.round(pz / 220) * 220;
-    if (firstInit || (!didHeavyRebuild && riverZ !== snap.riverZ)) {
-      snap.riverZ = riverZ;
-      updateValleyRiverRibbon(assets.riverGeo, riverZ, 2400, 240, 8);
-      if (!firstInit) didHeavyRebuild = true;
-    }
-
-    // 3. Stream Near/Mid High-Detail Varied Forest Trees & Giant Groves (0..310m, 14m cells)
-    const nearCell = TREE_NEAR_CELL_SIZE;
-    const ntX = Math.round(px / (nearCell * 2)) * (nearCell * 2);
-    const ntZ = Math.round(pz / (nearCell * 2)) * (nearCell * 2);
-    if (
-      firstInit ||
-      dmgDirty ||
-      propDirty ||
-      (!didHeavyRebuild && (ntX !== snap.nearTreeX || ntZ !== snap.nearTreeZ))
-    ) {
-      snap.nearTreeX = ntX;
-      snap.nearTreeZ = ntZ;
-      if (!firstInit && !propDirty && !dmgDirty) didHeavyRebuild = true;
-
+    // 3. Static Multi-Species Destructible Forest across the 300 m basin
+    if (firstInit || dmgDirty || propDirty) {
+      const nearCell = TREE_NEAR_CELL_SIZE;
       const oTrunk = oakTrunkRef.current;
       const oCrown = oakCrownRef.current;
       const eTrunk = elderTrunkRef.current;
@@ -1738,9 +1638,9 @@ export function PhotorealProceduralWorld({
       const stumps = stumpRef.current;
 
       if (oTrunk && oCrown && eTrunk && eCrown && pTrunk && pCrown && rTrunk && rCrown && stumps) {
-        const radiusCells = reducedEffects ? 17 : 22;
-        const cOriginX = Math.round(ntX / nearCell);
-        const cOriginZ = Math.round(ntZ / nearCell);
+        const radiusCells = 22;
+        const cOriginX = 0;
+        const cOriginZ = 0;
         const maxOak = reducedEffects ? 420 : MAX_NEAR_OAK;
         const maxElder = reducedEffects ? 300 : MAX_NEAR_ELDER;
         const maxPine = reducedEffects ? 420 : MAX_NEAR_PINE;
@@ -1881,29 +1781,18 @@ export function PhotorealProceduralWorld({
       }
     }
 
-    // 3B. Stream Multi-Variant Sculpted Boulders, Crags, Slabs & Enormous Monolith Formations
-    const stoneCell = STONE_NEAR_CELL_SIZE;
-    const nsX = Math.round(px / (stoneCell * 2)) * (stoneCell * 2);
-    const nsZ = Math.round(pz / (stoneCell * 2)) * (stoneCell * 2);
-    if (
-      firstInit ||
-      dmgDirty ||
-      propDirty ||
-      (!didHeavyRebuild && (nsX !== snap.nearStoneX || nsZ !== snap.nearStoneZ))
-    ) {
-      snap.nearStoneX = nsX;
-      snap.nearStoneZ = nsZ;
-      if (!firstInit && !propDirty && !dmgDirty) didHeavyRebuild = true;
-
+    // 3B. Static Multi-Variant Sculpted Boulders, Crags, Slabs & Monoliths across the 300 m basin
+    if (firstInit || dmgDirty || propDirty) {
+      const stoneCell = STONE_NEAR_CELL_SIZE;
       const mBould = mossyBoulderRef.current;
       const aCrag = angularCragRef.current;
       const fSlab = flatSlabRef.current;
       const cMono = colossalMonolithRef.current;
 
       if (mBould && aCrag && fSlab && cMono) {
-        const sRadiusCells = reducedEffects ? 15 : 20; // ~360m stone visibility
-        const sOriginX = Math.round(nsX / stoneCell);
-        const sOriginZ = Math.round(nsZ / stoneCell);
+        const sRadiusCells = 17;
+        const sOriginX = 0;
+        const sOriginZ = 0;
         let mC = 0, aC = 0, fC = 0, monoC = 0;
 
         for (let dz = -sRadiusCells; dz <= sRadiusCells; dz++) {
@@ -1957,69 +1846,17 @@ export function PhotorealProceduralWorld({
       }
     }
 
-    // 4. Stream Endless Valley Forest Canopy Sea (~190m..1,560m around player, ~2x fewer cell evals)
-    const farCell = 34;
-    const ftX = Math.round(px / 136) * 136;
-    const ftZ = Math.round(pz / 136) * 136;
-    if (firstInit || (!didHeavyRebuild && (snap.craterFar || ftX !== snap.farTreeX || ftZ !== snap.farTreeZ))) {
-      snap.farTreeX = ftX;
-      snap.farTreeZ = ftZ;
-      snap.craterFar = false;
-      if (!firstInit) didHeavyRebuild = true;
-
-      const farMesh = farCanopyRef.current;
-      if (farMesh) {
-        const outerRCells = reducedEffects ? 34 : 46; // ~1,564m panoramic forest valley sea
-        const innerSkipSq = (reducedEffects ? 6 : 8) ** 2;
-        const cOriginX = Math.round(ftX / farCell);
-        const cOriginZ = Math.round(ftZ / farCell);
-        const maxFar = reducedEffects ? 3000 : MAX_FAR_CANOPY;
-        let fCount = 0;
-
-        for (let dz = -outerRCells; dz <= outerRCells && fCount < maxFar; dz++) {
-          for (let dx = -outerRCells; dx <= outerRCells && fCount < maxFar; dx++) {
-            const d2 = dx * dx + dz * dz;
-            if (d2 < innerSkipSq || d2 > outerRCells * outerRCells) continue;
-
-            const tree = sampleCellTree(cOriginX + dx, cOriginZ + dz, farCell, 7);
-            if (!tree || tree.crownStripped || tree.destroyed) continue;
-
-            const crownScale = tree.scale * 1.68;
-            _dummy.position.set(tree.x, tree.y - 0.5, tree.z);
-            _dummy.rotation.set(0, tree.yaw, 0);
-            _dummy.scale.set(crownScale, crownScale * (tree.isPine ? 1.25 : 0.96), crownScale);
-            _dummy.updateMatrix();
-            farMesh.setMatrixAt(fCount, _dummy.matrix);
-
-            // Subtle tonal depth variation across the continuous valley forest canopy
-            const patchTint = 0.86 + (fbm2D(tree.x * 0.008, tree.z * 0.008, 2) * 0.5 + 0.5) * 0.3;
-            _tmpColor.setRGB(
-              Math.min(1, tree.tint[0] * patchTint * 1.15),
-              Math.min(1, tree.tint[1] * patchTint * 1.15),
-              Math.min(1, tree.tint[2] * patchTint * 1.1)
-            );
-            farMesh.setColorAt(fCount, _tmpColor);
-            fCount++;
-          }
-        }
-
-        farMesh.count = fCount;
-        farMesh.instanceMatrix.needsUpdate = true;
-        if (farMesh.instanceColor) farMesh.instanceColor.needsUpdate = true;
-      }
-    }
-
-    // 5. Stream Foreground Lush Grass Blades, White Wildflowers & Meadow Scrub Bushes
+    // 4. Stream Foreground Lush Grass Blades, White Wildflowers & Meadow Scrub Bushes
     const gSnapX = Math.round(px / 12) * 12;
     const gSnapZ = Math.round(pz / 12) * 12;
     if (
       firstInit ||
-      (!didHeavyRebuild && (snap.craterGrass || gSnapX !== snap.grassX || gSnapZ !== snap.grassZ))
+      snap.craterGrass ||
+      (playerPosRef.current.y <= 50 && (gSnapX !== snap.grassX || gSnapZ !== snap.grassZ))
     ) {
       snap.grassX = gSnapX;
       snap.grassZ = gSnapZ;
       snap.craterGrass = false;
-      if (!firstInit) didHeavyRebuild = true;
 
       const gMesh = grassRef.current;
       const fMesh = flowerRef.current;
@@ -2048,6 +1885,7 @@ export function PhotorealProceduralWorld({
 
             const wx = (cx + 0.1 + r0 * 0.8) * grassCell;
             const wz = (cz + 0.1 + r1 * 0.8) * grassCell;
+            if (Math.hypot(wx, wz) > PHOTOREAL_WORLD_HALF_EXTENT) continue;
             const blast = sampleTerrainBlastFlora(wx, wz, true);
             if (blast.obliterated) continue;
             const scorch = blast.scorchFactor;
@@ -2150,7 +1988,7 @@ export function PhotorealProceduralWorld({
 
   return (
     <group>
-      {/* 3-Ring Seamless Streaming Procedural PBR Terrain Clipmap (1,000 km Continent) */}
+      {/* 2-Ring Compact 300 m Basin Terrain + Enclosing Alpine Rim */}
       <mesh
         ref={ring0Ref}
         geometry={assets.ring0Geo}
@@ -2163,12 +2001,6 @@ export function PhotorealProceduralWorld({
         geometry={assets.ring1Geo}
         material={assets.terrainMat}
         receiveShadow
-        frustumCulled={false}
-      />
-      <mesh
-        ref={ring2Ref}
-        geometry={assets.ring2Geo}
-        material={assets.terrainMat}
         frustumCulled={false}
       />
 
@@ -2293,13 +2125,6 @@ export function PhotorealProceduralWorld({
         args={[assets.colossalMonolithGeo, assets.stonePropMat, MAX_STONES_MONOLITH]}
         castShadow
         receiveShadow
-        frustumCulled={false}
-      />
-
-      {/* Tier 2: Endless Valley Forest Canopy Sea */}
-      <instancedMesh
-        ref={farCanopyRef}
-        args={[assets.farCanopyGeo, assets.farCanopyMat, MAX_FAR_CANOPY]}
         frustumCulled={false}
       />
 

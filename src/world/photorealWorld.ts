@@ -26,13 +26,12 @@ import {
 } from './terrainDamage';
 
 /**
- * Vast 1,000 km × 1,000 km procedural open-world continent (1,000,000 m across, ±500 km).
- * Uses deterministic analytical multi-octave noise, ridged alpine mountain chains,
- * sinuous valley rivers, sculpted stratified cliff overlooks, and camera-relative
- * clipmap streaming so players can walk or fly seamlessly across the entire continent.
+ * Compact 300 m radius procedural world (600 m across, ±300 m) containing Antokiba Haven Town,
+ * sunlit valley river, Hero Stone Arch, destructible NPR forests & monoliths, and enclosing mountain rim.
+ * (Full 1,000 km open-world continent is preserved on Git branch `full-open-world-map`.)
  */
-export const PHOTOREAL_WORLD_SPAN_METERS = 1_000_000;
-export const PHOTOREAL_WORLD_HALF_EXTENT = PHOTOREAL_WORLD_SPAN_METERS * 0.5;
+export const PHOTOREAL_WORLD_HALF_EXTENT = 300;
+export const PHOTOREAL_WORLD_SPAN_METERS = PHOTOREAL_WORLD_HALF_EXTENT * 2;
 export const PHOTOREAL_WATER_LEVEL = 0.0;
 export const SPAWN_BLUFF_ELEVATION = 26.0;
 
@@ -67,47 +66,25 @@ export interface PhotorealBiomeSample {
   meadowMask: number;
 }
 
-/** Hero monumental stratified stone arch rising over the sunlit forest valley in view from spawn. */
+/** Hero monumental stratified stone arch rising over the sunlit forest valley inside the 300m basin. */
 export const HERO_STONE_ARCH: MonumentalStoneArchSpec = {
-  centerX: 118,
-  centerZ: 185,
-  span: 168,
-  height: 102,
+  centerX: 85,
+  centerZ: 125,
+  span: 112,
+  height: 74,
   yaw: -0.58,
-  thickness: 14.5,
-  footRadius: 19,
+  thickness: 11.5,
+  footRadius: 15,
 };
 
-/** Secondary far-horizon natural stone arches scattered across neighboring valleys. */
-export const DISTANT_STONE_ARCHES: ReadonlyArray<MonumentalStoneArchSpec> = [
-  HERO_STONE_ARCH,
-  {
-    centerX: -540,
-    centerZ: 740,
-    span: 210,
-    height: 126,
-    yaw: 0.72,
-    thickness: 17.0,
-    footRadius: 22,
-  },
-  {
-    centerX: 690,
-    centerZ: -460,
-    span: 185,
-    height: 112,
-    yaw: -1.15,
-    thickness: 15.5,
-    footRadius: 20,
-  },
-];
+/** Natural stone arches inside the 300m world basin. */
+export const DISTANT_STONE_ARCHES: ReadonlyArray<MonumentalStoneArchSpec> = [HERO_STONE_ARCH];
 
-/** Towering floating rocky cliff monoliths drifting high in the sunlit sky beyond the arch. */
+/** Towering floating rocky sky-cliff monoliths drifting above the 300m basin. */
 export const FLOATING_MONOLITHS: ReadonlyArray<FloatingMonolithSpec> = [
-  { x: 255, y: 156, z: 335, radiusX: 34, radiusZ: 26, depth: 58, yaw: 0.35, bobPhase: 0.2 },
-  { x: 350, y: 192, z: 430, radiusX: 46, radiusZ: 34, depth: 76, yaw: 1.12, bobPhase: 1.4 },
-  { x: 185, y: 128, z: 485, radiusX: 24, radiusZ: 19, depth: 42, yaw: 2.05, bobPhase: 2.7 },
-  { x: -320, y: 178, z: 620, radiusX: 42, radiusZ: 32, depth: 68, yaw: 0.88, bobPhase: 3.9 },
-  { x: 520, y: 215, z: 210, radiusX: 38, radiusZ: 28, depth: 64, yaw: -0.64, bobPhase: 5.1 },
+  { x: -135, y: 132, z: 165, radiusX: 26, radiusZ: 20, depth: 44, yaw: 0.35, bobPhase: 0.2 },
+  { x: 145, y: 152, z: 145, radiusX: 30, radiusZ: 22, depth: 50, yaw: 1.12, bobPhase: 1.4 },
+  { x: -115, y: 122, z: -185, radiusX: 22, radiusZ: 17, depth: 36, yaw: 2.05, bobPhase: 2.7 },
 ];
 
 function clamp01(v: number): number {
@@ -197,86 +174,26 @@ export function getValleyRiverHalfWidth(z: number): number {
   return 16.5 + Math.sin(z * 0.006 + 1.2) * 4.5 + Math.cos(z * 0.0019) * 3.5;
 }
 
-/**
- * Distance to the nearest major continental river channel (primary valley river + repeating continental rivers
- * every ~3.4 km so explorers flying 100+ km continue discovering river valleys!).
- */
 export function getPhotorealRiverInfo(x: number, z: number): { dist: number; halfWidth: number } {
-  const mainDist = Math.abs(x - getValleyRiverCenterX(z));
-  const mainHalfW = getValleyRiverHalfWidth(z);
-  if (mainDist < 220) {
-    return { dist: mainDist, halfWidth: mainHalfW };
-  }
-
-  // Secondary continental rivers tiled smoothly every 3,600m across the 1,000 km landmass
-  const cell = Math.round((x + 76) / 3600);
-  if (cell === 0) {
-    return { dist: mainDist, halfWidth: mainHalfW };
-  }
-  const shiftedCenter =
-    cell * 3600 -
-    76 +
-    Math.sin(z * 0.0024 + cell * 1.9) * 185 +
-    Math.cos(z * 0.0062 - cell * 2.7) * 48;
-  const secDist = Math.abs(x - shiftedCenter);
-  return secDist < mainDist
-    ? { dist: secDist, halfWidth: 19 + Math.sin(z * 0.004 + cell) * 5 }
-    : { dist: mainDist, halfWidth: mainHalfW };
+  return {
+    dist: Math.abs(x - getValleyRiverCenterX(z)),
+    halfWidth: getValleyRiverHalfWidth(z),
+  };
 }
 
 /**
- * Evaluates full biome & elevation data across the entire 1,000 km procedural continent.
- *
- * Hero composition around spawn (0, 0) matching the reference video:
- *  - Spawn (0, 0): Lush elevated sunlit wildflower meadow bluff at y ≈ 26m, flat duel plateau (r <= 30m)
- *  - West side of bluff (x ≈ -36..-58): Dramatic steep stratified cliff drop down to the sunlit winding valley river
- *  - South / East / Southeast vista (+Z, +X): Sweeping broad emerald valley floor (y ≈ 3..14m) carpeted in an
- *    unbroken sea of forest trees, framed by the monumental Stone Arch (118, 185) and colossal alpine mountain
- *    ranges rising 170m–440m high along the distant panoramic horizon (z > 650m & radial mountain rings)!
- *  - Gentle scenic descending ridge path on the NE/E edge of the bluff lets players walk smoothly into the valley.
+ * Evaluates full biome & elevation data across the compact 300m basin (Town + wild forest valley + alpine rim).
  */
 export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample {
   const rFromOrigin = Math.hypot(x, z);
 
-  // 1. Continental macro mountain chains vs broad emerald forest valleys
-  const macroRidge = ridgedFbm2D(x * 0.00058 + 3.4, z * 0.00058 - 1.8, 5);
-  const macroMaskRaw = fbm2D(x * 0.00032 - 4.1, z * 0.00032 + 2.7, 3) * 0.5 + 0.5;
-  const macroValleyOpen = smoothstep(0.36, 0.72, macroMaskRaw);
-
-  // Frame the spawn vista with a vast panoramic 850m forest valley ringed by towering alpine peaks
-  // (~950m..2400m out, especially dramatic in +Z south / +X southeast / -X southwest behind the valley!)
-  const valleyBowlProtection = 1 - smoothstep(480, 1280, rFromOrigin);
-  const heroBackRange =
-    smoothstep(580, 1380, z + Math.sin(x * 0.0022) * 190) *
-    (1 - smoothstep(2600, 4200, rFromOrigin));
-  const heroEastRange =
-    smoothstep(680, 1550, x + Math.cos(z * 0.0019) * 180) *
-    (1 - smoothstep(2800, 4400, rFromOrigin));
-  const heroWestRange =
-    smoothstep(740, 1620, -x + Math.sin(z * 0.0021) * 170) *
-    (1 - smoothstep(2800, 4400, rFromOrigin));
-  const heroNorthRange =
-    smoothstep(520, 1280, -z + Math.cos(x * 0.0024) * 160) *
-    (1 - smoothstep(2600, 4200, rFromOrigin));
-
-  const ringMountainWeight = Math.max(
-    heroBackRange * 1.15,
-    heroEastRange * 0.95,
-    heroWestRange * 0.88,
-    heroNorthRange * 0.92
-  );
-
-  // Beyond the hero valley, natural continental mountain ranges & wide valleys alternate seamlessly across 1,000 km
-  const outerMountainWeight = macroValleyOpen * smoothstep(950, 2200, rFromOrigin);
-  const mountainWeight = Math.max(
-    ringMountainWeight,
-    outerMountainWeight * (1 - valleyBowlProtection * 0.92)
-  );
-
-  const fineRidge = ridgedFbm2D(x * 0.0019 + 8.1, z * 0.0019 - 5.3, 4);
+  // 1. Scenic enclosing alpine mountain rim framing the 300m world perimeter
+  const rimWave = fbm2D(x * 0.0085 + 3.4, z * 0.0085 - 1.8, 3) * 28;
+  const mountainWeight = smoothstep(238, 375, rFromOrigin + rimWave);
+  const fineRidge = ridgedFbm2D(x * 0.0042 + 8.1, z * 0.0042 - 5.3, 4);
+  const ridgeDetail = ridgedFbm2D(x * 0.0095 - 2.3, z * 0.0095 + 4.1, 3);
   const mountainHeight =
-    Math.pow(clamp01(mountainWeight), 1.35) *
-    (95 + macroRidge * 265 + fineRidge * 78);
+    Math.pow(clamp01(mountainWeight), 1.35) * (95 + fineRidge * 115 + ridgeDetail * 45);
 
   // 2. Rolling emerald forest valley floor (gently undulating 3m..16m so thousands of trees sit naturally)
   const valleyUndulation =
@@ -717,6 +634,7 @@ export function sampleCellTree(
   const x = (cx + 0.12 + r0 * 0.76) * cellSize;
   const z = (cz + 0.12 + r1 * 0.76) * cellSize;
 
+  if (Math.hypot(x, z) > PHOTOREAL_WORLD_HALF_EXTENT + 8) return null;
   if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
 
   const blast = sampleTerrainBlastFlora(x, z, false);
@@ -830,6 +748,7 @@ export function sampleCellStone(
   const x = (cx + 0.14 + r0 * 0.72) * cellSize;
   const z = (cz + 0.14 + r1 * 0.72) * cellSize;
 
+  if (Math.hypot(x, z) > PHOTOREAL_WORLD_HALF_EXTENT + 8) return null;
   if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
 
   // Keep spawn combat pad open so player doesn't spawn pinned inside a boulder

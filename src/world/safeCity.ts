@@ -24,11 +24,11 @@ import {
 
 export const SAFE_CITY_ID = 'antokiba_haven';
 export const SAFE_CITY_NAME = 'Antokiba Haven';
-export const SAFE_CITY_CENTER = { x: 260, z: -210 } as const;
+export const SAFE_CITY_CENTER = { x: 0, z: -162 } as const;
 export const SAFE_CITY_ELEVATION = 10.5;
 export const SAFE_CITY_UPPER_ELEVATION = 19.5;
-export const SAFE_CITY_FLAT_RADIUS = 116;
-export const SAFE_CITY_BLEND_RADIUS = 154;
+export const SAFE_CITY_FLAT_RADIUS = 114;
+export const SAFE_CITY_BLEND_RADIUS = 138;
 export const SAFE_CITY_DOME_RADIUS = 128;
 
 /** Spawn on the Grand Promenade facing the Hero Monument, Guild Hall, Market Street & Citadel. */

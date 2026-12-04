@@ -413,7 +413,12 @@ export function App() {
 
   const initialSpawnPoint = useMemo(() => {
     const lp = persistence.lastPosition;
-    if (lp && Number.isFinite(lp.x) && Number.isFinite(lp.z)) {
+    if (
+      lp &&
+      Number.isFinite(lp.x) &&
+      Number.isFinite(lp.z) &&
+      Math.hypot(lp.x, lp.z) <= PHOTOREAL_WORLD_HALF_EXTENT - 4
+    ) {
       return { x: lp.x, y: getPhotorealGroundHeight(lp.x, lp.z), z: lp.z };
     }
     return {

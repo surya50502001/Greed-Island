@@ -64,8 +64,8 @@ describe('Real Nuclear Blast & Seismic Wave Physics', () => {
   });
 
   it('physically launches CharacterController radially outward and lands cleanly under Earth gravity', () => {
-    const blastX = 180;
-    const blastZ = 220;
+    const blastX = 70;
+    const blastZ = 100;
     const ctrl = new CharacterController(blastX + 45, blastZ, PHOTOREAL_WORLD_PHYSICS);
     const startX = ctrl.position.x;
 
