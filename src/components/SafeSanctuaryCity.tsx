@@ -300,11 +300,18 @@ function getDecorativeGeo(kind: DecorativePropKind): THREE.BufferGeometry {
   }
 }
 
+const npcClipCache = new Map<string, THREE.AnimationClip[]>();
+const npcMetricsCache = new Map<
+  string,
+  { isVrm: boolean; rawHeight: number; minY: number }
+>();
+
 const InstancedCityPropBatch: React.FC<{
   geometry: THREE.BufferGeometry;
   material: THREE.ShaderMaterial;
   items: DecorativeCityProp[];
-}> = React.memo(({ geometry, material, items }) => {
+  castShadow?: boolean;
+}> = React.memo(({ geometry, material, items, castShadow = false }) => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
 
   useEffect(() => {
@@ -329,7 +336,7 @@ const InstancedCityPropBatch: React.FC<{
     <instancedMesh
       ref={meshRef}
       args={[geometry, material, items.length]}
-      castShadow
+      castShadow={castShadow}
       receiveShadow
       frustumCulled={false}
     />
@@ -358,63 +365,84 @@ const HumanCityNpc: React.FC<{
 
     const rigged = useMemo(() => {
       const clone = cloneSkinned(scene);
-      clone.updateMatrixWorld(true);
-      const isVrm = Boolean(clone.getObjectByName('J_Bip_C_Hips'));
-      const box = new THREE.Box3().setFromObject(clone);
-      const size = new THREE.Vector3();
-      box.getSize(size);
-      const targetHeight = spec.role === 'guard' ? 1.78 : spec.role === 'elder' ? 1.64 : 1.70;
-      const nScale = size.y > 0.05 ? targetHeight / size.y : 1;
-      const offsetY = isFinite(box.min.y) ? -box.min.y * nScale : 0;
+
+      let metrics = npcMetricsCache.get(spec.modelUrl);
+      if (!metrics) {
+        clone.updateMatrixWorld(true);
+        const isVrm = Boolean(clone.getObjectByName('J_Bip_C_Hips'));
+        const box = new THREE.Box3().setFromObject(clone);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        metrics = {
+          isVrm,
+          rawHeight: size.y > 0.05 ? size.y : 1,
+          minY: isFinite(box.min.y) ? box.min.y : 0,
+        };
+        npcMetricsCache.set(spec.modelUrl, metrics);
+      }
+
+      const isVrm = metrics.isVrm;
+      const targetHeight = spec.role === 'guard' ? 1.78 : spec.role === 'elder' ? 1.64 : 1.7;
+      const nScale = targetHeight / metrics.rawHeight;
+      const offsetY = -metrics.minY * nScale;
 
       const clonedMats: THREE.Material[] = [];
       clone.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (!mesh.isMesh) return;
-        mesh.castShadow = true;
+        // Skip expensive per-frame shadow-map skinning across 26 NPCs
+        mesh.castShadow = false;
         mesh.receiveShadow = true;
         const isArray = Array.isArray(mesh.material);
         const rawMats = isArray
           ? (mesh.material as THREE.Material[])
           : [mesh.material as THREE.Material];
         const tuned = rawMats.map((m) => {
-          if (!m) return m;
-          const cm = m.clone();
-          if ((cm as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-            const std = cm as THREE.MeshStandardMaterial;
-            if (/Shirt|Tunic|Torso|Cloth|Armor|Coat|Jacket|Body|Dress|Top/i.test(std.name)) {
-              std.color.multiply(new THREE.Color(spec.shirtColor)).multiplyScalar(1.35);
-            } else if (/Hair/i.test(std.name)) {
-              std.color.lerp(new THREE.Color(spec.hairColor), 0.72);
-            } else if (/Face|Skin/i.test(std.name)) {
-              std.roughness = 0.88;
-              std.envMapIntensity = 0.25;
-            }
+          if (!m || !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) return m;
+          const orig = m as THREE.MeshStandardMaterial;
+          const isShirt = /Shirt|Tunic|Torso|Cloth|Armor|Coat|Jacket|Body|Dress|Top/i.test(
+            orig.name
+          );
+          const isHair = /Hair/i.test(orig.name);
+          if (!isShirt && !isHair) {
+            return m;
           }
-          clonedMats.push(cm);
-          return cm;
+          const std = orig.clone();
+          if (isShirt) {
+            std.color.multiply(new THREE.Color(spec.shirtColor)).multiplyScalar(1.35);
+          } else if (isHair) {
+            std.color.lerp(new THREE.Color(spec.hairColor), 0.72);
+          }
+          clonedMats.push(std);
+          return std;
         });
         mesh.material = isArray ? tuned : tuned[0];
       });
 
       const mixer = new THREE.AnimationMixer(clone);
-      const mocap = retargetMixamoToVrm(clone, mixamoGltf.scene, mixamoGltf.animations);
-      const hasNative = animations.some((c) => c.name === 'Walk' || c.name === 'Idle');
-      const fallback = hasNative ? animations : buildAdventurerAnimationClips(clone);
+      let clipList = npcClipCache.get(spec.modelUrl);
+      if (!clipList) {
+        const mocap = retargetMixamoToVrm(clone, mixamoGltf.scene, mixamoGltf.animations);
+        const hasNative = animations.some((c) => c.name === 'Walk' || c.name === 'Idle');
+        const fallback = hasNative ? animations : buildAdventurerAnimationClips(clone);
 
-      const merged = new Map<string, THREE.AnimationClip>();
-      for (const c of fallback) merged.set(c.name, c);
-      for (const mc of mocap) {
-        if (mc.tracks.length > 0) merged.set(mc.name, mc);
+        const merged = new Map<string, THREE.AnimationClip>();
+        for (const c of fallback) merged.set(c.name, c);
+        for (const mc of mocap) {
+          if (mc.tracks.length > 0) merged.set(mc.name, mc);
+        }
+        clipList = Array.from(merged.values());
+        npcClipCache.set(spec.modelUrl, clipList);
       }
 
       const actions: Record<string, THREE.AnimationAction> = {};
-      for (const clip of merged.values()) {
+      for (let i = 0; i < clipList.length; i++) {
+        const clip = clipList[i];
         actions[clip.name] = mixer.clipAction(clip);
       }
 
       return { clone, isVrm, nScale, offsetY, mixer, actions, clonedMats };
-    }, [scene, animations, mixamoGltf, spec.hairColor, spec.role, spec.shirtColor]);
+    }, [scene, animations, mixamoGltf, spec.modelUrl, spec.hairColor, spec.role, spec.shirtColor]);
 
     useEffect(() => {
       mixerRef.current = rigged.mixer;
@@ -442,7 +470,11 @@ const HumanCityNpc: React.FC<{
 
       const dxP = grp.position.x - playerPosRef.current.x;
       const dzP = grp.position.z - playerPosRef.current.z;
-      if (dxP * dxP + dzP * dzP > 95 * 95) return;
+      const distSq = dxP * dxP + dzP * dzP;
+      const isVisible = distSq <= 115 * 115;
+      if (grp.visible !== isVisible) grp.visible = isVisible;
+      if (!isVisible) return;
+      if (distSq > 55 * 55) return;
 
       const dt = Math.min(delta, 0.05);
       const t = state.clock.elapsedTime + phaseSeed;
@@ -517,7 +549,7 @@ const HumanCityNpc: React.FC<{
           <primitive object={rigged.clone} />
         </group>
 
-        {showLabel && hasServiceCounter && (
+        {showLabel && hasServiceCounter && isNearActiveService && (
           <Html position={[0, 2.25, 0]} center distanceFactor={16} occlude={false}>
             <div
               className={`pointer-events-none select-none whitespace-nowrap rounded-lg border px-2.5 py-0.5 text-center shadow-lg transition ${
@@ -541,11 +573,12 @@ const HumanCityNpc: React.FC<{
 export interface SafeSanctuaryCityProps {
   playerPosRef: React.MutableRefObject<THREE.Vector3>;
   nearbyBuildingId: string | null;
+  reducedEffects?: boolean;
   onSelectBuilding: (building: InteractiveBuildingSpec) => void;
 }
 
 export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
-  ({ playerPosRef, nearbyBuildingId, onSelectBuilding }) => {
+  ({ playerPosRef, nearbyBuildingId, reducedEffects = false, onSelectBuilding }) => {
     const buildings = useMemo(() => getSafeCityBuildings(), []);
     const decorativeProps = useMemo(() => getSafeCityDecorativeProps(), []);
     const cityNpcs = useMemo(() => getSafeCityNpcs(), []);
@@ -748,7 +781,7 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
                 material={nprCityMaterial}
                 position={b.position}
                 rotation={[0, b.rotationY, 0]}
-                castShadow
+                castShadow={!reducedEffects}
                 receiveShadow
               />
 
@@ -768,7 +801,7 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
                 </mesh>
               )}
 
-              {b.hasServiceCounter && (isNear || b.kind === 'notice_board') && (
+              {b.hasServiceCounter && isNear && (
                 <Html
                   position={[
                     b.interactPoint[0],
@@ -809,26 +842,36 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
             geometry={getDecorativeGeo(kind)}
             material={nprCityMaterial}
             items={items}
+            castShadow={
+              !reducedEffects &&
+              (kind === 'wall' ||
+                kind === 'watchtower' ||
+                kind === 'gatehouse' ||
+                kind === 'sakura_tree' ||
+                kind === 'oak_tree')
+            }
           />
         ))}
 
-        {/* 26 Real Rigged Human NPCs */}
-        {cityNpcs.map((npc) => {
-          const linked = buildingById.get(npc.linkedBuildingId);
-          return (
-            <HumanCityNpc
-              key={npc.id}
-              spec={npc}
-              playerPosRef={playerPosRef}
-              isNearActiveService={nearbyBuildingId === npc.linkedBuildingId}
-              hasServiceCounter={Boolean(linked?.hasServiceCounter)}
-              onSelectBuildingById={(buildingId) => {
-                const b = buildingById.get(buildingId);
-                if (b && b.hasServiceCounter) onSelectBuilding(b);
-              }}
-            />
-          );
-        })}
+        {/* 26 Real Rigged Human NPCs inside isolated Suspense so terrain/buildings render without blocking */}
+        <React.Suspense fallback={null}>
+          {cityNpcs.map((npc) => {
+            const linked = buildingById.get(npc.linkedBuildingId);
+            return (
+              <HumanCityNpc
+                key={npc.id}
+                spec={npc}
+                playerPosRef={playerPosRef}
+                isNearActiveService={nearbyBuildingId === npc.linkedBuildingId}
+                hasServiceCounter={Boolean(linked?.hasServiceCounter)}
+                onSelectBuildingById={(buildingId) => {
+                  const b = buildingById.get(buildingId);
+                  if (b && b.hasServiceCounter) onSelectBuilding(b);
+                }}
+              />
+            );
+          })}
+        </React.Suspense>
 
         {/* Anti-Magic Sanctuary Dome VFX */}
         <group position={[SAFE_CITY_CENTER.x, SAFE_CITY_ELEVATION, SAFE_CITY_CENTER.z]}>
@@ -873,7 +916,4 @@ export const SafeSanctuaryCity: React.FC<SafeSanctuaryCityProps> = React.memo(
   }
 );
 
-useGLTF.preload('/models/adventurer_human.glb');
-useGLTF.preload('/models/human.glb');
-useGLTF.preload('/models/hunter.glb');
 useGLTF.preload('/models/animations_mixamo.glb');

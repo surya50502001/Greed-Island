@@ -509,8 +509,8 @@ export function resolvePhotorealCollision(
   // Solid collision against intact boulders, slabs, and colossal monolith stones (18m cell grid)
   const stoneCx = Math.round(pos.x / STONE_NEAR_CELL_SIZE);
   const stoneCz = Math.round(pos.z / STONE_NEAR_CELL_SIZE);
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -2; dx <= 2; dx++) {
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
       const stone = sampleCellStone(stoneCx + dx, stoneCz + dz, STONE_NEAR_CELL_SIZE, STONE_CELL_SALT);
       if (!stone || stone.destroyed) continue;
       const topY = stone.y + stone.height * 0.86;
@@ -1185,8 +1185,8 @@ export function findBlockingWorldProp(
 ): { kind: 'tree' | 'stone'; id: string; x: number; y: number; z: number } | null {
   const sCx = Math.round(x / STONE_NEAR_CELL_SIZE);
   const sCz = Math.round(z / STONE_NEAR_CELL_SIZE);
-  for (let dz = -2; dz <= 2; dz++) {
-    for (let dx = -2; dx <= 2; dx++) {
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
       const stone = sampleCellStone(sCx + dx, sCz + dz, STONE_NEAR_CELL_SIZE, STONE_CELL_SALT);
       if (!stone || stone.destroyed) continue;
       if (y < stone.y - projRadius || y > stone.y + stone.height * 0.92 + projRadius) continue;

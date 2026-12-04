@@ -149,6 +149,7 @@ import {
 } from './domain/cards/spellTravel';
 
 const LOCAL_PLAYER_ID = 'local-player';
+const EMPTY_PLAYER_POSITIONS: Record<string, { x: number; y: number; z: number }> = {};
 
 export function App() {
   // ── Milestone-A: Persistent Binder & Deck Store ──────────────────────────
@@ -474,11 +475,11 @@ export function App() {
     if (comboState.timer <= 0) return;
     const interval = window.setInterval(() => {
       setComboState((prev) => {
-        const next = prev.timer - 0.1;
+        const next = prev.timer - 0.2;
         if (next <= 0) return { count: 0, step: 0, attackName: '', timer: 0 };
         return { ...prev, timer: next };
       });
-    }, 100);
+    }, 200);
     return () => window.clearInterval(interval);
   }, [comboState.timer > 0]);
 
@@ -926,8 +927,8 @@ export function App() {
   useEffect(() => {
     if (!hasActiveCooldowns) return;
     const interval = window.setInterval(() => {
-      setCardCooldowns((prev) => tickCardCooldowns(prev, 0.2));
-    }, 200);
+      setCardCooldowns((prev) => tickCardCooldowns(prev, 0.25));
+    }, 250);
     return () => window.clearInterval(interval);
   }, [hasActiveCooldowns]);
 
@@ -1121,12 +1122,15 @@ export function App() {
     setRaidUiTick(now);
   }, []);
 
-  // Periodic raid scheduler & lifecycle tick (4Hz UI sync)
+  // Periodic raid scheduler & lifecycle tick (updates HUD at most once per second to avoid 4Hz App re-renders)
   useEffect(() => {
+    let lastUiSec = Math.floor(Date.now() / 1000);
     const timer = window.setInterval(() => {
       const now = Date.now() / 1000;
+      let statusChanged = false;
       if (now >= nextAutoRaidAtRef.current) {
         spawnPrototypeRaid(false);
+        statusChanged = true;
         const span =
           DEFAULT_RAID_SCHEDULER_CONFIG.maxIntervalSec -
           DEFAULT_RAID_SCHEDULER_CONFIG.minIntervalSec;
@@ -1135,7 +1139,9 @@ export function App() {
       }
 
       for (const r of raidsRef.current) {
+        const prevStatus = r.status;
         stepRaidLifecycle(r, now);
+        if (r.status !== prevStatus) statusChanged = true;
         if (
           r.status === 'Completed' &&
           r.completionStatus === 'victory' &&
@@ -1145,6 +1151,7 @@ export function App() {
           if (res.success && res.grant) {
             applyRewardGrantToInventory(res.grant);
             setClaimedRewardGrant(res.grant);
+            statusChanged = true;
           }
         }
       }
@@ -1160,12 +1167,18 @@ export function App() {
           FENRIR_BOSS_CONFIG,
           liveRaid.location
         );
-      } else if (!liveRaid) {
+        statusChanged = true;
+      } else if (!liveRaid && activeBossRef.current) {
         activeBossRef.current = null;
+        statusChanged = true;
       }
 
-      setRaidUiTick(now);
-    }, 250);
+      const wholeSec = Math.floor(now);
+      if (statusChanged || (raidsRef.current.length > 0 && wholeSec !== lastUiSec)) {
+        lastUiSec = wholeSec;
+        setRaidUiTick(now);
+      }
+    }, 500);
     return () => window.clearInterval(timer);
   }, [spawnPrototypeRaid, claimedRewardGrant, applyRewardGrantToInventory]);
 
@@ -1511,12 +1524,12 @@ export function App() {
   useEffect(() => {
     if (!hasTimedBuffs) return;
     const interval = window.setInterval(() => {
-      setInvisTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
-      setWindstepTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
-      setIronResolveTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
-      setVeilTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
-      setSearingBuffTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.1) : 0));
-    }, 100);
+      setInvisTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.25) : 0));
+      setWindstepTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.25) : 0));
+      setIronResolveTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.25) : 0));
+      setVeilTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.25) : 0));
+      setSearingBuffTimer((prev) => (prev > 0 ? Math.max(0, prev - 0.25) : 0));
+    }, 250);
     return () => window.clearInterval(interval);
   }, [hasTimedBuffs]);
 
@@ -1526,8 +1539,8 @@ export function App() {
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
       <Canvas
-        shadows="soft"
-        dpr={[1, 2]}
+        shadows
+        dpr={[1, reducedEffects ? 1.15 : 1.5]}
         gl={{
           antialias: false,
           powerPreference: 'high-performance',
@@ -1547,7 +1560,7 @@ export function App() {
           atomicIntensity={atomicAtmosphere}
         />
 
-        <Environment resolution={256}>
+        <Environment resolution={reducedEffects ? 64 : 128}>
           <Lightformer
             form="rect"
             intensity={1.5}
@@ -1582,14 +1595,15 @@ export function App() {
         </Environment>
 
         <SceneErrorBoundary label="World">
+          <PhotorealProceduralWorld
+            playerPosRef={playerPosRef}
+            reducedEffects={reducedEffects}
+          />
           <Suspense fallback={null}>
-            <PhotorealProceduralWorld
-              playerPosRef={playerPosRef}
-              reducedEffects={reducedEffects}
-            />
             <SafeSanctuaryCity
               playerPosRef={playerPosRef}
               nearbyBuildingId={nearbyBuilding?.id ?? null}
+              reducedEffects={reducedEffects}
               onSelectBuilding={handleOpenBuilding}
             />
           </Suspense>
@@ -1778,19 +1792,23 @@ export function App() {
             <CardTravelEffects
               activeTravels={activeTravels}
               activeWeaponSummons={activeWeaponSummons}
-              playerPositions={{
-                [mpLocalPlayerId ?? LOCAL_PLAYER_ID]: {
-                  x: playerPosRef.current.x,
-                  y: playerPosRef.current.y,
-                  z: playerPosRef.current.z,
-                },
-                ...Object.fromEntries(
-                  Object.entries(remoteSnapshotsRef.current).map(([pid, s]) => [
-                    pid,
-                    { x: s.x, y: s.y, z: s.z },
-                  ])
-                ),
-              }}
+              playerPositions={
+                activeTravels.length === 0 && activeWeaponSummons.length === 0 && !isMultiplayerActive
+                  ? EMPTY_PLAYER_POSITIONS
+                  : {
+                      [mpLocalPlayerId ?? LOCAL_PLAYER_ID]: {
+                        x: playerPosRef.current.x,
+                        y: playerPosRef.current.y,
+                        z: playerPosRef.current.z,
+                      },
+                      ...Object.fromEntries(
+                        Object.entries(remoteSnapshotsRef.current).map(([pid, s]) => [
+                          pid,
+                          { x: s.x, y: s.y, z: s.z },
+                        ])
+                      ),
+                    }
+              }
             />
           </Suspense>
         </SceneErrorBoundary>

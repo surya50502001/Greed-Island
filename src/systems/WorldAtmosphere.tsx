@@ -51,7 +51,7 @@ export function WorldAtmosphere({
     ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
       /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent));
 
-  const shadowMapSize = isMobileGpu ? 1024 : 2048;
+  const shadowMapSize = isMobileGpu ? 1024 : 1536;
   const shadowHalf = isMobileGpu ? MOBILE_SHADOW_HALF : DESKTOP_SHADOW_HALF;
   const shadowTexel = (shadowHalf * 2) / shadowMapSize;
 

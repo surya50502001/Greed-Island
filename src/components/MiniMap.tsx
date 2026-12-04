@@ -54,22 +54,41 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     if (hidden) return;
     let rafId = 0;
     let lastUpdate = 0;
+    let lastX = playerPosRef.current.x;
+    let lastZ = playerPosRef.current.z;
+    let lastYaw = playerYawRef.current;
+    let lastRemoteCount = 0;
 
     const tick = (now: number) => {
-      if (now - lastUpdate >= 60) {
+      if (now - lastUpdate >= 100) {
         lastUpdate = now;
+        const nx = playerPosRef.current.x;
+        const nz = playerPosRef.current.z;
+        const nyaw = playerYawRef.current;
         const remotes: Array<{ playerId: string; x: number; z: number }> = [];
         for (const snap of Object.values(remoteSnapshotsRef.current)) {
           if (snap.isAlive && !snap.isInvisible) {
             remotes.push({ playerId: snap.playerId, x: snap.x, z: snap.z });
           }
         }
-        setSample({
-          x: playerPosRef.current.x,
-          z: playerPosRef.current.z,
-          yaw: playerYawRef.current,
-          remotes,
-        });
+        const moved =
+          Math.abs(nx - lastX) > 0.25 ||
+          Math.abs(nz - lastZ) > 0.25 ||
+          Math.abs(nyaw - lastYaw) > 0.025 ||
+          remotes.length > 0 ||
+          lastRemoteCount > 0;
+        if (moved) {
+          lastX = nx;
+          lastZ = nz;
+          lastYaw = nyaw;
+          lastRemoteCount = remotes.length;
+          setSample({
+            x: nx,
+            z: nz,
+            yaw: nyaw,
+            remotes,
+          });
+        }
       }
       rafId = requestAnimationFrame(tick);
     };

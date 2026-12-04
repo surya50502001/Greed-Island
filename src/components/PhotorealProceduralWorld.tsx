@@ -86,18 +86,18 @@ const _leanQuat = new THREE.Quaternion();
 const _leanAxis = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 
-// Streaming LOD terrain ring specs (high-resolution inner/mid rings so crater terraces & faults read crisply!)
+// Streaming LOD terrain ring specs (balanced vertex density for crisp craters with ~2.3x faster clipmap updates!)
 const RING0_SIZE = 260;
-const RING0_SEGS = 192;
-const RING0_SNAP = 10;
+const RING0_SEGS = 128;
+const RING0_SNAP = 14;
 
 const RING1_SIZE = 1480;
-const RING1_SEGS = 176;
-const RING1_SNAP = 52;
+const RING1_SEGS = 112;
+const RING1_SNAP = 64;
 
 const RING2_SIZE = 11200;
-const RING2_SEGS = 112;
-const RING2_SNAP = 200;
+const RING2_SEGS = 72;
+const RING2_SNAP = 240;
 
 const MAX_NEAR_OAK = 720;
 const MAX_NEAR_ELDER = 520;
@@ -108,10 +108,10 @@ const MAX_STONES_MOSSY = 360;
 const MAX_STONES_CRAG = 280;
 const MAX_STONES_SLAB = 260;
 const MAX_STONES_MONOLITH = 180;
-const MAX_FAR_CANOPY = 9200;
-const MAX_GRASS_TUFTS = 4200;
-const MAX_WILDFLOWERS = 780;
-const MAX_SHRUBS = 260;
+const MAX_FAR_CANOPY = 5400;
+const MAX_GRASS_TUFTS = 3000;
+const MAX_WILDFLOWERS = 620;
+const MAX_SHRUBS = 220;
 
 // ── Custom Sculpted Procedural Geometries (Zero Raw Primitives) ────────────────────────────
 
@@ -1427,8 +1427,9 @@ export function PhotorealProceduralWorld({
   const shrubRef = useRef<THREE.InstancedMesh>(null);
   const monolithRefs = useRef<Array<THREE.Mesh | null>>([]);
 
-  // Track snapped world cells so streaming updates ONLY when crossing thresholds (0ms steady frames)
+  // Track snapped world cells so streaming updates stagger across frames cleanly (zero movement hitches)
   const snapRef = useRef({
+    hasInit: false,
     r0x: Number.NaN,
     r0z: Number.NaN,
     r1x: Number.NaN,
@@ -1446,6 +1447,10 @@ export function PhotorealProceduralWorld({
     grassZ: Number.NaN,
     dmgRev: -1,
     propRev: -1,
+    craterR1: false,
+    craterR2: false,
+    craterFar: false,
+    craterGrass: false,
   });
 
   const assets = useMemo(() => {
@@ -1653,6 +1658,10 @@ export function PhotorealProceduralWorld({
     const dmgDirty = curDmgRev !== snap.dmgRev;
     if (dmgDirty) {
       snap.dmgRev = curDmgRev;
+      snap.craterR1 = true;
+      snap.craterR2 = true;
+      snap.craterFar = true;
+      snap.craterGrass = true;
     }
     const curPropRev = getPropDamageRevision();
     const propDirty = curPropRev !== snap.propRev;
@@ -1660,48 +1669,63 @@ export function PhotorealProceduralWorld({
       snap.propRev = curPropRev;
     }
 
-    // 1. Update 3-Ring Nested Terrain Clipmap seamlessly around player (and immediately on crater impact!)
+    const firstInit = !snap.hasInit;
+    let didHeavyRebuild = false;
+
+    // 1. Update inner Ring 0 immediately on crater impact or snap crossing
     const r0x = Math.round(px / RING0_SNAP) * RING0_SNAP;
     const r0z = Math.round(pz / RING0_SNAP) * RING0_SNAP;
-    if (dmgDirty || r0x !== snap.r0x || r0z !== snap.r0z) {
+    if (firstInit || dmgDirty || (!didHeavyRebuild && (r0x !== snap.r0x || r0z !== snap.r0z))) {
       snap.r0x = r0x;
       snap.r0z = r0z;
       updateClipmapGrid(assets.ring0Geo, r0x, r0z, RING0_SIZE, RING0_SEGS, 0, 0);
       if (ring0Ref.current) ring0Ref.current.position.set(r0x, 0, r0z);
+      if (!firstInit) didHeavyRebuild = true;
     }
 
     const r1x = Math.round(px / RING1_SNAP) * RING1_SNAP;
     const r1z = Math.round(pz / RING1_SNAP) * RING1_SNAP;
-    if (dmgDirty || r1x !== snap.r1x || r1z !== snap.r1z) {
+    if (firstInit || (!didHeavyRebuild && (snap.craterR1 || r1x !== snap.r1x || r1z !== snap.r1z))) {
       snap.r1x = r1x;
       snap.r1z = r1z;
+      snap.craterR1 = false;
       updateClipmapGrid(assets.ring1Geo, r1x, r1z, RING1_SIZE, RING1_SEGS, RING0_SIZE * 0.47, 0.65);
       if (ring1Ref.current) ring1Ref.current.position.set(r1x, 0, r1z);
+      if (!firstInit) didHeavyRebuild = true;
     }
 
     const r2x = Math.round(px / RING2_SNAP) * RING2_SNAP;
     const r2z = Math.round(pz / RING2_SNAP) * RING2_SNAP;
-    if (dmgDirty || r2x !== snap.r2x || r2z !== snap.r2z) {
+    if (firstInit || (!didHeavyRebuild && (snap.craterR2 || r2x !== snap.r2x || r2z !== snap.r2z))) {
       snap.r2x = r2x;
       snap.r2z = r2z;
+      snap.craterR2 = false;
       updateClipmapGrid(assets.ring2Geo, r2x, r2z, RING2_SIZE, RING2_SEGS, RING1_SIZE * 0.47, 4.5);
       if (ring2Ref.current) ring2Ref.current.position.set(r2x, 0, r2z);
+      if (!firstInit) didHeavyRebuild = true;
     }
 
     // 2. Stream Valley River Water Spline Ribbon
     const riverZ = Math.round(pz / 220) * 220;
-    if (riverZ !== snap.riverZ) {
+    if (firstInit || (!didHeavyRebuild && riverZ !== snap.riverZ)) {
       snap.riverZ = riverZ;
       updateValleyRiverRibbon(assets.riverGeo, riverZ, 2400, 240, 8);
+      if (!firstInit) didHeavyRebuild = true;
     }
 
     // 3. Stream Near/Mid High-Detail Varied Forest Trees & Giant Groves (0..310m, 14m cells)
     const nearCell = TREE_NEAR_CELL_SIZE;
     const ntX = Math.round(px / (nearCell * 2)) * (nearCell * 2);
     const ntZ = Math.round(pz / (nearCell * 2)) * (nearCell * 2);
-    if (dmgDirty || propDirty || ntX !== snap.nearTreeX || ntZ !== snap.nearTreeZ) {
+    if (
+      firstInit ||
+      dmgDirty ||
+      propDirty ||
+      (!didHeavyRebuild && (ntX !== snap.nearTreeX || ntZ !== snap.nearTreeZ))
+    ) {
       snap.nearTreeX = ntX;
       snap.nearTreeZ = ntZ;
+      if (!firstInit && !propDirty && !dmgDirty) didHeavyRebuild = true;
 
       const oTrunk = oakTrunkRef.current;
       const oCrown = oakCrownRef.current;
@@ -1861,9 +1885,15 @@ export function PhotorealProceduralWorld({
     const stoneCell = STONE_NEAR_CELL_SIZE;
     const nsX = Math.round(px / (stoneCell * 2)) * (stoneCell * 2);
     const nsZ = Math.round(pz / (stoneCell * 2)) * (stoneCell * 2);
-    if (dmgDirty || propDirty || nsX !== snap.nearStoneX || nsZ !== snap.nearStoneZ) {
+    if (
+      firstInit ||
+      dmgDirty ||
+      propDirty ||
+      (!didHeavyRebuild && (nsX !== snap.nearStoneX || nsZ !== snap.nearStoneZ))
+    ) {
       snap.nearStoneX = nsX;
       snap.nearStoneZ = nsZ;
+      if (!firstInit && !propDirty && !dmgDirty) didHeavyRebuild = true;
 
       const mBould = mossyBoulderRef.current;
       const aCrag = angularCragRef.current;
@@ -1927,21 +1957,23 @@ export function PhotorealProceduralWorld({
       }
     }
 
-    // 4. Stream Endless Valley Forest Canopy Sea (190m..1,850m around player — unbroken carpet of woodland!)
-    const farCell = 27;
-    const ftX = Math.round(px / 108) * 108;
-    const ftZ = Math.round(pz / 108) * 108;
-    if (dmgDirty || ftX !== snap.farTreeX || ftZ !== snap.farTreeZ) {
+    // 4. Stream Endless Valley Forest Canopy Sea (~190m..1,560m around player, ~2x fewer cell evals)
+    const farCell = 34;
+    const ftX = Math.round(px / 136) * 136;
+    const ftZ = Math.round(pz / 136) * 136;
+    if (firstInit || (!didHeavyRebuild && (snap.craterFar || ftX !== snap.farTreeX || ftZ !== snap.farTreeZ))) {
       snap.farTreeX = ftX;
       snap.farTreeZ = ftZ;
+      snap.craterFar = false;
+      if (!firstInit) didHeavyRebuild = true;
 
       const farMesh = farCanopyRef.current;
       if (farMesh) {
-        const outerRCells = reducedEffects ? 46 : 64; // ~1,728m panoramic forest valley sea!
-        const innerSkipSq = (reducedEffects ? 7 : 9) ** 2;
+        const outerRCells = reducedEffects ? 34 : 46; // ~1,564m panoramic forest valley sea
+        const innerSkipSq = (reducedEffects ? 6 : 8) ** 2;
         const cOriginX = Math.round(ftX / farCell);
         const cOriginZ = Math.round(ftZ / farCell);
-        const maxFar = reducedEffects ? 4800 : MAX_FAR_CANOPY;
+        const maxFar = reducedEffects ? 3000 : MAX_FAR_CANOPY;
         let fCount = 0;
 
         for (let dz = -outerRCells; dz <= outerRCells && fCount < maxFar; dz++) {
@@ -1950,9 +1982,9 @@ export function PhotorealProceduralWorld({
             if (d2 < innerSkipSq || d2 > outerRCells * outerRCells) continue;
 
             const tree = sampleCellTree(cOriginX + dx, cOriginZ + dz, farCell, 7);
-            if (!tree || tree.crownStripped) continue;
+            if (!tree || tree.crownStripped || tree.destroyed) continue;
 
-            const crownScale = tree.scale * 1.48;
+            const crownScale = tree.scale * 1.68;
             _dummy.position.set(tree.x, tree.y - 0.5, tree.z);
             _dummy.rotation.set(0, tree.yaw, 0);
             _dummy.scale.set(crownScale, crownScale * (tree.isPine ? 1.25 : 0.96), crownScale);
@@ -1977,25 +2009,30 @@ export function PhotorealProceduralWorld({
       }
     }
 
-    // 5. Stream Foreground Lush Grass Blades, White Wildflowers & Meadow Scrub Bushes (frame 00:00!)
-    const gSnapX = Math.round(px / 10) * 10;
-    const gSnapZ = Math.round(pz / 10) * 10;
-    if (dmgDirty || gSnapX !== snap.grassX || gSnapZ !== snap.grassZ) {
+    // 5. Stream Foreground Lush Grass Blades, White Wildflowers & Meadow Scrub Bushes
+    const gSnapX = Math.round(px / 12) * 12;
+    const gSnapZ = Math.round(pz / 12) * 12;
+    if (
+      firstInit ||
+      (!didHeavyRebuild && (snap.craterGrass || gSnapX !== snap.grassX || gSnapZ !== snap.grassZ))
+    ) {
       snap.grassX = gSnapX;
       snap.grassZ = gSnapZ;
+      snap.craterGrass = false;
+      if (!firstInit) didHeavyRebuild = true;
 
       const gMesh = grassRef.current;
       const fMesh = flowerRef.current;
       const sMesh = shrubRef.current;
 
       if (gMesh && fMesh && sMesh) {
-        const grassCell = 2.4;
-        const gRad = reducedEffects ? 24 : 33; // ~79m lush sunlit meadow grass radius
+        const grassCell = 2.6;
+        const gRad = reducedEffects ? 20 : 28; // ~73m meadow grass radius
         const cX = Math.round(gSnapX / grassCell);
         const cZ = Math.round(gSnapZ / grassCell);
-        const maxG = reducedEffects ? 2200 : MAX_GRASS_TUFTS;
-        const maxF = reducedEffects ? 420 : MAX_WILDFLOWERS;
-        const maxS = reducedEffects ? 140 : MAX_SHRUBS;
+        const maxG = reducedEffects ? 1500 : MAX_GRASS_TUFTS;
+        const maxF = reducedEffects ? 340 : MAX_WILDFLOWERS;
+        const maxS = reducedEffects ? 110 : MAX_SHRUBS;
         let gCount = 0;
         let fCount = 0;
         let sCount = 0;
@@ -2020,6 +2057,13 @@ export function PhotorealProceduralWorld({
             const biome = samplePhotorealBiome(wx, wz);
 
             if (biome.height < PHOTOREAL_WATER_LEVEL + 1.35 || biome.alpineFactor > 0.45) continue;
+
+            const wantsGrass = gCount < maxG && r2 < 0.56 + biome.meadowMask * 0.34;
+            const wantsFlower =
+              fCount < maxF && scorch < 0.18 && biome.meadowMask > 0.35 && r2 > 0.86;
+            const wantsShrub = sCount < maxS && r2 < 0.065;
+            if (!wantsGrass && !wantsFlower && !wantsShrub) continue;
+
             getPhotorealTerrainNormal(wx, wz, _tmpNorm);
             if (_tmpNorm.y < (scorch > 0.15 ? 0.62 : 0.78)) continue;
 
@@ -2091,6 +2135,8 @@ export function PhotorealProceduralWorld({
         if (sMesh.instanceColor) sMesh.instanceColor.needsUpdate = true;
       }
     }
+
+    snap.hasInit = true;
 
     // 6. Subtle majestic floating drift on distant Sky-Cliff Monoliths
     const t = clock.getElapsedTime();
@@ -2166,63 +2212,58 @@ export function PhotorealProceduralWorld({
       <instancedMesh
         ref={oakTrunkRef}
         args={[assets.oakTrunkGeo, assets.barkMat, MAX_NEAR_OAK]}
-        castShadow
+        castShadow={!reducedEffects}
         receiveShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={oakCrownRef}
         args={[assets.oakCrownGeo, assets.decidCrownMat, MAX_NEAR_OAK]}
-        castShadow
-        receiveShadow
+        castShadow={!reducedEffects}
         frustumCulled={false}
       />
       <instancedMesh
         ref={elderTrunkRef}
         args={[assets.elderTrunkGeo, assets.barkMat, MAX_NEAR_ELDER]}
-        castShadow
+        castShadow={!reducedEffects}
         receiveShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={elderCrownRef}
         args={[assets.elderCrownGeo, assets.decidCrownMat, MAX_NEAR_ELDER]}
-        castShadow
-        receiveShadow
+        castShadow={!reducedEffects}
         frustumCulled={false}
       />
       <instancedMesh
         ref={pineTrunkRef}
         args={[assets.pineTrunkGeo, assets.barkMat, MAX_NEAR_PINE]}
-        castShadow
+        castShadow={!reducedEffects}
         receiveShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={pineCrownRef}
         args={[assets.pineCrownGeo, assets.pineCrownMat, MAX_NEAR_PINE]}
-        castShadow
-        receiveShadow
+        castShadow={!reducedEffects}
         frustumCulled={false}
       />
       <instancedMesh
         ref={redwoodTrunkRef}
         args={[assets.redwoodTrunkGeo, assets.barkMat, MAX_NEAR_REDWOOD]}
-        castShadow
+        castShadow={!reducedEffects}
         receiveShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={redwoodCrownRef}
         args={[assets.redwoodCrownGeo, assets.pineCrownMat, MAX_NEAR_REDWOOD]}
-        castShadow
-        receiveShadow
+        castShadow={!reducedEffects}
         frustumCulled={false}
       />
       <instancedMesh
         ref={stumpRef}
         args={[assets.stumpGeo, assets.barkMat, MAX_STUMPS]}
-        castShadow
         receiveShadow
         frustumCulled={false}
       />
@@ -2231,21 +2272,19 @@ export function PhotorealProceduralWorld({
       <instancedMesh
         ref={mossyBoulderRef}
         args={[assets.mossyBoulderGeo, assets.stonePropMat, MAX_STONES_MOSSY]}
-        castShadow
         receiveShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={angularCragRef}
         args={[assets.angularCragGeo, assets.stonePropMat, MAX_STONES_CRAG]}
-        castShadow
+        castShadow={!reducedEffects}
         receiveShadow
         frustumCulled={false}
       />
       <instancedMesh
         ref={flatSlabRef}
         args={[assets.flatSlabGeo, assets.stonePropMat, MAX_STONES_SLAB]}
-        castShadow
         receiveShadow
         frustumCulled={false}
       />
@@ -2257,7 +2296,7 @@ export function PhotorealProceduralWorld({
         frustumCulled={false}
       />
 
-      {/* Tier 2: Endless Valley Forest Canopy Sea (190m -> 1,750m panoramic woodland carpet) */}
+      {/* Tier 2: Endless Valley Forest Canopy Sea */}
       <instancedMesh
         ref={farCanopyRef}
         args={[assets.farCanopyGeo, assets.farCanopyMat, MAX_FAR_CANOPY]}
@@ -2268,7 +2307,7 @@ export function PhotorealProceduralWorld({
       <instancedMesh
         ref={grassRef}
         args={[assets.grassGeo, assets.grassMat, MAX_GRASS_TUFTS]}
-        receiveShadow
+        receiveShadow={!reducedEffects}
         frustumCulled={false}
       />
       <instancedMesh
@@ -2279,8 +2318,6 @@ export function PhotorealProceduralWorld({
       <instancedMesh
         ref={shrubRef}
         args={[assets.shrubGeo, assets.shrubMat, MAX_SHRUBS]}
-        castShadow
-        receiveShadow
         frustumCulled={false}
       />
     </group>

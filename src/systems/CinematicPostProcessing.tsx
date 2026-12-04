@@ -194,7 +194,8 @@ export function CinematicPostProcessing({
   const { composer, bloomPass, sanitizePass, renderTarget } = useMemo(() => {
     const target = new THREE.WebGLRenderTarget(size.width, size.height, {
       type: THREE.HalfFloatType,
-      samples: isMobileGpu ? 0 : 4,
+      samples: isMobileGpu || reducedEffects ? 0 : 2,
+      stencilBuffer: false,
     });
     const comp = new EffectComposer(gl, target);
     const renderPass = new RenderPass(scene, camera);
@@ -217,7 +218,7 @@ export function CinematicPostProcessing({
     comp.addPass(outputPass);
     return { composer: comp, bloomPass: bloom, sanitizePass: sp, renderTarget: target };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gl, scene, camera, isMobileGpu]);
+  }, [gl, scene, camera, isMobileGpu, reducedEffects]);
 
   useEffect(() => {
     sanitizePass.uniforms.uDistortEnabled.value = reducedEffects ? 0 : 1;
@@ -230,24 +231,40 @@ export function CinematicPostProcessing({
   }, [bloomPass, bloomStrength, bloomRadius, bloomThreshold]);
 
   useEffect(() => {
+    composer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, isMobileGpu || reducedEffects ? 1.15 : 1.5)
+    );
     composer.setSize(size.width, size.height);
-    composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileGpu ? 1.25 : 2));
-  }, [composer, size.width, size.height, isMobileGpu]);
+  }, [composer, size.width, size.height, isMobileGpu, reducedEffects]);
 
   useEffect(() => {
     return () => {
+      bloomPass.dispose();
+      sanitizePass.dispose();
       composer.dispose();
       renderTarget.dispose();
     };
-  }, [composer, renderTarget]);
+  }, [bloomPass, sanitizePass, composer, renderTarget]);
 
   useFrame(({ clock }) => {
-    if (!enabled) return;
+    if (!enabled) {
+      gl.render(scene, camera);
+      return;
+    }
     sampleMangaImpactState();
-    sanitizePass.uniforms.uTime.value = clock.getElapsedTime();
     const igY = sharedIgrisFurnaceUniform.value.y;
     const igZ = sharedIgrisFurnaceUniform.value.z;
     const igW = sharedIgrisFurnaceUniform.value.w;
+    const hasCinematicFx =
+      igY > 0.01 ||
+      sharedAtomicShockUniform.value.y > 0.01 ||
+      sharedMangaImpactUniform.value.x > 0.01 ||
+      baseBloomRef.current.strength > 0.22;
+    if (reducedEffects && !hasCinematicFx) {
+      gl.render(scene, camera);
+      return;
+    }
+    sanitizePass.uniforms.uTime.value = clock.getElapsedTime();
     bloomPass.strength =
       baseBloomRef.current.strength + igY * 0.03 + igZ * 0.03 + igW * 0.04;
     bloomPass.threshold = Math.max(1.24, baseBloomRef.current.threshold - igY * 0.06 - igW * 0.04);
