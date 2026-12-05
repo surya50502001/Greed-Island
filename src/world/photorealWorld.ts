@@ -24,6 +24,14 @@ import {
   getTerrainDamageDisplacement,
   sampleTerrainBlastFlora,
 } from './terrainDamage';
+import {
+  applyIslandEnvironmentTerrain,
+  clampIslandEnvironmentCamera,
+  getIslandWalkableStructureHeight,
+  isInsideIslandKeepClearZone,
+  isInsideWaterfallPlungePool,
+  resolveIslandEnvironmentCollision,
+} from './islandEnvironment';
 
 /**
  * Compact 300 m radius procedural world (600 m across, ±300 m) containing Antokiba Haven Town,
@@ -64,6 +72,9 @@ export interface PhotorealBiomeSample {
   forestDensity: number;
   alpineFactor: number;
   meadowMask: number;
+  cobbleMask: number;
+  wetMask: number;
+  ruinMask: number;
 }
 
 /** Hero monumental stratified stone arch rising over the sunlit forest valley inside the 300m basin. */
@@ -258,6 +269,14 @@ export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample
     h = h * (1 - cityMask) + cityH * cityMask;
   }
 
+  // 4c. Handcrafted Milestone 1 Emerald Sanctum Island Environment
+  //     (Waterfall cliff + plunge pool, Ancient Overgrown Temple hill, mossy cobblestone trails)
+  const islandMod =
+    cityDist > SAFE_CITY_FLAT_RADIUS + 4
+      ? applyIslandEnvironmentTerrain(x, z, h)
+      : { height: h, cobbleMask: 0, wetMask: 0, ruinMask: 0 };
+  h = islandMod.height;
+
   // 5. Real physical blast craters carved by Igris Wrath (blocked inside Safe City)
   const craterDy = cityDist > SAFE_CITY_DOME_RADIUS + 6 ? getTerrainDamageDisplacement(x, z) : 0;
   h += craterDy;
@@ -282,14 +301,21 @@ export function samplePhotorealBiome(x: number, z: number): PhotorealBiomeSample
     forestDensity,
     alpineFactor,
     meadowMask: clamp01(meadowClearing + (1 - forestDensity) * (1 - alpineFactor) * 0.35),
+    cobbleMask: islandMod.cobbleMask,
+    wetMask: islandMod.wetMask,
+    ruinMask: islandMod.ruinMask,
   };
 }
 
-/** Fast analytical ground height + enterable multi-story Safe City decks across the continent. */
+/** Fast analytical ground height + enterable multi-story Safe City decks + island bridge deck. */
 export function getPhotorealGroundHeight(x: number, z: number, currentY?: number): number {
-  const base = samplePhotorealBiome(x, z).height;
+  let base = samplePhotorealBiome(x, z).height;
   if (distanceToSafeCityCenter(x, z) <= SAFE_CITY_FLAT_RADIUS) {
-    return Math.max(base, sampleSafeCityTerrainHeight(x, z, currentY));
+    base = Math.max(base, sampleSafeCityTerrainHeight(x, z, currentY));
+  }
+  const structureY = getIslandWalkableStructureHeight(x, z, currentY);
+  if (structureY > base) {
+    return structureY;
   }
   return base;
 }
@@ -315,10 +341,10 @@ export function getPhotorealTerrainNormal(x: number, z: number, out?: Vec3): Vec
   return { x: nx / len, y: ny / len, z: nz / len };
 }
 
-/** Animated river water surface elevation for Archimedes buoyancy swimming. */
+/** Animated river & waterfall plunge pool water surface elevation for Archimedes buoyancy swimming. */
 export function getPhotorealWaterSurfaceY(x: number, z: number, timeSec = 0): number {
   const { dist, halfWidth } = getPhotorealRiverInfo(x, z);
-  if (dist > halfWidth * 1.42) return -999;
+  if (dist > halfWidth * 1.42 && !isInsideWaterfallPlungePool(x, z)) return -999;
   const wave =
     Math.sin(x * 0.14 + timeSec * 1.45) * 0.06 +
     Math.cos(z * 0.11 - timeSec * 1.2) * 0.05;
@@ -464,6 +490,10 @@ export function resolvePhotorealCollision(
     hit = true;
   }
 
+  if (resolveIslandEnvironmentCollision(pos, vel, actorRadius)) {
+    hit = true;
+  }
+
   return hit;
 }
 
@@ -479,6 +509,7 @@ export function clampPhotorealCameraAgainstColliders(
   }
 
   clampSafeCityCamera(anchor, camPos, camRadius);
+  clampIslandEnvironmentCamera(anchor, camPos, camRadius);
 
   const pillars = getArchBasePillars();
   for (let i = 0; i < pillars.length; i++) {
@@ -636,6 +667,7 @@ export function sampleCellTree(
 
   if (Math.hypot(x, z) > PHOTOREAL_WORLD_HALF_EXTENT + 8) return null;
   if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
+  if (isInsideIslandKeepClearZone(x, z)) return null;
 
   const blast = sampleTerrainBlastFlora(x, z, false);
   if (blast.obliterated) return null;
@@ -750,6 +782,7 @@ export function sampleCellStone(
 
   if (Math.hypot(x, z) > PHOTOREAL_WORLD_HALF_EXTENT + 8) return null;
   if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
+  if (isInsideIslandKeepClearZone(x, z)) return null;
 
   // Keep spawn combat pad open so player doesn't spawn pinned inside a boulder
   const distSpawnArena = Math.hypot(x, z - 4);

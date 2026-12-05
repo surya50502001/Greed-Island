@@ -50,6 +50,8 @@ import {
 } from './world/photorealWorld';
 import { PHOTOREAL_WORLD_PHYSICS } from './systems/worldPhysics';
 import { PhotorealProceduralWorld } from './components/PhotorealProceduralWorld';
+import { GreedIslandSanctuary } from './components/environment/GreedIslandSanctuary';
+import { ISLAND_OVERLOOK_SPAWN } from './world/islandEnvironment';
 import { SafeSanctuaryCity } from './components/SafeSanctuaryCity';
 import { CityBuildingModal } from './components/CityBuildingModal';
 import { EnemyEntity } from './components/Enemies';
@@ -201,11 +203,19 @@ export function App() {
   );
   const isShopOpen = activeBuildingModal !== null;
   const [isInSafeDome, setIsInSafeDome] = useState<boolean>(() => {
-    const sp = persistence.lastPosition ?? SAFE_CITY_SPAWN;
+    const sp = persistence.lastPosition ?? {
+      x: ISLAND_OVERLOOK_SPAWN.x,
+      y: getPhotorealGroundHeight(ISLAND_OVERLOOK_SPAWN.x, ISLAND_OVERLOOK_SPAWN.z),
+      z: ISLAND_OVERLOOK_SPAWN.z,
+    };
     return isInsideSafeCityDome(sp.x, sp.z, sp.y);
   });
   const [nearbyBuilding, setNearbyBuilding] = useState<InteractiveBuildingSpec | null>(() => {
-    const sp = persistence.lastPosition ?? SAFE_CITY_SPAWN;
+    const sp = persistence.lastPosition ?? {
+      x: ISLAND_OVERLOOK_SPAWN.x,
+      y: getPhotorealGroundHeight(ISLAND_OVERLOOK_SPAWN.x, ISLAND_OVERLOOK_SPAWN.z),
+      z: ISLAND_OVERLOOK_SPAWN.z,
+    };
     return findNearestInteractiveBuilding(sp.x, sp.y, sp.z);
   });
   const [atomicPhase, setAtomicPhase] = useState<AtomicPhase>('idle');
@@ -422,9 +432,9 @@ export function App() {
       return { x: lp.x, y: getPhotorealGroundHeight(lp.x, lp.z), z: lp.z };
     }
     return {
-      x: SAFE_CITY_SPAWN.x,
-      y: getPhotorealGroundHeight(SAFE_CITY_SPAWN.x, SAFE_CITY_SPAWN.z),
-      z: SAFE_CITY_SPAWN.z,
+      x: ISLAND_OVERLOOK_SPAWN.x,
+      y: getPhotorealGroundHeight(ISLAND_OVERLOOK_SPAWN.x, ISLAND_OVERLOOK_SPAWN.z),
+      z: ISLAND_OVERLOOK_SPAWN.z,
     };
     // Initial mount spawn only
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1600,10 +1610,13 @@ export function App() {
         </Environment>
 
         <SceneErrorBoundary label="World">
-          <PhotorealProceduralWorld
-            playerPosRef={playerPosRef}
-            reducedEffects={reducedEffects}
-          />
+          <Suspense fallback={null}>
+            <PhotorealProceduralWorld
+              playerPosRef={playerPosRef}
+              reducedEffects={reducedEffects}
+            />
+          </Suspense>
+          <GreedIslandSanctuary reducedEffects={reducedEffects} />
           <Suspense fallback={null}>
             <SafeSanctuaryCity
               playerPosRef={playerPosRef}
@@ -1829,6 +1842,8 @@ export function App() {
         </SceneErrorBoundary>
         <CinematicPostProcessing
           reducedEffects={reducedEffects}
+          bloomThreshold={1.18}
+          bloomRadius={0.42}
           bloomStrength={
             atomicPhase === 'detonation'
               ? 0.34
@@ -1838,7 +1853,7 @@ export function App() {
                   ? 0.26
                   : isShadowSovereign
                     ? 0.24
-                    : 0.2
+                    : 0.23
           }
         />
       </Canvas>

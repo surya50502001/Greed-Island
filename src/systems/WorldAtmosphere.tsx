@@ -10,9 +10,9 @@ interface WorldAtmosphereProps {
   atomicIntensity?: number;
 }
 
-const SUN_OFFSET = new THREE.Vector3(120, 92, -78);
+const SUN_OFFSET = new THREE.Vector3(132, 74, -82);
 const SUN_DIR = SUN_OFFSET.clone().normalize();
-const DESKTOP_SHADOW_HALF = 76;
+const DESKTOP_SHADOW_HALF = 88;
 const MOBILE_SHADOW_HALF = 56;
 
 /**
@@ -32,17 +32,17 @@ export function WorldAtmosphere({
   const ambientRef = useRef<THREE.AmbientLight>(null);
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const atomicBlendRef = useRef(0);
-  const dayFogCol = useMemo(() => new THREE.Color('#9ec5e6'), []);
+  const dayFogCol = useMemo(() => new THREE.Color('#9dc4da'), []);
   const atomicFogCol = useMemo(() => new THREE.Color('#1d1438'), []);
   const furnaceFogCol = useMemo(() => new THREE.Color('#3d1220'), []);
-  const dayAmbCol = useMemo(() => new THREE.Color('#d2e6f5'), []);
+  const dayAmbCol = useMemo(() => new THREE.Color('#cde2f0'), []);
   const atomicAmbCol = useMemo(() => new THREE.Color('#7c5cff'), []);
   const furnaceAmbCol = useMemo(() => new THREE.Color('#ff6a33'), []);
-  const dayHemiSkyCol = useMemo(() => new THREE.Color('#9fd4f8'), []);
+  const dayHemiSkyCol = useMemo(() => new THREE.Color('#96d0ef'), []);
   const furnaceHemiSkyCol = useMemo(() => new THREE.Color('#8a2438'), []);
-  const dayHemiGndCol = useMemo(() => new THREE.Color('#2e4a22'), []);
+  const dayHemiGndCol = useMemo(() => new THREE.Color('#2c4824'), []);
   const furnaceHemiGndCol = useMemo(() => new THREE.Color('#261018'), []);
-  const daySunCol = useMemo(() => new THREE.Color('#fff1d4'), []);
+  const daySunCol = useMemo(() => new THREE.Color('#ffebd0'), []);
   const atomicSunCol = useMemo(() => new THREE.Color('#93c5fd'), []);
   const furnaceSunCol = useMemo(() => new THREE.Color('#ff5a26'), []);
 
@@ -51,7 +51,7 @@ export function WorldAtmosphere({
     ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
       /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent));
 
-  const shadowMapSize = isMobileGpu ? 1024 : 1536;
+  const shadowMapSize = isMobileGpu ? 1024 : 2048;
   const shadowHalf = isMobileGpu ? MOBILE_SHADOW_HALF : DESKTOP_SHADOW_HALF;
   const shadowTexel = (shadowHalf * 2) / shadowMapSize;
 
@@ -283,7 +283,7 @@ export function WorldAtmosphere({
         .lerp(atomicFogCol, Math.min(1, b + shockPulse * 0.25))
         .lerp(furnaceFogCol, furnaceInferno * 0.96);
       fogRef.current.density =
-        THREE.MathUtils.lerp(0.00022, 0.0018, b) +
+        THREE.MathUtils.lerp(0.00115, 0.0021, b) +
         shockPulse * 0.00035 +
         furnaceInferno * 0.00145;
     }
@@ -302,7 +302,7 @@ export function WorldAtmosphere({
       hemiRef.current.color.copy(dayHemiSkyCol).lerp(furnaceHemiSkyCol, furnaceInferno * 0.92);
       hemiRef.current.groundColor.copy(dayHemiGndCol).lerp(furnaceHemiGndCol, furnaceInferno * 0.92);
       hemiRef.current.intensity =
-        (THREE.MathUtils.lerp(0.72, 0.45, b) + shockPulse * 0.28) *
+        (THREE.MathUtils.lerp(0.78, 0.45, b) + shockPulse * 0.28) *
         (1 - furnaceInferno * 0.35);
     }
     if (fillLightRef.current) {
@@ -319,7 +319,7 @@ export function WorldAtmosphere({
         .copy(daySunCol)
         .lerp(atomicSunCol, Math.min(1, b + shockPulse * 0.65))
         .lerp(furnaceSunCol, Math.min(1, furnaceInferno * 0.92 + furnaceFlash * 0.35));
-      const baseSunInt = THREE.MathUtils.lerp(2.65, 1.35, b) * (1 - chargeTension * 0.22);
+      const baseSunInt = THREE.MathUtils.lerp(2.85, 1.35, b) * (1 - chargeTension * 0.22);
       sun.intensity =
         THREE.MathUtils.lerp(baseSunInt, 1.05, furnaceInferno * 0.88) +
         shockPulse * 2.85 +
@@ -342,22 +342,22 @@ export function WorldAtmosphere({
 
   return (
     <>
-      <fogExp2 ref={fogRef} attach="fog" args={['#9ec5e6', 0.00022]} />
+      <fogExp2 ref={fogRef} attach="fog" args={['#9dc4da', 0.00115]} />
 
       <mesh ref={skyMeshRef} material={skyMaterial} frustumCulled={false}>
         <sphereGeometry args={[12500, 40, 24]} />
       </mesh>
 
-      <ambientLight ref={ambientRef} intensity={0.22} color="#d2e6f5" />
-      <hemisphereLight ref={hemiRef} args={['#9fd4f8', '#2e4a22', 0.72]} />
-      <directionalLight ref={fillLightRef} position={[-95, 42, 68]} color="#a2d2f4" intensity={0.42} />
+      <ambientLight ref={ambientRef} intensity={0.24} color="#cde2f0" />
+      <hemisphereLight ref={hemiRef} args={['#96d0ef', '#2c4824', 0.78]} />
+      <directionalLight ref={fillLightRef} position={[-95, 42, 68]} color="#a2d2f4" intensity={0.44} />
 
       <directionalLight
         ref={sunLightRef}
         castShadow
         position={[SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z]}
-        color="#fff1d4"
-        intensity={2.65}
+        color="#ffebd0"
+        intensity={2.85}
         shadow-bias={-0.00025}
         shadow-normalBias={0.025}
         shadow-radius={2}

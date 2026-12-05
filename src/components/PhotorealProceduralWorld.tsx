@@ -16,6 +16,7 @@
 
 import { MutableRefObject, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   DISTANT_STONE_ARCHES,
@@ -87,10 +88,10 @@ const _upAxis = new THREE.Vector3(0, 1, 0);
 
 // Compact 300m basin terrain specs (static centered rings -> zero clipmap movement rebuild stalls)
 const RING0_SIZE = 660;
-const RING0_SEGS = 144;
+const RING0_SEGS = 216;
 
 const RING1_SIZE = 1120;
-const RING1_SEGS = 72;
+const RING1_SEGS = 76;
 
 const MAX_NEAR_OAK = 720;
 const MAX_NEAR_ELDER = 520;
@@ -110,10 +111,12 @@ const MAX_SHRUBS = 180;
 function createClipmapGridGeometry(size: number, segs: number): THREE.BufferGeometry {
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
-  // Pre-allocate river proximity attribute so terrain shader knows exact sandy/wet riverbanks
+  // Pre-allocate biome/surface masks so terrain shader blends PBR grass, forest floor, rock, cobble & wet shores
   const count = geo.attributes.position.count;
   geo.setAttribute('aRiverMask', new THREE.BufferAttribute(new Float32Array(count), 1));
   geo.setAttribute('aMeadowMask', new THREE.BufferAttribute(new Float32Array(count), 1));
+  geo.setAttribute('aCobbleMask', new THREE.BufferAttribute(new Float32Array(count), 1));
+  geo.setAttribute('aWetMask', new THREE.BufferAttribute(new Float32Array(count), 1));
   return geo;
 }
 
@@ -129,6 +132,8 @@ function updateClipmapGrid(
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const riverAttr = geo.attributes.aRiverMask as THREE.BufferAttribute;
   const meadowAttr = geo.attributes.aMeadowMask as THREE.BufferAttribute;
+  const cobbleAttr = geo.attributes.aCobbleMask as THREE.BufferAttribute;
+  const wetAttr = geo.attributes.aWetMask as THREE.BufferAttribute;
   const half = size * 0.5;
   const step = size / segs;
   const stride = segs + 1;
@@ -160,12 +165,16 @@ function updateClipmapGrid(
       );
       riverAttr.setX(idx, bankNorm);
       meadowAttr.setX(idx, sample.meadowMask);
+      cobbleAttr.setX(idx, sample.cobbleMask);
+      wetAttr.setX(idx, sample.wetMask);
     }
   }
 
   pos.needsUpdate = true;
   riverAttr.needsUpdate = true;
   meadowAttr.needsUpdate = true;
+  cobbleAttr.needsUpdate = true;
+  wetAttr.needsUpdate = true;
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
 }
@@ -601,35 +610,50 @@ function updateValleyRiverRibbon(
 
 // ── Photoreal Procedural PBR Shader Materials ──────────────────────────────────────────────
 
+interface TerrainPbrMaps {
+  grassDiff: THREE.Texture;
+  grassNor: THREE.Texture;
+  grassRough: THREE.Texture;
+  forestDiff: THREE.Texture;
+  forestNor: THREE.Texture;
+  rockDiff: THREE.Texture;
+  rockNor: THREE.Texture;
+  cobbleDiff: THREE.Texture;
+  cobbleNor: THREE.Texture;
+}
+
 /**
- * World-space Photoreal Procedural PBR Terrain Material:
- *  - Sunlit emerald/olive/ochre rolling meadow grass & dark mossy forest floor
- *  - Triplanar horizontal sedimentary stratified rock on cliffs & escarpments
- *  - Pale warm sandy/pebble banks along the winding river
- *  - Towering alpine granite mountain scree & subtle high-peak ridge highlights
- *  - Physical Rayleigh blue aerial perspective haze over distant mountain ranges
+ * World-space Stylized-Realistic PBR Terrain Material (Kena: Bridge of Spirits inspired):
+ *  - High-resolution PBR textures (grass, mossy forest floor, weathered cliff rock, ancient cobble)
+ *    with dual-octave rotated UV blending (zero visible tiling!).
+ *  - Height-sharpened organic transitions between lush meadow grass, deep woodland floor,
+ *    mossy stone paths, stratified cliff faces, wet glistening waterfall/river shores, and alpine ridges.
+ *  - Soft atmospheric aerial perspective haze separating foreground, middle ground, and alpine background.
  */
 function createPhotorealTerrainMaterial(
-  detailNormal: THREE.DataTexture,
-  detailRough: THREE.DataTexture
+  pbrMaps: TerrainPbrMaps
 ): THREE.MeshStandardMaterial {
-  detailNormal.repeat.set(1, 1);
-  detailRough.repeat.set(1, 1);
-
   const mat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
+    map: pbrMaps.grassDiff,
+    normalMap: pbrMaps.grassNor,
+    normalScale: new THREE.Vector2(0.92, 0.92),
+    roughnessMap: pbrMaps.grassRough,
     roughness: 0.92,
-    metalness: 0.03,
-    normalMap: detailNormal,
-    normalScale: new THREE.Vector2(0.82, 0.82),
-    roughnessMap: detailRough,
-    envMapIntensity: 0.34,
+    metalness: 0.02,
+    envMapIntensity: 0.42,
   });
 
-  mat.customProgramCacheKey = () => 'photoreal_procedural_pbr_terrain_v4_igris_craters';
+  mat.customProgramCacheKey = () => 'photoreal_kena_pbr_splat_terrain_v5_igris';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = sharedWindUniform;
     shader.uniforms.uSunDir = sharedSunDirUniform;
+    shader.uniforms.uForestMap = { value: pbrMaps.forestDiff };
+    shader.uniforms.uForestNor = { value: pbrMaps.forestNor };
+    shader.uniforms.uRockMap = { value: pbrMaps.rockDiff };
+    shader.uniforms.uRockNor = { value: pbrMaps.rockNor };
+    shader.uniforms.uCobbleMap = { value: pbrMaps.cobbleDiff };
+    shader.uniforms.uCobbleNor = { value: pbrMaps.cobbleNor };
     shader.uniforms.uAtomicOrigin = sharedAtomicOriginUniform;
     shader.uniforms.uAtomicShock = sharedAtomicShockUniform;
     shader.uniforms.uIgrisOrigin = sharedIgrisOriginUniform;
@@ -643,10 +667,14 @@ function createPhotorealTerrainMaterial(
         `#include <common>
         attribute float aRiverMask;
         attribute float aMeadowMask;
+        attribute float aCobbleMask;
+        attribute float aWetMask;
         varying vec3 vWPos;
         varying vec3 vWNorm;
         varying float vRiverMask;
         varying float vMeadowMask;
+        varying float vCobbleMask;
+        varying float vWetMask;
         varying float vCamDist;`
       )
       .replace(
@@ -657,16 +685,21 @@ function createPhotorealTerrainMaterial(
         vWNorm = normalize(mat3(modelMatrix) * objectNormal);
         vRiverMask = aRiverMask;
         vMeadowMask = aMeadowMask;
+        vCobbleMask = aCobbleMask;
+        vWetMask = aWetMask;
         vCamDist = length(cameraPosition - wp4.xyz);`
       )
       .replace(
         '#include <uv_vertex>',
         `#include <uv_vertex>
+        #ifdef USE_MAP
+          vMapUv = (modelMatrix * vec4(position, 1.0)).xz * 0.14;
+        #endif
         #ifdef USE_NORMALMAP
-          vNormalMapUv = (modelMatrix * vec4(position, 1.0)).xz * 0.19;
+          vNormalMapUv = (modelMatrix * vec4(position, 1.0)).xz * 0.14;
         #endif
         #ifdef USE_ROUGHNESSMAP
-          vRoughnessMapUv = (modelMatrix * vec4(position, 1.0)).xz * 0.19;
+          vRoughnessMapUv = (modelMatrix * vec4(position, 1.0)).xz * 0.14;
         #endif`
       );
 
@@ -676,6 +709,12 @@ function createPhotorealTerrainMaterial(
         `#include <common>
         uniform float uWindTime;
         uniform vec3 uSunDir;
+        uniform sampler2D uForestMap;
+        uniform sampler2D uForestNor;
+        uniform sampler2D uRockMap;
+        uniform sampler2D uRockNor;
+        uniform sampler2D uCobbleMap;
+        uniform sampler2D uCobbleNor;
         uniform vec3 uAtomicOrigin;
         uniform vec4 uAtomicShock;
         uniform vec3 uIgrisOrigin;
@@ -686,8 +725,13 @@ function createPhotorealTerrainMaterial(
         varying vec3 vWNorm;
         varying float vRiverMask;
         varying float vMeadowMask;
+        varying float vCobbleMask;
+        varying float vWetMask;
         varying float vCamDist;
 
+        vec3 rotNor2D(vec3 n, float c, float s) {
+          return vec3(n.x * c + n.y * s, -n.x * s + n.y * c, n.z);
+        }
         float phHash(vec2 p) {
           p = fract(p * vec2(127.1, 311.7));
           p += dot(p, p + 34.53);
@@ -715,51 +759,127 @@ function createPhotorealTerrainMaterial(
         }`
       )
       .replace(
+        '#include <map_fragment>',
+        `vec3 pbrBlendedNor = vec3(0.0, 0.0, 1.0);
+        float pbrTerrainRough = 0.88;
+        float pbrWetTotal = 0.0;
+        #ifdef USE_MAP
+          vec3 wnS = normalize(vWNorm);
+          float slopeS = clamp(1.0 - wnS.y, 0.0, 1.0);
+          float hS = vWPos.y;
+
+          const float RC = 0.7838;
+          const float RS = 0.6210;
+          vec2 pUv = vec2(vWPos.x, -vWPos.z);
+          vec2 pUvRot = vec2(pUv.x * RC - pUv.y * RS, pUv.x * RS + pUv.y * RC);
+          float tileMix = smoothstep(0.24, 0.76, phFbm(vWPos.xz * 0.032 + vec2(3.4, -1.9)));
+
+          // 1. Lush sunlit meadow grass (dual-octave rotated PBR sampling)
+          vec2 gUv1 = pUv * 0.145;
+          vec2 gUv2 = pUvRot * 0.072 + vec2(2.7, 5.1);
+          vec3 grassTex = mix(texture2D(map, gUv1).rgb, texture2D(map, gUv2).rgb, tileMix);
+          vec3 gn1 = texture2D(normalMap, gUv1).xyz * 2.0 - 1.0;
+          vec3 gn2 = rotNor2D(texture2D(normalMap, gUv2).xyz * 2.0 - 1.0, RC, RS);
+          vec3 grassNor = normalize(mix(gn1, gn2, tileMix));
+          float grassRough = mix(texture2D(roughnessMap, gUv1).g, texture2D(roughnessMap, gUv2).g, tileMix);
+
+          // 2. Deep moist forest floor / mossy leaf litter
+          vec2 fUv1 = pUv * 0.165;
+          vec2 fUv2 = pUvRot * 0.085 + vec2(5.1, 1.8);
+          vec3 forestTex = mix(texture2D(uForestMap, fUv1).rgb, texture2D(uForestMap, fUv2).rgb, tileMix);
+          vec3 fn1 = texture2D(uForestNor, fUv1).xyz * 2.0 - 1.0;
+          vec3 fn2 = rotNor2D(texture2D(uForestNor, fUv2).xyz * 2.0 - 1.0, RC, RS);
+          vec3 forestNor = normalize(mix(fn1, fn2, tileMix));
+
+          // 3. Weathered stratified cliff & slope rock (side-projected on steep cliffs to avoid UV stretch!)
+          vec2 cliffUv = vec2((vWPos.x + vWPos.z) * 0.125, hS * 0.16);
+          vec2 rUv1 = mix(pUv * 0.115, cliffUv, smoothstep(0.24, 0.56, slopeS));
+          vec2 rUv2 = pUvRot * 0.058 + vec2(4.2, 8.3);
+          vec3 rockTex = mix(texture2D(uRockMap, rUv1).rgb, texture2D(uRockMap, rUv2).rgb, tileMix * 0.65);
+          vec3 rn1 = texture2D(uRockNor, rUv1).xyz * 2.0 - 1.0;
+          vec3 rn2 = rotNor2D(texture2D(uRockNor, rUv2).xyz * 2.0 - 1.0, RC, RS);
+          vec3 rockNor = normalize(mix(rn1, rn2, tileMix * 0.65));
+
+          // 4. Ancient weathered mossy cobblestone paths & temple courtyard
+          vec2 cUv = pUv * 0.24;
+          vec3 cobbleTex = texture2D(uCobbleMap, cUv).rgb;
+          vec3 cobbleNor = texture2D(uCobbleNor, cUv).xyz * 2.0 - 1.0;
+
+          // Macro natural color variation (eliminates flat green look!)
+          float macroVar = phFbm(vWPos.xz * 0.011);
+          float midVar = phFbm(vWPos.xz * 0.052);
+          float microVar = phNoise(vWPos.xz * 0.45);
+
+          vec3 meadowTint = mix(vec3(0.76, 0.88, 0.62), vec3(0.98, 0.96, 0.72), smoothstep(0.32, 0.74, midVar));
+          meadowTint = mix(meadowTint, vec3(0.94, 0.84, 0.60), smoothstep(0.66, 0.90, macroVar) * 0.42);
+          vec3 grassCol = grassTex * meadowTint;
+          vec3 forestCol = forestTex * mix(vec3(0.58, 0.68, 0.52), vec3(0.74, 0.78, 0.58), midVar);
+
+          // Organic height-sharpened blend between forest floor and sunlit meadow grass
+          float meadowW = clamp(vMeadowMask * 0.88 + (grassTex.g - forestTex.g) * 0.26, 0.0, 1.0);
+          vec3 groundCol = mix(forestCol, grassCol, smoothstep(0.20, 0.76, meadowW));
+          pbrBlendedNor = normalize(mix(forestNor, grassNor, smoothstep(0.20, 0.76, meadowW)));
+          pbrTerrainRough = mix(0.92, clamp(grassRough * 0.96, 0.62, 0.95), meadowW);
+
+          // Blend ancient mossy cobblestone trails & sanctuary floor
+          float cobbleW = clamp(vCobbleMask * (1.0 - smoothstep(0.28, 0.52, slopeS)), 0.0, 1.0);
+          float cobbleEdge = smoothstep(0.16, 0.66, cobbleW + (cobbleTex.r - 0.46) * 0.36);
+          if (cobbleEdge > 0.005) {
+            float mossCrevice = 1.0 - smoothstep(0.26, 0.54, cobbleTex.r);
+            vec3 weatheredCobble = mix(cobbleTex * vec3(0.94, 0.92, 0.86), vec3(0.20, 0.34, 0.16), mossCrevice * 0.52);
+            groundCol = mix(groundCol, weatheredCobble, cobbleEdge * 0.88);
+            pbrBlendedNor = normalize(mix(pbrBlendedNor, cobbleNor, cobbleEdge * 0.88));
+            pbrTerrainRough = mix(pbrTerrainRough, 0.76, cobbleEdge);
+          }
+
+          // Sandy pebble riverbanks & wet waterfall plunge-pool shoreline
+          float shoreWet = clamp(max(vWetMask, vRiverMask * smoothstep(2.4, -0.3, hS)), 0.0, 1.0);
+          float sandMask = clamp(vRiverMask * smoothstep(3.4, 0.4, hS) * (1.0 - smoothstep(0.22, 0.44, slopeS)), 0.0, 1.0);
+          if (sandMask > 0.005) {
+            vec3 pebbleShore = mix(vec3(0.32, 0.30, 0.24), vec3(0.62, 0.56, 0.43), smoothstep(-0.2, 1.1, hS));
+            pebbleShore *= (0.76 + rockTex.r * 0.48);
+            groundCol = mix(groundCol, pebbleShore, sandMask * 0.88);
+            pbrBlendedNor = normalize(mix(pbrBlendedNor, rockNor * vec3(0.75, 0.75, 1.0), sandMask * 0.75));
+          }
+
+          // Stratified cliff rock & alpine mountain granite on slopes & escarpments
+          float strataWarp = phFbm(vec2(vWPos.x * 0.025 + vWPos.z * 0.025, hS * 0.04)) * 4.8;
+          float strataBand = sin(hS * 0.92 + strataWarp) * 0.5 + 0.5;
+          vec3 rockShade = mix(vec3(0.46, 0.45, 0.44), vec3(0.72, 0.65, 0.56), strataBand * 0.65);
+          rockShade = mix(rockShade, vec3(0.58, 0.62, 0.68), smoothstep(55.0, 165.0, hS) * 0.62);
+          vec3 cliffCol = rockTex * rockShade * (0.86 + microVar * 0.24);
+          // Soft mossy patina clinging to damp rocky ledges & lower cliffs
+          float cliffMoss = smoothstep(0.48, 0.82, wnS.y) * smoothstep(42.0, 6.0, hS) * (0.35 + midVar * 0.65);
+          cliffCol = mix(cliffCol, vec3(0.20, 0.33, 0.14) * (0.8 + rockTex.g * 0.4), cliffMoss * 0.62);
+
+          float rockBlend = smoothstep(0.18, 0.44, slopeS + smoothstep(72.0, 185.0, hS) * 0.46);
+          groundCol = mix(groundCol, cliffCol, rockBlend);
+          pbrBlendedNor = normalize(mix(pbrBlendedNor, rockNor, rockBlend));
+          pbrTerrainRough = mix(pbrTerrainRough, 0.84, rockBlend);
+
+          // High-altitude alpine ridge stone highlights
+          float peakDust = smoothstep(195.0, 315.0, hS) * (1.0 - smoothstep(0.38, 0.68, slopeS)) * (0.55 + macroVar * 0.45);
+          groundCol = mix(groundCol, vec3(0.64, 0.68, 0.73), peakDust * 0.58);
+
+          // Glistening wet rock darkening & glossy roughness drop around waterfall spray & waterline
+          pbrWetTotal = clamp(shoreWet * smoothstep(26.5, -1.0, hS), 0.0, 1.0);
+          float waterlineWet = clamp(vRiverMask * (1.0 - smoothstep(-0.2, 0.65, hS)), 0.0, 1.0);
+          pbrWetTotal = clamp(max(pbrWetTotal * 0.82, waterlineWet), 0.0, 1.0);
+          groundCol *= mix(1.0, 0.56, pbrWetTotal);
+          pbrTerrainRough = mix(pbrTerrainRough, 0.22, pbrWetTotal);
+
+          // Subtle macro ambient occlusion in valleys & under steep ledges
+          float macroAO = 0.88 + 0.12 * smoothstep(-2.0, 26.0, hS);
+          diffuseColor.rgb = groundCol * macroAO;
+        #endif`
+      )
+      .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         vec3 wn = normalize(vWNorm);
         float slope = clamp(1.0 - wn.y, 0.0, 1.0);
         float h = vWPos.y;
-
-        float macroVar = phFbm(vWPos.xz * 0.0085);
-        float midVar = phFbm(vWPos.xz * 0.048);
-        float microVar = phNoise(vWPos.xz * 0.42);
-
-        // 1. Lush sunlit wildflower meadow grass vs deep cool woodland floor
-        vec3 grassLush = vec3(0.22, 0.34, 0.088);
-        vec3 grassSunlit = vec3(0.36, 0.44, 0.125);
-        vec3 grassDryOchre = vec3(0.42, 0.36, 0.14);
-        vec3 forestFloor = vec3(0.105, 0.175, 0.058);
-
-        vec3 meadowCol = mix(grassLush, grassSunlit, smoothstep(0.32, 0.72, midVar));
-        meadowCol = mix(meadowCol, grassDryOchre, smoothstep(0.62, 0.88, macroVar) * 0.52);
-        vec3 groundCol = mix(forestFloor, meadowCol, clamp(vMeadowMask * 0.85 + 0.15, 0.0, 1.0));
-        groundCol *= 0.86 + microVar * 0.28;
-
-        // 2. Warm sandy/pebble riverbanks (frame 00:04!)
-        float sandMask = clamp(vRiverMask * smoothstep(3.8, 0.6, h) * (1.0 - smoothstep(0.22, 0.45, slope)), 0.0, 1.0);
-        vec3 drySand = vec3(0.54, 0.48, 0.35) * (0.9 + microVar * 0.2);
-        vec3 wetGravel = vec3(0.22, 0.20, 0.15);
-        vec3 bankCol = mix(wetGravel, drySand, smoothstep(-0.25, 0.9, h));
-        groundCol = mix(groundCol, bankCol, sandMask);
-
-        // 3. Stratified sedimentary cliff rock & alpine mountain granite
-        float strataWarp = phFbm(vec2(vWPos.x * 0.025 + vWPos.z * 0.025, h * 0.04)) * 5.2;
-        float strataBand = sin(h * 0.95 + strataWarp) * 0.5 + 0.5;
-        float strataFine = sin(h * 2.8 + strataWarp * 1.7) * 0.5 + 0.5;
-        vec3 rockDark = vec3(0.145, 0.135, 0.145);
-        vec3 rockWarmStrata = vec3(0.31, 0.23, 0.17);
-        vec3 rockSlate = vec3(0.26, 0.28, 0.31);
-        vec3 cliffCol = mix(rockDark, rockWarmStrata, strataBand * 0.72);
-        cliffCol = mix(cliffCol, rockSlate, smoothstep(48.0, 165.0, h) * 0.68);
-        cliffCol *= 0.78 + strataFine * 0.34 + microVar * 0.12;
-
-        float rockBlend = smoothstep(0.16, 0.42, slope + smoothstep(72.0, 185.0, h) * 0.46);
-        groundCol = mix(groundCol, cliffCol, rockBlend);
-
-        // Subtle high-altitude pale limestone/alpine scree ridge dusting on tallest peaks
-        float peakDust = smoothstep(205.0, 325.0, h) * (1.0 - smoothstep(0.38, 0.68, slope)) * (0.55 + macroVar * 0.45);
-        groundCol = mix(groundCol, vec3(0.62, 0.66, 0.70), peakDust * 0.62);
+        vec3 groundCol = diffuseColor.rgb;
 
         // Reactive Atomic Shockwave ring glow sweeping over terrain
         if (uAtomicShock.x >= 0.0 && uAtomicShock.y > 0.005) {
@@ -768,7 +888,7 @@ function createPhotorealTerrainMaterial(
           groundCol += vec3(0.32, 0.58, 1.05) * ringA * 0.45;
         }
 
-        // Persistent High-Detail Geological Blast Craters: exposed sheared strata walls, ash-dusted scour, basalt crust & magma canyons
+        // Persistent High-Detail Geological Blast Craters
         float veinBaseA = phFbm(vWPos.xz * 0.14);
         float veinBaseB = phFbm(vWPos.xz * 0.29 + vec2(4.2, -3.1));
         float tectonicCrack = smoothstep(0.80, 0.955, 1.0 - abs(veinBaseA - veinBaseB) * 4.2);
@@ -785,28 +905,24 @@ function createPhotorealTerrainMaterial(
               float warpedDist = distC + (radialStreak - 0.5) * 7.5;
               float rockGrain = phFbm(vWPos.xz * 0.55);
 
-              // 1. Outer radial blast scour & ash-dusted scorched wasteland (contrasty ash + clay + charcoal streaks!)
               float scorchZone = (1.0 - smoothstep(cg.z * 0.96, cg.w, warpedDist)) * cs.x;
               vec3 ashDust = mix(vec3(0.24, 0.21, 0.20), vec3(0.11, 0.082, 0.072), rockGrain);
               vec3 bakedClay = vec3(0.32, 0.18, 0.12);
               vec3 sootSoil = mix(ashDust, bakedClay, smoothstep(0.55, 0.92, radialStreak) * 0.55);
               groundCol = mix(groundCol, sootSoil, clamp(scorchZone * 0.90, 0.0, 0.93));
 
-              // 2. Uplifted Shattered Rim & Steep Stratified Cliff Walls (exposed pale slate & burnt sandstone strata!)
               float cliffExposure = smoothstep(0.18, 0.52, slope) * (1.0 - smoothstep(cg.z * 0.95, cg.z * 1.65, distC));
               float rawStrata = sin(h * 1.45 + phFbm(vWPos.xz * 0.09) * 4.2) * 0.5 + 0.5;
               vec3 shearedRock = mix(vec3(0.16, 0.145, 0.155), vec3(0.42, 0.31, 0.24), rawStrata * 0.78);
               shearedRock *= 0.72 + rockGrain * 0.48;
               groundCol = mix(groundCol, shearedRock, clamp(cliffExposure * 0.92 * cs.x, 0.0, 0.95));
 
-              // 3. Fractured gunmetal-basalt caldera plates (crisp crevice contrast instead of flat void black)
               float calderaMask = (1.0 - smoothstep(cg.z * 0.72, cg.z * 1.06, warpedDist)) * cs.x;
               float plateFacet = smoothstep(0.28, 0.72, rockGrain);
               vec3 basaltPlate = mix(vec3(0.065, 0.055, 0.062), vec3(0.20, 0.17, 0.165), plateFacet);
               basaltPlate = mix(basaltPlate, shearedRock * 1.05, cliffExposure * 0.65);
               groundCol = mix(groundCol, basaltPlate, clamp(calderaMask * (1.0 - cliffExposure * 0.35), 0.0, 0.95));
 
-              // 4. Molten magma rivers strictly inside deep floor & canyon fissures (> 65s)
               float molten = cs.y;
               if (molten > 0.01) {
                 float pulseM = 0.84 + 0.16 * sin(uWindTime * 2.6 - distC * 0.14 + float(ci) * 1.7);
@@ -820,7 +936,6 @@ function createPhotorealTerrainMaterial(
           }
         }
 
-        // Reactive Igris Wrath Nuclear Blast Wave, Thermal Flash & Volcanic Environment Wash across terrain
         if (uIgrisFurnace.y > 0.005) {
           float distI = length(vWPos.xz - uIgrisOrigin.xz);
           if (uIgrisFurnace.x >= 0.0) {
@@ -843,9 +958,16 @@ function createPhotorealTerrainMaterial(
         diffuseColor.rgb = groundCol;`
       )
       .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor = pbrTerrainRough;`
+      )
+      .replace(
         '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        // Sharp procedural rock-fracture & strata micro-normal relief inside blast craters and scour trenches
+        `#ifdef USE_NORMALMAP_TANGENTSPACE
+          vec3 mapN = pbrBlendedNor;
+          mapN.xy *= normalScale;
+          normal = normalize( tbn * mapN );
+        #endif
         float reliefWeight = 0.0;
         for (int ci = 0; ci < 4; ci++) {
           vec4 cg = uIgrisCraterGeom[ci];
@@ -865,11 +987,11 @@ function createPhotorealTerrainMaterial(
       )
       .replace(
         '#include <dithering_fragment>',
-        `// Physical Rayleigh blue aerial perspective (transitions to crimson-purple storm haze during Igris Wrath)
-        float aerialT = 1.0 - exp(-max(0.0, vCamDist - 220.0) * 0.00058);
-        float altClear = 1.0 - smoothstep(90.0, 420.0, vWPos.y) * 0.28;
-        vec3 mountainHaze = mix(vec3(0.46, 0.62, 0.80), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, mountainHaze, clamp(aerialT * altClear * 0.76, 0.0, 0.82));
+        `// Soft cinematic Rayleigh aerial perspective separating foreground, middle ground & alpine rim
+        float aerialT = 1.0 - exp(-max(0.0, vCamDist - 125.0) * 0.00145);
+        float altClear = 1.0 - smoothstep(90.0, 420.0, vWPos.y) * 0.24;
+        vec3 mountainHaze = mix(vec3(0.56, 0.73, 0.84), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, mountainHaze, clamp(aerialT * altClear * 0.72, 0.0, 0.78));
         #include <dithering_fragment>`
       );
   };
@@ -1060,25 +1182,12 @@ function createStylizedRockPropMaterial(
         vec3 viewD = normalize(cameraPosition - vRockWPos);
         float nDotL = dot(wnLit, sunN);
 
-        // Stylized NPR 3-band geological cel terminator with crisp shadow cool-shift
-        float celMid = smoothstep(-0.16, 0.14, nDotL);
-        float celHi = smoothstep(0.42, 0.72, nDotL);
-        float celLight = mix(0.56, mix(0.95, 1.24, celHi), celMid);
-        vec3 nprRockTint = mix(vec3(0.75, 0.82, 0.98), vec3(1.06, 1.02, 0.93), celMid);
-        gl_FragColor.rgb *= celLight * nprRockTint;
-
-        // Clean NPR shadow ink pen hatching in shadowed cleavage faces (distance faded)
-        float distFade = 1.0 - smoothstep(26.0, 125.0, vRockCamDist);
-        if (nDotL < -0.08 && distFade > 0.01) {
-          float diag = sin((gl_FragCoord.x + gl_FragCoord.y) * 0.78);
-          float hatch = smoothstep(0.28, 0.78, diag) * smoothstep(-0.08, -0.58, nDotL) * distFade;
-          gl_FragColor.rgb *= 1.0 - hatch * 0.32;
-        }
-
-        // Crisp NPR grazing ink rim outline along silhouette rock edges
-        float rimN = abs(dot(wnLit, viewD));
-        float inkRim = (1.0 - smoothstep(0.11, 0.26, rimN)) * distFade;
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.06, 0.055, 0.065), inkRim * 0.72);
+        // Soft stylized-realistic shading & mossy upward patina (harmonized with Kena PBR aesthetic)
+        float softWrap = smoothstep(-0.25, 0.65, nDotL);
+        vec3 warmCoolShift = mix(vec3(0.84, 0.90, 0.98), vec3(1.06, 1.02, 0.94), softWrap);
+        gl_FragColor.rgb *= warmCoolShift;
+        float topMossR = smoothstep(0.54, 0.86, wnLit.y);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.66, 0.92, 0.56) + vec3(0.04, 0.09, 0.03), topMossR * 0.52);
 
         // Crater scorch & Igris blast flash
         for (int ci = 0; ci < 4; ci++) {
@@ -1169,29 +1278,39 @@ function createPhotorealRiverWaterMaterial(): THREE.ShaderMaterial {
       }
 
       void main() {
-        vec2 flowA = vWPos.xz * 0.24 + vec2(0.0, -uTime * 0.85);
-        vec2 flowB = vWPos.xz * 0.56 + vec2(uTime * 0.35, -uTime * 1.45);
+        vec2 flowA = vWPos.xz * 0.24 + vec2(0.0, -uTime * 0.95);
+        vec2 flowB = vWPos.xz * 0.56 + vec2(uTime * 0.32, -uTime * 1.55);
+        vec2 flowC = vWPos.xz * 1.18 + vec2(-uTime * 0.22, -uTime * 2.15);
         float rA = wNoise(flowA);
         float rB = wNoise(flowB);
+        float rC = wNoise(flowC);
 
-        vec3 n = normalize(vec3((rA - 0.5) * 0.24 + (rB - 0.5) * 0.14, 1.0, (rB - 0.5) * 0.26));
+        vec3 n = normalize(vec3(
+          (rA - 0.5) * 0.24 + (rB - 0.5) * 0.14 + (rC - 0.5) * 0.08,
+          1.0,
+          (rB - 0.5) * 0.24 + (rC - 0.5) * 0.12
+        ));
         vec3 viewDir = normalize(cameraPosition - vWPos);
         vec3 sunDir = normalize(uSunDir);
 
-        float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.2);
-        vec3 deepWater = vec3(0.11, 0.27, 0.33);
-        vec3 shallowWater = vec3(0.26, 0.44, 0.39);
-        vec3 skyRefl = mix(vec3(0.62, 0.79, 0.93), vec3(0.92, 0.28, 0.16), clamp(uIgrisFurnace.y * 0.85, 0.0, 1.0));
+        float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.4);
+        vec3 deepWater = vec3(0.06, 0.26, 0.30);
+        vec3 shallowWater = vec3(0.18, 0.52, 0.48);
+        vec3 canopyRefl = vec3(0.16, 0.34, 0.22);
+        vec3 skyRefl = mix(vec3(0.62, 0.82, 0.94), vec3(0.92, 0.28, 0.16), clamp(uIgrisFurnace.y * 0.85, 0.0, 1.0));
 
-        // Edge shallow bank blend across river ribbon U (0..1)
-        float edgeMask = 1.0 - smoothstep(0.0, 0.18, min(vUv.x, 1.0 - vUv.x));
-        vec3 waterCol = mix(deepWater, shallowWater, edgeMask * 0.75);
-        waterCol = mix(waterCol, skyRefl, clamp(0.24 + fresnel * 0.72, 0.0, 0.92));
+        // Edge shallow bank blend & subtle canopy reflection near riverbanks
+        float edgeMask = 1.0 - smoothstep(0.0, 0.22, min(vUv.x, 1.0 - vUv.x));
+        vec3 waterCol = mix(deepWater, shallowWater, edgeMask * 0.82);
+        vec3 envRefl = mix(skyRefl, canopyRefl, edgeMask * 0.42);
+        waterCol = mix(waterCol, envRefl, clamp(0.22 + fresnel * 0.72, 0.0, 0.92));
 
-        // Crisp golden sun specular sparkle
+        // Flowing downstream foam threads + crisp golden sun specular sparkle
+        float currentFoam = smoothstep(0.66, 0.92, rB * 0.6 + rC * 0.4) * (0.14 + edgeMask * 0.26);
+        waterCol = mix(waterCol, vec3(0.86, 0.96, 0.96), currentFoam);
         vec3 halfV = normalize(sunDir + viewDir);
-        float spec = pow(max(dot(n, halfV), 0.0), 96.0);
-        waterCol += vec3(1.0, 0.95, 0.82) * spec * 1.15;
+        float spec = pow(max(dot(n, halfV), 0.0), 115.0);
+        waterCol += vec3(1.0, 0.95, 0.82) * spec * 1.25;
 
         // Expanding Igris Wrath nuclear shockwave crest, churned foam & boiling water reflections
         if (uIgrisFurnace.x >= 0.0 && uIgrisFurnace.y > 0.005) {
@@ -1320,29 +1439,18 @@ function injectPhotorealFoliageShader(
       )
       .replace(
         '#include <dithering_fragment>',
-        `// Stylized Botanical NPR cel diffuse bands, cool shadow shift, and subtle ink hatching
+        `// Soft stylized-realistic foliage & bark shading (warm sun wrap, cool canopy bounce, backlit SSS)
         vec3 nW = normalize(vFolWNorm);
         vec3 sunN = normalize(uSunDir);
         vec3 viewD = normalize(cameraPosition - vFolWPos);
         float nDotL = dot(nW, sunN);
-        float celMid = smoothstep(-0.18, 0.14, nDotL);
-        float celHi = smoothstep(0.38, 0.68, nDotL);
-        float celLight = mix(0.68, mix(0.98, 1.24, celHi), celMid);
-        vec3 nprTint = mix(vec3(0.78, 0.86, 0.99), vec3(1.06, 1.02, 0.92), celMid);
-        gl_FragColor.rgb *= celLight * nprTint;
-
-        float hatchDist = 1.0 - smoothstep(22.0, 95.0, vFolCamDist);
-        if (nDotL < -0.10 && hatchDist > 0.01) {
-          float diag = sin((gl_FragCoord.x + gl_FragCoord.y) * 0.78);
-          float hatchMask = smoothstep(0.28, 0.76, diag) * smoothstep(-0.10, -0.58, nDotL) * hatchDist;
-          gl_FragColor.rgb *= 1.0 - hatchMask * ${isBark ? '0.32' : '0.16'};
-        }
-        ${isBark ? `float barkRim = (1.0 - smoothstep(0.12, 0.27, abs(dot(nW, viewD)))) * hatchDist;
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.065, 0.055, 0.055), barkRim * 0.68);` : ''}
+        float softWrap = smoothstep(-0.28, 0.65, nDotL);
+        vec3 foliageLightTint = mix(vec3(0.84, 0.91, 0.98), vec3(1.07, 1.03, 0.93), softWrap);
+        gl_FragColor.rgb *= foliageLightTint;
 
         // Warm sunlit leaf subsurface scattering translucency
-        ${isBark ? '' : `float sss = pow(clamp(dot(viewD, -sunN), 0.0, 1.0), 3.0);
-        gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.55, 0.65, 0.18) * sss * 0.44;`}
+        ${isBark ? '' : `float sss = pow(clamp(dot(viewD, -sunN), 0.0, 1.0), 2.8);
+        gl_FragColor.rgb += gl_FragColor.rgb * vec3(0.58, 0.68, 0.18) * sss * 0.48;`}
 
         // Persistent scorched canopy/trunk char & smoldering ember tips near carved nuclear craters
         for (int ci = 0; ci < 4; ci++) {
@@ -1415,15 +1523,79 @@ export function PhotorealProceduralWorld({
     craterGrass: false,
   });
 
+  const [
+    grassDiff,
+    grassNor,
+    grassRough,
+    forestDiff,
+    forestNor,
+    rockDiff,
+    rockNor,
+    cobbleDiff,
+    cobbleNor,
+  ] = useTexture([
+    '/textures/grass_diff.jpg',
+    '/textures/grass_nor.jpg',
+    '/textures/grass_rough.jpg',
+    '/textures/forest_diff.jpg',
+    '/textures/forest_nor.jpg',
+    '/textures/rock_diff.jpg',
+    '/textures/rock_nor.jpg',
+    '/textures/cobble_diff.jpg',
+    '/textures/cobble_nor.jpg',
+  ]);
+
+  useEffect(() => {
+    const allMaps = [
+      grassDiff,
+      grassNor,
+      grassRough,
+      forestDiff,
+      forestNor,
+      rockDiff,
+      rockNor,
+      cobbleDiff,
+      cobbleNor,
+    ];
+    allMaps.forEach((tex, idx) => {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = reducedEffects ? 2 : 4;
+      tex.colorSpace =
+        idx === 0 || idx === 3 || idx === 5 || idx === 7
+          ? THREE.SRGBColorSpace
+          : THREE.NoColorSpace;
+      tex.needsUpdate = true;
+    });
+  }, [
+    grassDiff,
+    grassNor,
+    grassRough,
+    forestDiff,
+    forestNor,
+    rockDiff,
+    rockNor,
+    cobbleDiff,
+    cobbleNor,
+    reducedEffects,
+  ]);
+
   const assets = useMemo(() => {
     const texPack = createProceduralPbrTexturePack();
 
     const ring0Geo = createClipmapGridGeometry(RING0_SIZE, RING0_SEGS);
     const ring1Geo = createClipmapGridGeometry(RING1_SIZE, RING1_SEGS);
-    const terrainMat = createPhotorealTerrainMaterial(
-      texPack.terrainDetailNormalMap,
-      texPack.terrainDetailRoughnessMap
-    );
+    const terrainMat = createPhotorealTerrainMaterial({
+      grassDiff,
+      grassNor,
+      grassRough,
+      forestDiff,
+      forestNor,
+      rockDiff,
+      rockNor,
+      cobbleDiff,
+      cobbleNor,
+    });
 
     const riverGeo = createValleyRiverRibbonGeometry(120, 8);
     const riverMat = createPhotorealRiverWaterMaterial();
@@ -1552,9 +1724,20 @@ export function PhotorealProceduralWorld({
       flowerGeo,
       flowerMat,
     };
-  }, []);
+  }, [
+    grassDiff,
+    grassNor,
+    grassRough,
+    forestDiff,
+    forestNor,
+    rockDiff,
+    rockNor,
+    cobbleDiff,
+    cobbleNor,
+  ]);
 
   useEffect(() => {
+    snapRef.current.hasInit = false;
     return () => {
       assets.texPack.dispose();
       assets.ring0Geo.dispose();
