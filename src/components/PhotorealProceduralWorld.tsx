@@ -987,11 +987,11 @@ function createPhotorealTerrainMaterial(
       )
       .replace(
         '#include <dithering_fragment>',
-        `// Soft cinematic Rayleigh aerial perspective separating foreground, middle ground & alpine rim
-        float aerialT = 1.0 - exp(-max(0.0, vCamDist - 125.0) * 0.00145);
+        `// Subtle high-distance alpine peak tint only beyond 250m (scene fogExp2 handles mid-ground fog cleanly)
+        float aerialT = 1.0 - exp(-max(0.0, vCamDist - 250.0) * 0.00055);
         float altClear = 1.0 - smoothstep(90.0, 420.0, vWPos.y) * 0.24;
-        vec3 mountainHaze = mix(vec3(0.56, 0.73, 0.84), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
-        gl_FragColor.rgb = mix(gl_FragColor.rgb, mountainHaze, clamp(aerialT * altClear * 0.72, 0.0, 0.78));
+        vec3 mountainHaze = mix(vec3(0.58, 0.74, 0.85), vec3(0.38, 0.11, 0.18), clamp(uIgrisFurnace.y, 0.0, 1.0));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, mountainHaze, clamp(aerialT * altClear * 0.45, 0.0, 0.52));
         #include <dithering_fragment>`
       );
   };

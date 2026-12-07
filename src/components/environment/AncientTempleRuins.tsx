@@ -4,6 +4,7 @@ import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { InstancedGLB, PlacedGLB, sharedWindUniform } from '../InstancedGLB';
 import {
+  CAMPFIRE_OUTPOST_POS,
   DrapedVineSpec,
   LANDMARK_SPIRE_POS,
   RuinPropSpec,
@@ -29,6 +30,8 @@ const RUIN_PRELOAD_URLS = [
   '/models/landmarks/Bridge.glb',
   '/models/landmarks/Path_Straight.glb',
   '/models/landmarks/Well.glb',
+  '/models/landmarks/Bonfire_Lit.glb',
+  '/models/landmarks/Bench_1.glb',
   '/models/landmarks/Candelabrum_tall.glb',
   '/models/landmarks/Crystal1.glb',
   '/models/landmarks/Crystal2.glb',
@@ -349,6 +352,11 @@ function SpiritheartLandmarkBeacon() {
     () => getPhotorealGroundHeight(LANDMARK_SPIRE_POS.x, LANDMARK_SPIRE_POS.z),
     []
   );
+  const campY = useMemo(
+    () => getPhotorealGroundHeight(CAMPFIRE_OUTPOST_POS.x, CAMPFIRE_OUTPOST_POS.z),
+    []
+  );
+  const campLightRef = useRef<THREE.PointLight>(null);
 
   const sigilMaterial = useMemo(() => {
     return new THREE.ShaderMaterial({
@@ -406,10 +414,23 @@ function SpiritheartLandmarkBeacon() {
       spireCrownRef.current.rotation.y = -t * 0.28;
       spireCrownRef.current.position.y = spireBaseY + 28.4 + Math.sin(t * 1.05 + 1.2) * 0.55;
     }
+    if (campLightRef.current) {
+      campLightRef.current.intensity = 15 + Math.sin(t * 7.5) * 2.4 + Math.cos(t * 13.2) * 1.1;
+    }
   });
 
   return (
     <group name="spiritheart-landmark">
+      {/* Cozy Hunter's Campfire warm flickering glow */}
+      <pointLight
+        ref={campLightRef}
+        position={[CAMPFIRE_OUTPOST_POS.x, campY + 1.8, CAMPFIRE_OUTPOST_POS.z]}
+        color="#ff9944"
+        intensity={16}
+        distance={22}
+        decay={1.8}
+      />
+
       {/* Ancient glowing rune sigil inlaid on the sanctuary courtyard floor */}
       <mesh
         position={[TEMPLE_CENTER.x, altarY + 0.14, TEMPLE_CENTER.z]}

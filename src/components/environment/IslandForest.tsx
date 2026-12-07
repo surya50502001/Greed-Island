@@ -163,7 +163,7 @@ export function IslandForest({ reducedEffects = false }: IslandForestProps) {
         url="/models/nature/Rock_Moss_1.glb"
         instances={buckets.mossRocks1}
         chunkSize={115}
-        castShadow={!reducedEffects}
+        castShadow={false}
         receiveShadow
         stylizedNature
       />
@@ -171,7 +171,7 @@ export function IslandForest({ reducedEffects = false }: IslandForestProps) {
         url="/models/nature/Rock_Moss_3.glb"
         instances={buckets.mossRocks3}
         chunkSize={115}
-        castShadow={!reducedEffects}
+        castShadow={false}
         receiveShadow
         stylizedNature
       />

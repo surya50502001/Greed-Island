@@ -28,7 +28,7 @@ import {
   applyIslandEnvironmentTerrain,
   clampIslandEnvironmentCamera,
   getIslandWalkableStructureHeight,
-  isInsideIslandKeepClearZone,
+  isInsideSanctuaryGlbForestZone,
   isInsideWaterfallPlungePool,
   resolveIslandEnvironmentCollision,
 } from './islandEnvironment';
@@ -667,7 +667,7 @@ export function sampleCellTree(
 
   if (Math.hypot(x, z) > PHOTOREAL_WORLD_HALF_EXTENT + 8) return null;
   if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
-  if (isInsideIslandKeepClearZone(x, z)) return null;
+  if (isInsideSanctuaryGlbForestZone(x, z)) return null;
 
   const blast = sampleTerrainBlastFlora(x, z, false);
   if (blast.obliterated) return null;
@@ -782,7 +782,7 @@ export function sampleCellStone(
 
   if (Math.hypot(x, z) > PHOTOREAL_WORLD_HALF_EXTENT + 8) return null;
   if (distanceToSafeCityCenter(x, z) < SAFE_CITY_DOME_RADIUS + 8) return null;
-  if (isInsideIslandKeepClearZone(x, z)) return null;
+  if (isInsideSanctuaryGlbForestZone(x, z)) return null;
 
   // Keep spawn combat pad open so player doesn't spawn pinned inside a boulder
   const distSpawnArena = Math.hypot(x, z - 4);

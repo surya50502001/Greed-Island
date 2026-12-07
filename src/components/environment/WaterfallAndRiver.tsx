@@ -40,17 +40,16 @@ function createWaterfallCurtainGeometry(opts: {
 
   for (let iv = 0; iv <= segsV; iv++) {
     const v = iv / segsV; // 0 = top lip, 1 = plunge pool impact
-    // Natural projectile gravity curve with subtle stepped rock ledge bounce around v=0.45
-    const arcX = Math.pow(v, 0.74) * opts.reachX + Math.sin(v * Math.PI * 2) * opts.ledgeBulge;
-    const y = opts.topY - Math.pow(v, 1.18) * dropH;
+    // Natural cliff-hugging curve with stepped rock ledge bounce around v=0.45 (zero hollow air gap!)
+    const arcX = Math.pow(v, 0.85) * opts.reachX + Math.sin(v * Math.PI * 2) * opts.ledgeBulge;
+    const y = opts.topY - Math.pow(v, 1.12) * dropH;
     const halfW = THREE.MathUtils.lerp(opts.widthTop, opts.widthBottom, v) * 0.5;
 
     for (let iu = 0; iu <= segsU; iu++) {
       const u = iu / segsU;
       const s = u * 2 - 1; // -1..1 across waterfall width
-      // Organic curved water sheet bulge (slightly convex outward at center, hugging cliff at edges)
-      const curveOut = (1 - s * s) * (0.95 + v * 0.85);
-      const rippleRidge = Math.sin(u * Math.PI * 5 + v * 3) * 0.24 * Math.sin(v * Math.PI);
+      const curveOut = (1 - s * s) * (0.45 + v * 0.42);
+      const rippleRidge = Math.sin(u * Math.PI * 5 + v * 3) * 0.18 * Math.sin(v * Math.PI);
       const wx = opts.lipX - arcX - curveOut + rippleRidge;
       const wz = opts.lipZ + s * halfW;
       positions.push(wx, y, wz);
@@ -117,36 +116,36 @@ export function WaterfallAndRiver({ reducedEffects = false }: WaterfallAndRiverP
     const mainFall = createWaterfallCurtainGeometry({
       lipX: WATERFALL_LIP_POS.x,
       lipZ: WATERFALL_LIP_POS.z,
-      topY: WATERFALL_TOP_Y + 0.1,
+      topY: WATERFALL_TOP_Y + 0.05,
       bottomY: PHOTOREAL_WATER_LEVEL - 0.4,
-      reachX: 8.8,
-      widthTop: 10.6,
-      widthBottom: 13.8,
-      ledgeBulge: 0.72,
+      reachX: 4.9,
+      widthTop: 10.4,
+      widthBottom: 13.4,
+      ledgeBulge: 0.45,
     });
 
     const northTrickle = createWaterfallCurtainGeometry({
-      lipX: WATERFALL_LIP_POS.x + 0.4,
-      lipZ: WATERFALL_LIP_POS.z - 6.8,
+      lipX: WATERFALL_LIP_POS.x + 0.3,
+      lipZ: WATERFALL_LIP_POS.z - 6.6,
       topY: WATERFALL_TOP_Y - 0.3,
       bottomY: PHOTOREAL_WATER_LEVEL - 0.3,
-      reachX: 7.4,
-      widthTop: 3.1,
-      widthBottom: 4.5,
-      ledgeBulge: 0.55,
+      reachX: 4.4,
+      widthTop: 2.9,
+      widthBottom: 4.2,
+      ledgeBulge: 0.35,
       segsU: 10,
       segsV: 20,
     });
 
     const southTrickle = createWaterfallCurtainGeometry({
-      lipX: WATERFALL_LIP_POS.x + 0.5,
-      lipZ: WATERFALL_LIP_POS.z + 7.0,
+      lipX: WATERFALL_LIP_POS.x + 0.3,
+      lipZ: WATERFALL_LIP_POS.z + 6.8,
       topY: WATERFALL_TOP_Y - 0.25,
       bottomY: PHOTOREAL_WATER_LEVEL - 0.3,
-      reachX: 7.6,
-      widthTop: 3.3,
-      widthBottom: 4.8,
-      ledgeBulge: 0.62,
+      reachX: 4.5,
+      widthTop: 3.1,
+      widthBottom: 4.5,
+      ledgeBulge: 0.38,
       segsU: 10,
       segsV: 20,
     });
@@ -253,7 +252,7 @@ export function WaterfallAndRiver({ reducedEffects = false }: WaterfallAndRiverP
         uTime: sharedWindUniform,
         uSunDir: sharedSunDirUniform,
         uImpactPos: {
-          value: new THREE.Vector2(WATERFALL_LIP_POS.x - 9.2, WATERFALL_LIP_POS.z),
+          value: new THREE.Vector2(WATERFALL_LIP_POS.x - 5.4, WATERFALL_LIP_POS.z),
         },
       },
       vertexShader: /* glsl */ `
@@ -407,7 +406,7 @@ export function WaterfallAndRiver({ reducedEffects = false }: WaterfallAndRiverP
     for (let i = 0; i < mistCount; i++) {
       const a = (i * 2.39996) % (Math.PI * 2);
       const rad = Math.sqrt((i + 0.5) / mistCount) * 14.5;
-      mistPositions[i * 3] = WATERFALL_LIP_POS.x - 8.8 + Math.cos(a) * rad * 0.85;
+      mistPositions[i * 3] = WATERFALL_LIP_POS.x - 5.4 + Math.cos(a) * rad * 0.78;
       mistPositions[i * 3 + 1] = PHOTOREAL_WATER_LEVEL + 0.6 + (i % 7) * 0.45;
       mistPositions[i * 3 + 2] = WATERFALL_LIP_POS.z + Math.sin(a) * rad * 1.15;
 
@@ -498,14 +497,14 @@ export function WaterfallAndRiver({ reducedEffects = false }: WaterfallAndRiverP
 
   return (
     <group name="emerald-cascade-waterfall">
-      {/* Upper Highland Spring Pool feeding the cascade lip */}
+      {/* Upper Highland Spring Pool feeding the cascade lip (clamped cleanly behind cliff lip!) */}
       <mesh
-        position={[WATERFALL_SPRING_CENTER.x - 2.2, WATERFALL_TOP_Y - 0.14, WATERFALL_SPRING_CENTER.z]}
+        position={[WATERFALL_SPRING_CENTER.x - 1.0, WATERFALL_TOP_Y - 0.14, WATERFALL_SPRING_CENTER.z]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={springPoolMaterial}
         renderOrder={2}
       >
-        <planeGeometry args={[24, 17]} />
+        <planeGeometry args={[19.2, 15.2]} />
       </mesh>
 
       {/* Multi-layered cascading waterfall curtains */}
