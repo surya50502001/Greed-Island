@@ -6,6 +6,7 @@ import { PhotorealProceduralWorld } from './components/PhotorealProceduralWorld'
 import { GreedIslandSanctuary } from './components/environment/GreedIslandSanctuary';
 import {
   BossHudSnapshot,
+  CombatTrialSnapshot,
   IslandCombatHandle,
   IslandCombatSystem,
   WorldCardDropEvent,
@@ -15,7 +16,7 @@ import {
   IslandActivities,
   NearbyInteractPrompt,
 } from './components/game/IslandActivities';
-import { GameHUD } from './components/game/GameHUD';
+import { CompassMarker, GameHUD } from './components/game/GameHUD';
 import { CardBinderModal } from './components/game/CardBinderModal';
 import { EnemyEntity } from './components/Enemies';
 import {
@@ -47,17 +48,30 @@ import { GREED_CARD_MAP, GreedCardId } from './game/cardsCatalog';
 import { useGreedIslandStore } from './game/gameStore';
 import { getIslandWorldSecrets } from './game/worldSecrets';
 import { playSpellCastSound } from './gameplay/combat/CombatAudio';
+import {
+  disposeIslandAmbience,
+  playBossStingSound,
+  playCardBookFanfare,
+  updateIslandAmbience,
+} from './game/islandAudio';
+
+function wrapAngleRad(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
 
 /**
  * App.tsx — Greed Island 2.0 (Lean, Addictive Action-Exploration & Card-Hunt Vertical Slice)
  *
- * Clean orchestrator connecting:
+ * Connects:
  *  - Emerald Sanctum cohesive PBR island (Waterfall + Secret Grotto, Multi-Span Bridge,
- *    Overgrown Ancient Temple, Spiritheart Spire Landmark, Hunter Campfire Outpost)
- *  - Telegraphed Skill Combat (Perfect Parry Stagger Breaks, Perfect Dodge Slow-Mo,
- *    Earned Nen Gauge, Elemental Card Reactions, Spiritheart Guardian Boss)
- *  - Authentic 20-Card Greed Island Binder, World Card Drops ("BOOK!"), Temple Brazier Puzzle,
- *    and Sky-Ring Glide Speedrun Trial.
+ *    Overgrown Ancient Temple, Spiritheart Spire Landmark, Hunter Campfire Outpost + Sparring Totem)
+ *  - Skill-Driven Combat (Slow-Mo Perfect Dodge + Counter-Slash, Hit-Stop Perfect Parry + Venom Deflect,
+ *    Earned Nen Gauge, Elemental Card Reactions, Multi-Phase Spiritheart Guardian Boss)
+ *  - Authentic 20-Card Greed Island Binder, "BOOK!" Suction Drops, Free Pockets Campfire Extraction,
+ *    3 Repeatable Shrine Trials with Medals, 5 Guiding Spirit Wisps, and Spatial Soundscape.
  */
 export function App() {
   const {
@@ -66,10 +80,15 @@ export function App() {
     bookToast,
     clearBookToast,
     collectCard,
+    collectWildDropToPocket,
+    sealPockets,
+    dropPocketsAt,
+    reclaimLostBeacon,
+    rescueWisp,
     equipCard,
     fuseCards,
     lightBrazier,
-    recordGlideTrialClear,
+    recordTrialClear,
     recordCombatStat,
   } = useGreedIslandStore();
 
@@ -103,7 +122,7 @@ export function App() {
   // Core Hunter Vitals & Earned Nen Economy
   const [hp, setHp] = useState(stats.maxHp);
   const [shieldHp, setShieldHp] = useState(0);
-  const [nen, setNen] = useState(40); // Start with 40 Nen so you can cast your first combo right away!
+  const [nen, setNen] = useState(40);
   const [isFlying, setIsFlying] = useState(false);
   const [cooldowns, setCooldowns] = useState<Partial<Record<GreedCardId, number>>>({});
   const [aegisTimer, setAegisTimer] = useState(0);
@@ -111,17 +130,26 @@ export function App() {
   const [gamblersDiceTimer, setGamblersDiceTimer] = useState(0);
   const [shadowOverdriveTimer, setShadowOverdriveTimer] = useState(0);
 
-  // UI & Discovery State
+  // UI, Juice & Discovery State
   const [isBinderOpen, setIsBinderOpen] = useState(false);
   const [binderInitialTab, setBinderInitialTab] = useState<'binder' | 'fusion'>('binder');
   const [nearbyPrompt, setNearbyPrompt] = useState<NearbyInteractPrompt | null>(null);
   const [bossHud, setBossHud] = useState<BossHudSnapshot | null>(null);
   const [glideTrial, setGlideTrial] = useState<GlideTrialStatus | null>(null);
+  const [combatTrial, setCombatTrial] = useState<CombatTrialSnapshot | null>(null);
   const [dynamicDrops, setDynamicDrops] = useState<WorldCardDropEvent[]>([]);
   const [synergyFlags, setSynergyFlags] = useState({ galePrimed: false, ignitePrimed: false });
+  const [counterSlashReady, setCounterSlashReady] = useState(false);
+  const [screenFlash, setScreenFlash] = useState<'parry' | 'dodge' | null>(null);
+  const [compassState, setCompassState] = useState<{ yaw: number; markers: CompassMarker[] }>({
+    yaw: 0,
+    markers: [],
+  });
   const [combatPopup, setCombatPopup] = useState<{ text: string; color: string; id: number } | null>(null);
   const [damageNumbers, setDamageNumbers] = useState<ActiveDamageNumber[]>([]);
-  const [objectiveHint, setObjectiveHint] = useState('Walk forward along the stone trail for your first Card!');
+  const [objectiveHint, setObjectiveHint] = useState(
+    'Walk forward along the stone trail for your first Card or test the Campfire Sparring Totem!'
+  );
   const [, setIsTouchVisible] = useState(false);
   const [, setPointerLocked] = useState(false);
 
@@ -151,9 +179,13 @@ export function App() {
   const dodgeTimerRef = useRef(0);
   const dmgIdRef = useRef(1);
   const popupTimerRef = useRef<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
 
   const isDead = hp <= 0;
   const allBraziersLit = save.litBraziers[0] && save.litBraziers[1] && save.litBraziers[2];
+
+  // Clean up spatial WebAudio ambience on unmount
+  useEffect(() => () => disposeIslandAmbience(), []);
 
   // Auto-dismiss Book Toast after 4.2s
   useEffect(() => {
@@ -162,7 +194,7 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [bookToast, clearBookToast]);
 
-  // Keep HP capped when MaxHP increases from new Binder cards
+  // Keep HP capped when MaxHP increases from new Binder cards or Spirit Wisps
   useEffect(() => {
     setHp((prev) => (prev > 0 ? Math.min(stats.maxHp, prev) : 0));
   }, [stats.maxHp]);
@@ -176,6 +208,15 @@ export function App() {
     }, 2200);
   }, []);
 
+  const triggerScreenFlash = useCallback((kind: 'parry' | 'dodge', durationMs: number) => {
+    setScreenFlash(kind);
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(() => {
+      setScreenFlash(null);
+      flashTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
   const handleDamageNumber = useCallback((ev: FloatingDamageEvent) => {
     const id = dmgIdRef.current++;
     setDamageNumbers((prev) => [...prev.slice(-9), { ...ev, id }]);
@@ -184,9 +225,12 @@ export function App() {
     }, 680);
   }, []);
 
-  const handleGainNen = useCallback((amt: number) => {
-    setNen((prev) => Math.min(100, prev + amt * (gamblersDiceTimer > 0 ? 2.0 : 1.0)));
-  }, [gamblersDiceTimer]);
+  const handleGainNen = useCallback(
+    (amt: number) => {
+      setNen((prev) => Math.min(100, prev + amt * (gamblersDiceTimer > 0 ? 2.0 : 1.0)));
+    },
+    [gamblersDiceTimer]
+  );
 
   const handlePlayerDamaged = useCallback(
     (damage: number) => {
@@ -196,17 +240,23 @@ export function App() {
         const leftover = damage - prevShield;
         setHp((prevHp) => {
           const next = Math.max(0, prevHp - leftover);
-          if (next <= 0) combatBridgeRef.current?.triggerDeath();
-          else combatBridgeRef.current?.triggerHitReaction();
+          if (next <= 0) {
+            combatBridgeRef.current?.triggerDeath();
+            combatSysRef.current?.cancelCombatTrial();
+            const p = playerPosRef.current;
+            dropPocketsAt(p.x, p.y, p.z);
+          } else {
+            combatBridgeRef.current?.triggerHitReaction();
+          }
           return next;
         });
         return 0;
       });
     },
-    [isDead]
+    [isDead, dropPocketsAt]
   );
 
-  // Tick cooldowns, buff timers, parry hold duration & live Exploration Compass every 100ms
+  // Tick cooldowns, buff timers, spatial audio ambience & live Directional Compass every 100ms
   useEffect(() => {
     const secrets = getIslandWorldSecrets();
     const interval = window.setInterval(() => {
@@ -237,34 +287,94 @@ export function App() {
         return changed ? next : prev;
       });
 
-      // Live Exploration Compass Hint pointing to nearest undiscovered Card or Temple goal
       const p = playerPosRef.current;
-      let nearestLabel = '';
-      let nearestDist = Infinity;
+      const yaw = playerYawRef.current;
+      updateIslandAmbience(p.x, p.z, performance.now() * 0.001);
+
+      // Compute directional compass markers & live exploration objective hint
+      const markers: CompassMarker[] = [];
+      const addMarker = (id: string, icon: string, color: string, tx: number, tz: number) => {
+        const bearing = Math.atan2(tx - p.x, tz - p.z);
+        markers.push({
+          id,
+          icon,
+          color,
+          relAngle: wrapAngleRad(bearing - yaw),
+          distanceM: Math.hypot(tx - p.x, tz - p.z),
+        });
+      };
+
+      addMarker('campfire', '🔥', '#fbbf24', CAMPFIRE_OUTPOST_POS.x, CAMPFIRE_OUTPOST_POS.z);
+      addMarker('temple', allBraziersLit ? '👑' : '🏛', '#5eead4', TEMPLE_CENTER.x, TEMPLE_CENTER.z);
+
+      if (save.lostPocketBeacon) {
+        addMarker('lost_beacon', '💎', '#fde047', save.lostPocketBeacon.x, save.lostPocketBeacon.z);
+      }
+
+      let nearestCacheLabel = '';
+      let nearestCacheDist = Infinity;
+      let nearestCachePos: { x: number; z: number } | null = null;
       for (const c of secrets.caches) {
         if (save.claimedCaches[c.id]) continue;
         const d = Math.hypot(c.x - p.x, c.z - p.z);
-        if (d < nearestDist) {
-          nearestDist = d;
-          nearestLabel = `Undiscovered Card · ${c.label} (${Math.round(d)}m)`;
+        if (d < nearestCacheDist) {
+          nearestCacheDist = d;
+          nearestCacheLabel = `Undiscovered Card · ${c.label} (${Math.round(d)}m)`;
+          nearestCachePos = { x: c.x, z: c.z };
         }
       }
-      if (!allBraziersLit) {
+      if (nearestCachePos) {
+        addMarker('nearest_card', '✦', '#fde047', nearestCachePos.x, nearestCachePos.z);
+      }
+
+      // Nearest unrescued Spirit Wisp
+      let nearestWispDist = Infinity;
+      let nearestWispPos: { x: number; z: number } | null = null;
+      for (const w of secrets.spiritWisps) {
+        if (save.rescuedWisps[w.id]) continue;
+        const dw = Math.hypot(w.x - p.x, w.z - p.z);
+        if (dw < nearestWispDist) {
+          nearestWispDist = dw;
+          nearestWispPos = { x: w.x, z: w.z };
+        }
+      }
+      if (nearestWispPos && nearestWispDist < 95) {
+        addMarker('nearest_wisp', '✧', '#38bdf8', nearestWispPos.x, nearestWispPos.z);
+      }
+
+      setCompassState({ yaw, markers });
+
+      let hint = nearestCacheLabel;
+      if (save.unsealedPocketCards.length > 0) {
+        const dCamp = Math.hypot(CAMPFIRE_OUTPOST_POS.x - p.x, CAMPFIRE_OUTPOST_POS.z - p.z);
+        hint = `🔥 Return to Campfire (${Math.round(dCamp)}m) to Seal ${save.unsealedPocketCards.length} Pocket Card(s)!`;
+      } else if (!allBraziersLit) {
         const litCount = save.litBraziers.filter(Boolean).length;
         const dTemple = Math.hypot(TEMPLE_CENTER.x - p.x, TEMPLE_CENTER.z - p.z);
-        if (nearestDist > 42 || litCount > 0) {
-          nearestLabel = `Ancient Temple Braziers (${litCount}/3 lit · ${Math.round(dTemple)}m) · ${nearestLabel || 'Explore!'}`;
+        if (nearestCacheDist > 42 || litCount > 0) {
+          hint = `Ancient Temple Braziers (${litCount}/3 lit · ${Math.round(dTemple)}m) · ${nearestCacheLabel || 'Explore!'}`;
         }
       } else if (save.bossDefeatedCount === 0) {
         const dBoss = Math.hypot(TEMPLE_CENTER.x - p.x, TEMPLE_CENTER.z - p.z);
-        nearestLabel = `✦ Spiritheart Guardian Awakened at the Ancient Temple! (${Math.round(dBoss)}m)`;
-      } else if (!nearestLabel) {
-        nearestLabel = `Island Master · ${stats.discoveredCount}/${stats.totalCards} Binder Cards Collected!`;
+        hint = `✦ Spiritheart Guardian Awakened at the Ancient Temple! (${Math.round(dBoss)}m)`;
+      } else if (!hint) {
+        hint = `Island Master · ${stats.discoveredCount}/${stats.totalCards} Cards · ${stats.wispsRescued}/5 Wisps!`;
       }
-      setObjectiveHint(nearestLabel);
+      setObjectiveHint(hint);
     }, 100);
     return () => window.clearInterval(interval);
-  }, [save.claimedCaches, save.litBraziers, save.bossDefeatedCount, allBraziersLit, stats.discoveredCount, stats.totalCards]);
+  }, [
+    save.claimedCaches,
+    save.rescuedWisps,
+    save.litBraziers,
+    save.bossDefeatedCount,
+    save.unsealedPocketCards.length,
+    save.lostPocketBeacon,
+    allBraziersLit,
+    stats.discoveredCount,
+    stats.totalCards,
+    stats.wispsRescued,
+  ]);
 
   // Cast an Active Deck Card (Keys 1..4) fueled by Earned Nen!
   const handleActivateSlot = useCallback(
@@ -326,7 +436,6 @@ export function App() {
         setShadowOverdriveTimer(12);
       }
 
-      // Trigger Combat Card Effects & Elemental Synergies
       const cardLevel = save.binder[cardId]?.level ?? 1;
       if (cardId === 'thunder_step') {
         combatBridgeRef.current?.blinkForward?.(7.5);
@@ -344,40 +453,68 @@ export function App() {
     [isDead, isBinderOpen, save.activeDeck, save.binder, cooldowns, nen, stats, showCombatPopup]
   );
 
-  // Contextual [E] Interaction: Campfire Rest/Fusion OR Ancient Temple Brazier Awakening!
+  // Contextual [E] Interaction: Campfire Seal/Rest/Fusion, Ancient Temple Brazier, or Shrine Trial!
   const handleTriggerInteract = useCallback(() => {
     if (!nearbyPrompt || isDead) return;
     if (nearbyPrompt.kind === 'campfire') {
-      playSpellCastSound('shield');
+      const sealedCount = sealPockets();
+      if (sealedCount > 0) {
+        playCardBookFanfare('S');
+        setNen(100);
+        showCombatPopup(`✦ BOOK! SEALED ${sealedCount} POCKET CARD${sealedCount > 1 ? 'S' : ''} (+MAX NEN)!`, '#fde047');
+      } else {
+        playSpellCastSound('shield');
+        setNen((prev) => Math.max(prev, 65));
+        showCombatPopup('🔥 CAMPFIRE RESTED — FULL HP & FUSION READY', '#fbbf24');
+      }
       setHp(stats.maxHp);
-      setNen((prev) => Math.max(prev, 65));
       vfxRef.current?.castMendPulse(playerPosRef.current);
       setBinderInitialTab('fusion');
       setIsBinderOpen(true);
-      showCombatPopup('🔥 CAMPFIRE RESTED — FULL HP & FUSION READY', '#fbbf24');
     } else if (nearbyPrompt.kind === 'brazier' && nearbyPrompt.brazierIndex !== undefined) {
       playSpellCastSound('fire');
       const allLitNow = lightBrazier(nearbyPrompt.brazierIndex);
       vfxRef.current?.spawnShockwave(playerPosRef.current, '#34d399', 7.0);
       if (allLitNow) {
+        playBossStingSound(false);
         showCombatPopup('✦ ALL 3 BRAZIERS LIT — SPIRITHEART GUARDIAN AWAKENED! ✦', '#5eead4');
         combatSysRef.current?.spawnBossNow();
       } else {
         showCombatPopup('✦ ANCIENT BRAZIER AWAKENED!', '#34d399');
       }
+    } else if (
+      nearbyPrompt.kind === 'trial_shrine' &&
+      nearbyPrompt.trialKind &&
+      nearbyPrompt.shrineX !== undefined &&
+      nearbyPrompt.shrineZ !== undefined
+    ) {
+      combatSysRef.current?.startCombatTrial(
+        nearbyPrompt.trialKind,
+        nearbyPrompt.shrineX,
+        nearbyPrompt.shrineZ
+      );
+      showCombatPopup(
+        nearbyPrompt.trialKind === 'no_hit_duel'
+          ? '🛡️ NO-HIT GUARDIAN DUEL BEGUN — PARRY & DODGE!'
+          : '⚔️ WHISPERWOOD COMBAT WAVE BEGUN!',
+        '#fbbf24'
+      );
     }
-  }, [nearbyPrompt, isDead, stats.maxHp, lightBrazier, showCombatPopup]);
+  }, [nearbyPrompt, isDead, stats.maxHp, sealPockets, lightBrazier, showCombatPopup]);
 
   const handleRevive = useCallback(() => {
     setHp(stats.maxHp);
     setNen(50);
     setShieldHp(0);
     setIsFlying(false);
-    combatBridgeRef.current?.reviveAtStartingPlaza(CAMPFIRE_OUTPOST_POS.x - 2, CAMPFIRE_OUTPOST_POS.z + 2);
+    combatBridgeRef.current?.reviveAtStartingPlaza(
+      CAMPFIRE_OUTPOST_POS.x - 2,
+      CAMPFIRE_OUTPOST_POS.z + 2
+    );
     showCombatPopup('✦ RECOVERED AT HUNTER CAMPFIRE', '#34d399');
   }, [stats.maxHp, showCombatPopup]);
 
-  // Global Keyboard Bindings (1-4 Cards, B/G Binder, E Interact, F Parry track, V/Ctrl Dodge track, R Revive)
+  // Global Keyboard Bindings
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'KeyF') {
@@ -477,31 +614,48 @@ export function App() {
           <GreedIslandSanctuary reducedEffects={reducedEffects} />
         </SceneErrorBoundary>
 
-        {/* Handcrafted Exploration Secrets, 3-Brazier Temple Puzzle & Sky-Ring Glide Trial */}
+        {/* Handcrafted Exploration Secrets, BOOK! Suction, Shrine Trials & Guiding Spirit Wisps */}
         <SceneErrorBoundary label="Activities">
           <Suspense fallback={null}>
             <IslandActivities
               playerPosRef={playerPosRef}
               claimedCaches={save.claimedCaches}
+              rescuedWisps={save.rescuedWisps}
               litBraziers={save.litBraziers}
+              lostPocketBeacon={save.lostPocketBeacon}
+              unsealedPocketCount={save.unsealedPocketCards.length}
               dynamicDrops={dynamicDrops}
               spiritSightActive={spiritSightTimer > 0}
               onCollectCache={(cacheId, cardId) => collectCard(cardId, cacheId)}
               onCollectDynamicDrop={(dropId, cardId) => {
                 setDynamicDrops((prev) => prev.filter((d) => d.id !== dropId));
-                collectCard(cardId);
+                collectWildDropToPocket(cardId);
+              }}
+              onReclaimLostBeacon={() => {
+                const count = reclaimLostBeacon();
+                if (count > 0) {
+                  showCombatPopup(`💎 RECLAIMED ${count} UNSEALED POCKET CARD(S)!`, '#fde047');
+                }
+              }}
+              onRescueWisp={(wispId, wispName) => {
+                const total = rescueWisp(wispId);
+                showCombatPopup(`✧ ${wispName} RESCUED (${total}/5) — +10 MAX HP & +6% NEN!`, '#5eead4');
               }}
               onNearbyPromptChange={setNearbyPrompt}
               onGlideTrialStatusChange={setGlideTrial}
               onGlideTrialCompleted={(sec) => {
-                recordGlideTrialClear(sec);
-                showCombatPopup(`🪽 SKY-RING TRIAL CLEARED IN ${sec.toFixed(1)}s!`, '#fde047');
+                const medal = recordTrialClear('glide', sec);
+                playCardBookFanfare('SS');
+                showCombatPopup(
+                  `🪽 SKY-RING TRIAL CLEARED IN ${sec.toFixed(1)}s — ${medal.toUpperCase()} MEDAL!`,
+                  '#fde047'
+                );
               }}
             />
           </Suspense>
         </SceneErrorBoundary>
 
-        {/* Skill-Driven Telegraphed Combat, Perfect Parry/Dodge, Synergies & Spiritheart Boss */}
+        {/* Skill-Driven Telegraphed Combat, Slow-Mo, Counter-Slash, Archetypes & Multi-Phase Boss */}
         <SceneErrorBoundary label="Combat">
           <Suspense fallback={null}>
             <IslandCombatSystem
@@ -521,11 +675,29 @@ export function App() {
               vfxRef={vfxRef}
               onGainNen={handleGainNen}
               onPlayerDamaged={handlePlayerDamaged}
-              onDefensePopup={(label, color) => showCombatPopup(label, color)}
+              onDefensePopup={(label, color, slowMoSec, kind) => {
+                showCombatPopup(label, color);
+                if (kind === 'parry') triggerScreenFlash('parry', Math.max(240, slowMoSec * 1000));
+                else if (kind === 'dodge') triggerScreenFlash('dodge', Math.max(360, slowMoSec * 1000));
+              }}
+              onCounterSlashReadyChange={setCounterSlashReady}
+              onBlinkForward={(dist) => combatBridgeRef.current?.blinkForward?.(dist)}
               onCardDropped={(drop) => setDynamicDrops((prev) => [...prev.slice(-10), drop])}
               onCombatStat={recordCombatStat}
               onDamageNumber={handleDamageNumber}
               onBossHudChange={setBossHud}
+              onCombatTrialStatusChange={setCombatTrial}
+              onCombatTrialCompleted={(kind, sec) => {
+                const medal = recordTrialClear(kind, sec);
+                playCardBookFanfare('S');
+                showCombatPopup(
+                  `${kind === 'no_hit_duel' ? '🛡️ NO-HIT DUEL' : '⚔️ COMBAT WAVE'} CLEARED IN ${sec.toFixed(1)}s — ${medal.toUpperCase()} MEDAL!`,
+                  '#fde047'
+                );
+              }}
+              onCombatTrialFailed={(_, reason) => {
+                showCombatPopup(`✕ TRIAL FAILED: ${reason}`, '#f87171');
+              }}
               onSynergyReadyChange={setSynergyFlags}
             />
           </Suspense>
@@ -536,7 +708,7 @@ export function App() {
           enemiesRef={enemiesRef}
           playerPosRef={playerPosRef}
           shieldActive={shieldHp > 0 || aegisTimer > 0}
-          windstepActive={shadowOverdriveTimer > 0}
+          windstepActive={shadowOverdriveTimer > 0 || counterSlashReady}
           reducedEffects={reducedEffects}
           getGroundHeightFn={getPhotorealGroundHeight}
           onDamageNumber={handleDamageNumber}
@@ -581,7 +753,7 @@ export function App() {
         />
       </Canvas>
 
-      {/* Sleek Zero-Clutter HUD */}
+      {/* Sleek Diegetic HUD with Directional Compass, Slow-Mo Vignette & Free Pockets Tension */}
       <GameHUD
         hp={hp}
         maxHp={stats.maxHp}
@@ -591,6 +763,10 @@ export function App() {
         stats={stats}
         cooldowns={cooldowns}
         synergyFlags={synergyFlags}
+        counterSlashReady={counterSlashReady}
+        screenFlash={screenFlash}
+        playerYaw={compassState.yaw}
+        compassMarkers={compassState.markers}
         isFlying={isFlying}
         isDead={isDead}
         aegisTimer={aegisTimer}
@@ -600,6 +776,7 @@ export function App() {
         bossHud={bossHud}
         nearbyPrompt={nearbyPrompt}
         glideTrial={glideTrial}
+        combatTrial={combatTrial}
         bookToast={bookToast}
         combatPopup={combatPopup}
         objectiveHint={objectiveHint}

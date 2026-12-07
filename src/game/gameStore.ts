@@ -6,15 +6,17 @@ import {
   GreedCardDef,
   GreedCardId,
 } from './cardsCatalog';
+import { TrialMedal, evaluateTrialMedal } from './combatEngine';
 
 /**
- * gameStore.ts — Lean Greed Island 2.0 Persistent Progression & Binder Store
+ * gameStore.ts — Lean Greed Island 2.0 Persistent Progression, Free Pockets & Binder Store
  *
  * Manages:
  *  - 20-Card Restricted Binder (owned cards, copies, Lv.1-5 rank upgrades, 4-slot active deck)
- *  - World Discovery State (claimed card caches, 3 Temple Braziers, Glide Trial best time, Boss kills)
- *  - Cumulative passive Hunter bonuses derived cleanly from collected Binder cards
- *  - Card Fusion at the Hunter's Campfire Outpost
+ *  - "Hunter's Greed" Free Pockets: wild enemy card drops stay unsealed until rested at Campfire
+ *    (if defeated before sealing, unsealed cards drop as a golden retrievable beacon!)
+ *  - World Discovery State (claimed caches, 3 Temple Braziers, 5 Spirit Wisps, 3 Shrine Trials w/ medals)
+ *  - Cumulative passive Hunter bonuses derived from Binder cards + Rescued Spirit Wisps
  */
 
 export interface OwnedCardRecord {
@@ -23,14 +25,33 @@ export interface OwnedCardRecord {
   discoveredAt: number;
 }
 
+export interface LostPocketBeacon {
+  x: number;
+  y: number;
+  z: number;
+  cards: GreedCardId[];
+}
+
 export interface GreedIslandSaveState {
   version: 2;
   binder: Partial<Record<GreedCardId, OwnedCardRecord>>;
   activeDeck: [GreedCardId | null, GreedCardId | null, GreedCardId | null, GreedCardId | null];
+  /** Wild enemy card drops held in Free Pockets until sealed at the Campfire! */
+  unsealedPocketCards: GreedCardId[];
+  /** Retrievable golden recovery beacon dropped if the Hunter fell with unsealed cards. */
+  lostPocketBeacon: LostPocketBeacon | null;
   claimedCaches: Record<string, boolean>;
+  rescuedWisps: Record<string, boolean>;
   litBraziers: [boolean, boolean, boolean];
   bossDefeatedCount: number;
   glideTrialBestSec: number | null;
+  combatTrialBestSec: number | null;
+  duelTrialBestSec: number | null;
+  trialMedals: {
+    glide: TrialMedal | null;
+    combat_wave: TrialMedal | null;
+    no_hit_duel: TrialMedal | null;
+  };
   totalKills: number;
   perfectParries: number;
   perfectDodges: number;
@@ -45,9 +66,17 @@ export interface DerivedHunterStats {
   staggerMult: number;
   discoveredCount: number;
   totalCards: number;
+  wispsRescued: number;
 }
 
 const SAVE_KEY = 'greed_island_v2_save';
+
+const MEDAL_RANK: Record<TrialMedal, number> = { bronze: 1, silver: 2, gold: 3 };
+
+function bestMedal(prev: TrialMedal | null, next: TrialMedal): TrialMedal {
+  if (!prev) return next;
+  return MEDAL_RANK[next] > MEDAL_RANK[prev] ? next : prev;
+}
 
 export function createInitialSaveState(): GreedIslandSaveState {
   const now = Date.now();
@@ -59,10 +88,20 @@ export function createInitialSaveState(): GreedIslandSaveState {
       gale_wings: { level: 1, copies: 1, discoveredAt: now },
     },
     activeDeck: ['tempest_gale', null, 'aegis_ward', 'gale_wings'],
+    unsealedPocketCards: [],
+    lostPocketBeacon: null,
     claimedCaches: {},
+    rescuedWisps: {},
     litBraziers: [false, false, false],
     bossDefeatedCount: 0,
     glideTrialBestSec: null,
+    combatTrialBestSec: null,
+    duelTrialBestSec: null,
+    trialMedals: {
+      glide: null,
+      combat_wave: null,
+      no_hit_duel: null,
+    },
     totalKills: 0,
     perfectParries: 0,
     perfectDodges: 0,
@@ -91,12 +130,22 @@ export function loadGreedSave(): GreedIslandSaveState {
         parsed.activeDeck[2] ?? null,
         parsed.activeDeck[3] ?? null,
       ],
+      unsealedPocketCards: Array.isArray(parsed.unsealedPocketCards)
+        ? parsed.unsealedPocketCards
+        : [],
+      lostPocketBeacon: parsed.lostPocketBeacon ?? null,
       claimedCaches: { ...(parsed.claimedCaches ?? {}) },
+      rescuedWisps: { ...(parsed.rescuedWisps ?? {}) },
       litBraziers: [
         Boolean(parsed.litBraziers?.[0]),
         Boolean(parsed.litBraziers?.[1]),
         Boolean(parsed.litBraziers?.[2]),
       ],
+      trialMedals: {
+        glide: parsed.trialMedals?.glide ?? null,
+        combat_wave: parsed.trialMedals?.combat_wave ?? null,
+        no_hit_duel: parsed.trialMedals?.no_hit_duel ?? null,
+      },
     };
   } catch {
     return createInitialSaveState();
@@ -136,6 +185,11 @@ export function computeHunterStats(state: GreedIslandSaveState): DerivedHunterSt
     if (bonus.staggerMult) staggerMult += bonus.staggerMult * rankScale;
   }
 
+  // Spirit Wisp Campfire Sanctuary Blessing: +10 Max HP & +6% Nen Gain per rescued forest wisp!
+  const wispsRescued = Object.values(state.rescuedWisps).filter(Boolean).length;
+  maxHp += wispsRescued * 10;
+  nenGainMult += wispsRescued * 0.06;
+
   return {
     maxHp,
     attackMult,
@@ -145,10 +199,11 @@ export function computeHunterStats(state: GreedIslandSaveState): DerivedHunterSt
     staggerMult,
     discoveredCount,
     totalCards: GREED_CARDS_CATALOG.length,
+    wispsRescued,
   };
 }
 
-/** Pure helper: grants a card into the Binder, auto-equipping if an active deck slot is free! */
+/** Pure helper: grants a card directly into the Restricted Binder, auto-equipping if an active deck slot is free! */
 export function grantCardToSave(
   state: GreedIslandSaveState,
   cardId: GreedCardId
@@ -159,7 +214,9 @@ export function grantCardToSave(
   const nextCopies = (existing?.copies ?? 0) + 1;
   const nextLevel = existing ? Math.min(5, existing.level + 1) : 1;
 
-  const nextDeck: GreedIslandSaveState['activeDeck'] = [...state.activeDeck] as GreedIslandSaveState['activeDeck'];
+  const nextDeck: GreedIslandSaveState['activeDeck'] = [
+    ...state.activeDeck,
+  ] as GreedIslandSaveState['activeDeck'];
   let autoEquippedSlot: number | null = null;
   if (def?.equipable && !nextDeck.includes(cardId)) {
     const emptyIdx = nextDeck.findIndex((s) => s === null);
@@ -188,6 +245,152 @@ export function grantCardToSave(
   };
 }
 
+/** Pure helper: places a wild enemy-dropped card into your Unsealed Free Pockets until Campfire extraction! */
+export function addPocketCardToSave(
+  state: GreedIslandSaveState,
+  cardId: GreedCardId
+): GreedIslandSaveState {
+  return {
+    ...state,
+    unsealedPocketCards: [...state.unsealedPocketCards, cardId],
+  };
+}
+
+/** Pure helper: seals all Unsealed Free Pocket cards into your permanent Binder at the Hunter Campfire! */
+export function sealPocketCardsAtCampfire(state: GreedIslandSaveState): {
+  state: GreedIslandSaveState;
+  sealedCount: number;
+  lastSealedCard?: GreedCardDef;
+} {
+  if (state.unsealedPocketCards.length === 0) {
+    return { state, sealedCount: 0 };
+  }
+  let cur = state;
+  let lastCard: GreedCardDef | undefined;
+  for (const cid of state.unsealedPocketCards) {
+    cur = grantCardToSave(cur, cid).state;
+    lastCard = GREED_CARD_MAP.get(cid);
+  }
+  return {
+    state: { ...cur, unsealedPocketCards: [] },
+    sealedCount: state.unsealedPocketCards.length,
+    lastSealedCard: lastCard,
+  };
+}
+
+/** Pure helper: drops Unsealed Free Pocket cards as a retrievable Golden Beacon if the Hunter falls. */
+export function dropPocketCardsOnDeath(
+  state: GreedIslandSaveState,
+  x: number,
+  y: number,
+  z: number
+): GreedIslandSaveState {
+  if (state.unsealedPocketCards.length === 0) return state;
+  return {
+    ...state,
+    unsealedPocketCards: [],
+    lostPocketBeacon: {
+      x,
+      y,
+      z,
+      cards: [...(state.lostPocketBeacon?.cards ?? []), ...state.unsealedPocketCards],
+    },
+  };
+}
+
+/** Pure helper: reclaims all cards from a fallen Golden Recovery Beacon back into Free Pockets. */
+export function reclaimLostBeaconInSave(state: GreedIslandSaveState): {
+  state: GreedIslandSaveState;
+  reclaimedCount: number;
+} {
+  if (!state.lostPocketBeacon || state.lostPocketBeacon.cards.length === 0) {
+    return { state, reclaimedCount: 0 };
+  }
+  const count = state.lostPocketBeacon.cards.length;
+  return {
+    state: {
+      ...state,
+      unsealedPocketCards: [...state.unsealedPocketCards, ...state.lostPocketBeacon.cards],
+      lostPocketBeacon: null,
+    },
+    reclaimedCount: count,
+  };
+}
+
+/** Pure helper: rescues a Spirit Wisp to permanently upgrade the Campfire Sanctuary Blessing. */
+export function rescueWispInSave(
+  state: GreedIslandSaveState,
+  wispId: string
+): { state: GreedIslandSaveState; newlyRescued: boolean; totalRescued: number } {
+  if (state.rescuedWisps[wispId]) {
+    return {
+      state,
+      newlyRescued: false,
+      totalRescued: Object.values(state.rescuedWisps).filter(Boolean).length,
+    };
+  }
+  const nextWisps = { ...state.rescuedWisps, [wispId]: true };
+  return {
+    state: { ...state, rescuedWisps: nextWisps },
+    newlyRescued: true,
+    totalRescued: Object.values(nextWisps).filter(Boolean).length,
+  };
+}
+
+/** Pure helper: records best time, Gold/Silver/Bronze medal & first-clear card reward for any of the 3 Shrine Trials. */
+export function recordTrialResultInSave(
+  state: GreedIslandSaveState,
+  trial: 'glide' | 'combat_wave' | 'no_hit_duel',
+  elapsedSec: number
+): {
+  state: GreedIslandSaveState;
+  medal: TrialMedal;
+  rewardCard?: GreedCardDef;
+  isNewBest: boolean;
+} {
+  const rounded = Number(elapsedSec.toFixed(2));
+  const medal = evaluateTrialMedal(trial, rounded);
+  const prevBest =
+    trial === 'glide'
+      ? state.glideTrialBestSec
+      : trial === 'combat_wave'
+      ? state.combatTrialBestSec
+      : state.duelTrialBestSec;
+  const isNewBest = prevBest === null || rounded < prevBest;
+  const bestTime = prevBest === null ? rounded : Math.min(prevBest, rounded);
+
+  let next: GreedIslandSaveState = {
+    ...state,
+    glideTrialBestSec: trial === 'glide' ? bestTime : state.glideTrialBestSec,
+    combatTrialBestSec: trial === 'combat_wave' ? bestTime : state.combatTrialBestSec,
+    duelTrialBestSec: trial === 'no_hit_duel' ? bestTime : state.duelTrialBestSec,
+    trialMedals: {
+      ...state.trialMedals,
+      [trial]: bestMedal(state.trialMedals[trial], medal),
+    },
+  };
+
+  const rewardCacheKey = `trial_reward_${trial}`;
+  const rewardCardId: GreedCardId =
+    trial === 'glide'
+      ? 'igris_wrath'
+      : trial === 'combat_wave'
+      ? 'thunder_step'
+      : 'sentinel_core';
+
+  let rewardCard: GreedCardDef | undefined;
+  if (!state.claimedCaches[rewardCacheKey] || medal === 'gold') {
+    const granted = grantCardToSave(next, rewardCardId);
+    next = {
+      ...granted.state,
+      claimedCaches: { ...granted.state.claimedCaches, [rewardCacheKey]: true },
+    };
+    rewardCard = GREED_CARD_MAP.get(rewardCardId);
+  }
+
+  return { state: next, medal, rewardCard, isNewBest };
+}
+
 /** Pure helper: equips an owned active card into deck slot 0..3 (swapping if already equipped). */
 export function equipCardInSave(
   state: GreedIslandSaveState,
@@ -197,7 +400,9 @@ export function equipCardInSave(
   const def = GREED_CARD_MAP.get(cardId);
   if (!def?.equipable || !state.binder[cardId]) return state;
 
-  const nextDeck: GreedIslandSaveState['activeDeck'] = [...state.activeDeck] as GreedIslandSaveState['activeDeck'];
+  const nextDeck: GreedIslandSaveState['activeDeck'] = [
+    ...state.activeDeck,
+  ] as GreedIslandSaveState['activeDeck'];
   const existingIdx = nextDeck.indexOf(cardId);
   if (existingIdx >= 0) {
     nextDeck[existingIdx] = nextDeck[slotIdx];
@@ -234,6 +439,7 @@ export interface BookToastEvent {
   isNew: boolean;
   level: number;
   autoEquippedSlot: number | null;
+  unsealedNotice?: boolean;
 }
 
 export function useGreedIslandStore() {
@@ -266,6 +472,78 @@ export function useGreedIslandStore() {
     });
   }, []);
 
+  /** Collects a wild enemy-dropped card into Free Pockets (adds extraction tension back to Campfire!). */
+  const collectWildDropToPocket = useCallback((cardId: GreedCardId) => {
+    const def = GREED_CARD_MAP.get(cardId);
+    if (!def) return;
+    setSave((prev) => {
+      // Boss Crown Relic goes straight into Binder; regular wild drops sit in Free Pockets!
+      if (cardId === 'rulers_blessing') {
+        const res = grantCardToSave(prev, cardId);
+        setBookToast({
+          id: Date.now() + Math.random(),
+          card: def,
+          isNew: res.isNew,
+          level: res.newLevel,
+          autoEquippedSlot: res.autoEquippedSlot,
+        });
+        return res.state;
+      }
+      setBookToast({
+        id: Date.now() + Math.random(),
+        card: def,
+        isNew: !prev.binder[cardId],
+        level: (prev.binder[cardId]?.level ?? 0) + 1,
+        autoEquippedSlot: null,
+        unsealedNotice: true,
+      });
+      return addPocketCardToSave(prev, cardId);
+    });
+  }, []);
+
+  const sealPockets = useCallback((): number => {
+    let count = 0;
+    setSave((prev) => {
+      const res = sealPocketCardsAtCampfire(prev);
+      count = res.sealedCount;
+      if (res.sealedCount > 0 && res.lastSealedCard) {
+        setBookToast({
+          id: Date.now() + Math.random(),
+          card: res.lastSealedCard,
+          isNew: false,
+          level: res.state.binder[res.lastSealedCard.id]?.level ?? 1,
+          autoEquippedSlot: null,
+        });
+      }
+      return res.state;
+    });
+    return count;
+  }, []);
+
+  const dropPocketsAt = useCallback((x: number, y: number, z: number) => {
+    setSave((prev) => dropPocketCardsOnDeath(prev, x, y, z));
+  }, []);
+
+  const reclaimLostBeacon = useCallback((): number => {
+    let count = 0;
+    setSave((prev) => {
+      const res = reclaimLostBeaconInSave(prev);
+      count = res.reclaimedCount;
+      return res.state;
+    });
+    return count;
+  }, []);
+
+  const rescueWisp = useCallback((wispId: string): number => {
+    let total = 0;
+    setSave((prev) => {
+      const res = rescueWispInSave(prev, wispId);
+      total = res.totalRescued;
+      return res.state;
+    });
+    return total;
+  }, []);
+
   const equipCard = useCallback((cardId: GreedCardId, slotIdx: 0 | 1 | 2 | 3) => {
     setSave((prev) => equipCardInSave(prev, cardId, slotIdx));
   }, []);
@@ -293,7 +571,9 @@ export function useGreedIslandStore() {
     let allLitNow = false;
     setSave((prev) => {
       if (prev.litBraziers[idx]) return prev;
-      const nextBraziers: [boolean, boolean, boolean] = [...prev.litBraziers] as [boolean, boolean, boolean];
+      const nextBraziers: [boolean, boolean, boolean] = [
+        ...prev.litBraziers,
+      ] as [boolean, boolean, boolean];
       nextBraziers[idx] = true;
       allLitNow = nextBraziers[0] && nextBraziers[1] && nextBraziers[2];
       let nextState: GreedIslandSaveState = { ...prev, litBraziers: nextBraziers };
@@ -314,41 +594,37 @@ export function useGreedIslandStore() {
     return allLitNow;
   }, []);
 
-  const recordGlideTrialClear = useCallback((sec: number) => {
-    setSave((prev) => {
-      const best = prev.glideTrialBestSec === null ? sec : Math.min(prev.glideTrialBestSec, sec);
-      let nextState: GreedIslandSaveState = { ...prev, glideTrialBestSec: Number(best.toFixed(2)) };
-      if (!prev.claimedCaches['glide_trial_reward']) {
-        const res = grantCardToSave(nextState, 'igris_wrath');
-        nextState = {
-          ...res.state,
-          claimedCaches: { ...res.state.claimedCaches, glide_trial_reward: true },
-        };
-        const def = GREED_CARD_MAP.get('igris_wrath')!;
-        setBookToast({
-          id: Date.now() + Math.random(),
-          card: def,
-          isNew: res.isNew,
-          level: res.newLevel,
-          autoEquippedSlot: res.autoEquippedSlot,
-        });
-      }
-      return nextState;
-    });
-  }, []);
-
-  const recordCombatStat = useCallback(
-    (kind: 'kill' | 'parry' | 'dodge' | 'boss') => {
-      setSave((prev) => ({
-        ...prev,
-        totalKills: prev.totalKills + (kind === 'kill' || kind === 'boss' ? 1 : 0),
-        perfectParries: prev.perfectParries + (kind === 'parry' ? 1 : 0),
-        perfectDodges: prev.perfectDodges + (kind === 'dodge' ? 1 : 0),
-        bossDefeatedCount: prev.bossDefeatedCount + (kind === 'boss' ? 1 : 0),
-      }));
+  const recordTrialClear = useCallback(
+    (trial: 'glide' | 'combat_wave' | 'no_hit_duel', sec: number): TrialMedal => {
+      let earned: TrialMedal = 'bronze';
+      setSave((prev) => {
+        const res = recordTrialResultInSave(prev, trial, sec);
+        earned = res.medal;
+        if (res.rewardCard) {
+          setBookToast({
+            id: Date.now() + Math.random(),
+            card: res.rewardCard,
+            isNew: !prev.binder[res.rewardCard.id],
+            level: res.state.binder[res.rewardCard.id]?.level ?? 1,
+            autoEquippedSlot: null,
+          });
+        }
+        return res.state;
+      });
+      return earned;
     },
     []
   );
+
+  const recordCombatStat = useCallback((kind: 'kill' | 'parry' | 'dodge' | 'boss') => {
+    setSave((prev) => ({
+      ...prev,
+      totalKills: prev.totalKills + (kind === 'kill' || kind === 'boss' ? 1 : 0),
+      perfectParries: prev.perfectParries + (kind === 'parry' ? 1 : 0),
+      perfectDodges: prev.perfectDodges + (kind === 'dodge' ? 1 : 0),
+      bossDefeatedCount: prev.bossDefeatedCount + (kind === 'boss' ? 1 : 0),
+    }));
+  }, []);
 
   const resetProgress = useCallback(() => {
     const fresh = createInitialSaveState();
@@ -362,12 +638,16 @@ export function useGreedIslandStore() {
     bookToast,
     clearBookToast: useCallback(() => setBookToast(null), []),
     collectCard,
+    collectWildDropToPocket,
+    sealPockets,
+    dropPocketsAt,
+    reclaimLostBeacon,
+    rescueWisp,
     equipCard,
     fuseCards,
     lightBrazier,
-    recordGlideTrialClear,
+    recordTrialClear,
     recordCombatStat,
     resetProgress,
   };
 }
-

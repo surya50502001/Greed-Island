@@ -11,7 +11,8 @@ import {
 import { getPhotorealGroundHeight } from '../world/photorealWorld';
 
 /**
- * worldSecrets.ts — Handcrafted Exploration Secrets, Temple Brazier Puzzle & Sky-Ring Glide Trial
+ * worldSecrets.ts — Handcrafted Exploration Secrets, Temple Brazier Puzzle,
+ * 3 Repeatable Shrine Trials & 5 Guiding Forest Spirit Wisps
  */
 
 export interface WorldCardCacheSpec {
@@ -42,10 +43,33 @@ export interface GlideRingSpec {
   radius: number;
 }
 
+export interface CombatTrialShrineSpec {
+  id: string;
+  kind: 'combat_wave' | 'no_hit_duel';
+  name: string;
+  description: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface SpiritWispSpec {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  /** Guides player toward this nearby secret coordinate when approached! */
+  guideTargetX: number;
+  guideTargetZ: number;
+}
+
 let cachedSecrets: {
   caches: WorldCardCacheSpec[];
   braziers: TempleBrazierSpec[];
   glideRings: GlideRingSpec[];
+  trialShrines: CombatTrialShrineSpec[];
+  spiritWisps: SpiritWispSpec[];
 } | null = null;
 
 export function getIslandWorldSecrets() {
@@ -120,7 +144,81 @@ export function getIslandWorldSecrets() {
     { index: 5, x: bridge.x, y: 11.5, z: bridge.z + 8, yaw: -Math.PI * 0.35, radius: 5.0 },
   ];
 
-  cachedSecrets = { caches, braziers, glideRings };
+  // 2 Additional Repeatable Shrine Trials (Combat Wave + No-Hit Guardian Duel!)
+  const trialShrines: CombatTrialShrineSpec[] = [
+    {
+      id: 'shrine_combat_wave',
+      kind: 'combat_wave',
+      name: 'Whisperwood Combat Wave Shrine',
+      description: 'Defeat 3 ambushing forest foes against the clock (Gold ≤ 28s)!',
+      x: 10,
+      y: getPhotorealGroundHeight(10, 58),
+      z: 58,
+    },
+    {
+      id: 'shrine_no_hit_duel',
+      kind: 'no_hit_duel',
+      name: 'Temple No-Hit Guardian Duel',
+      description: 'Defeat an Ancient Stone Sentinel without taking a single hit!',
+      x: TEMPLE_CENTER.x + 8.5,
+      y: getPhotorealGroundHeight(TEMPLE_CENTER.x + 8.5, TEMPLE_CENTER.z + 9.0),
+      z: TEMPLE_CENTER.z + 9.0,
+    },
+  ];
+
+  // 5 Glowing Spirit Wisps scattered across the island guiding players to hidden cards & upgrading Campfire!
+  const rawWisps: Array<{ id: string; name: string; x: number; z: number; gx: number; gz: number }> = [
+    {
+      id: 'wisp_overlook_trail',
+      name: 'Overlook Spirit Wisp',
+      x: -12,
+      z: 24,
+      gx: WATERFALL_GROTTO_POS.x,
+      gz: WATERFALL_GROTTO_POS.z,
+    },
+    {
+      id: 'wisp_waterfall_mist',
+      name: 'Cascade Mist Wisp',
+      x: WATERFALL_POOL_CENTER.x + 12,
+      z: WATERFALL_POOL_CENTER.z + 14,
+      gx: WATERFALL_GROTTO_POS.x,
+      gz: WATERFALL_GROTTO_POS.z,
+    },
+    {
+      id: 'wisp_whisperwood_glade',
+      name: 'Whisperwood Canopy Wisp',
+      x: 56,
+      z: 42,
+      gx: 84,
+      gz: 52,
+    },
+    {
+      id: 'wisp_bridge_shore',
+      name: 'Riverbend Spirit Wisp',
+      x: bridge.x - 14,
+      z: bridge.z - 16,
+      gx: -82,
+      gz: 92,
+    },
+    {
+      id: 'wisp_temple_steps',
+      name: 'Sanctum Spire Wisp',
+      x: TEMPLE_CENTER.x - 18,
+      z: TEMPLE_CENTER.z - 14,
+      gx: TEMPLE_CENTER.x,
+      gz: TEMPLE_CENTER.z,
+    },
+  ];
+  const spiritWisps: SpiritWispSpec[] = rawWisps.map((w) => ({
+    id: w.id,
+    name: w.name,
+    x: w.x,
+    y: getPhotorealGroundHeight(w.x, w.z) + 1.55,
+    z: w.z,
+    guideTargetX: w.gx,
+    guideTargetZ: w.gz,
+  }));
+
+  cachedSecrets = { caches, braziers, glideRings, trialShrines, spiritWisps };
   return cachedSecrets;
 }
-

@@ -2372,7 +2372,7 @@ hitPropsThisAttackRef.current.clear();
               shakeIntensityRef.current,
               isFinisher ? 0.26 : isHeavyStep ? 0.14 : 0.075
             );
-            playSwordHitSound(isFinisher || isHeavyStep);
+            playSwordHitSound(isFinisher || isHeavyStep, activeStep);
             vfxRef?.current?.spawnHitImpact(
               enemy.position,
               dirX,

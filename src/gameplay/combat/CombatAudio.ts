@@ -62,18 +62,22 @@ export function playSwordSwingSound(): void {
   }
 }
 
-export function playSwordHitSound(isFinisher: boolean): void {
+export function playSwordHitSound(isFinisher: boolean, comboStep = 1): void {
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
     const now = ctx.currentTime;
+    const stepPitch = 1 + Math.max(0, Math.min(5, comboStep - 1)) * 0.13;
 
-    // Sharp metallic slash transient
+    // Sharp metallic slash transient (pitch rises smoothly across combo hits!)
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = isFinisher ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(isFinisher ? 220 : 340, now);
-    osc.frequency.exponentialRampToValueAtTime(isFinisher ? 55 : 95, now + (isFinisher ? 0.22 : 0.11));
+    osc.frequency.setValueAtTime((isFinisher ? 235 : 340) * stepPitch, now);
+    osc.frequency.exponentialRampToValueAtTime(
+      (isFinisher ? 58 : 98) * stepPitch,
+      now + (isFinisher ? 0.22 : 0.11)
+    );
 
     gain.gain.setValueAtTime(isFinisher ? 0.22 : 0.13, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + (isFinisher ? 0.24 : 0.12));

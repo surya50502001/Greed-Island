@@ -4,9 +4,18 @@ import {
   RANK_COLORS,
 } from '../../game/cardsCatalog';
 import { BookToastEvent, DerivedHunterStats, GreedIslandSaveState } from '../../game/gameStore';
-import { BossHudSnapshot } from './IslandCombatSystem';
+import { BossHudSnapshot, CombatTrialSnapshot } from './IslandCombatSystem';
 import { GlideTrialStatus, NearbyInteractPrompt } from './IslandActivities';
 import { ActiveDamageNumber } from '../HUD';
+
+export interface CompassMarker {
+  id: string;
+  icon: string;
+  color: string;
+  /** Relative signed angle in radians [-PI, +PI] from player forward heading (0 = straight ahead). */
+  relAngle: number;
+  distanceM: number;
+}
 
 interface GameHUDProps {
   hp: number;
@@ -17,6 +26,10 @@ interface GameHUDProps {
   stats: DerivedHunterStats;
   cooldowns: Partial<Record<GreedCardId, number>>;
   synergyFlags: { galePrimed: boolean; ignitePrimed: boolean };
+  counterSlashReady: boolean;
+  screenFlash: 'parry' | 'dodge' | null;
+  playerYaw: number;
+  compassMarkers: CompassMarker[];
   isFlying: boolean;
   isDead: boolean;
   aegisTimer: number;
@@ -26,6 +39,7 @@ interface GameHUDProps {
   bossHud: BossHudSnapshot | null;
   nearbyPrompt: NearbyInteractPrompt | null;
   glideTrial: GlideTrialStatus | null;
+  combatTrial: CombatTrialSnapshot | null;
   bookToast: BookToastEvent | null;
   combatPopup: { text: string; color: string; id: number } | null;
   objectiveHint: string;
@@ -38,6 +52,24 @@ interface GameHUDProps {
   onToggleReducedEffects: () => void;
 }
 
+const CARDINALS: ReadonlyArray<{ label: string; angle: number }> = [
+  { label: 'N', angle: 0 },
+  { label: 'NE', angle: Math.PI * 0.25 },
+  { label: 'E', angle: Math.PI * 0.5 },
+  { label: 'SE', angle: Math.PI * 0.75 },
+  { label: 'S', angle: Math.PI },
+  { label: 'SW', angle: -Math.PI * 0.75 },
+  { label: 'W', angle: -Math.PI * 0.5 },
+  { label: 'NW', angle: -Math.PI * 0.25 },
+];
+
+function wrapAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 export function GameHUD({
   hp,
   maxHp,
@@ -47,6 +79,10 @@ export function GameHUD({
   stats,
   cooldowns,
   synergyFlags,
+  counterSlashReady,
+  screenFlash,
+  playerYaw,
+  compassMarkers,
   isFlying,
   isDead,
   aegisTimer,
@@ -56,6 +92,7 @@ export function GameHUD({
   bossHud,
   nearbyPrompt,
   glideTrial,
+  combatTrial,
   bookToast,
   combatPopup,
   objectiveHint,
@@ -70,6 +107,7 @@ export function GameHUD({
   const hpPct = Math.max(0, Math.min(100, (hp / Math.max(1, maxHp)) * 100));
   const nenPct = Math.max(0, Math.min(100, nen));
   const ultReady = nen >= 100;
+  const unsealedCount = save.unsealedPocketCards.length;
 
   return (
     <div
@@ -83,14 +121,30 @@ export function GameHUD({
         zIndex: 20,
       }}
     >
-      {/* Floating Damage Numbers */}
+      {/* Cinematic Slow-Motion Cyan Vignette / Perfect Parry Gold Edge Flash */}
+      {screenFlash && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            background:
+              screenFlash === 'dodge'
+                ? 'radial-gradient(circle at center, transparent 48%, rgba(56, 189, 248, 0.34) 100%)'
+                : 'radial-gradient(circle at center, transparent 52%, rgba(253, 224, 71, 0.38) 100%)',
+            transition: 'opacity 140ms ease',
+          }}
+        />
+      )}
+
+      {/* Floating Damage Numbers (unified 0..100% viewport coordinates!) */}
       {damageNumbers.map((d) => (
         <div
           key={d.id}
           style={{
             position: 'fixed',
-            left: d.x,
-            top: d.y,
+            left: `${d.x}%`,
+            top: `${d.y}%`,
             transform: 'translate(-50%, -50%)',
             fontWeight: 900,
             fontSize: d.isFinisher ? 26 : 18,
@@ -104,31 +158,146 @@ export function GameHUD({
         </div>
       ))}
 
-      {/* Top-Center Exploration Compass & Objective Bar */}
+      {/* Top-Left Unsealed Free Pockets Extraction Tension / Lost Beacon Pill */}
+      {(unsealedCount > 0 || save.lostPocketBeacon) && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 14,
+            left: 16,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+          }}
+        >
+          {unsealedCount > 0 && (
+            <div
+              style={{
+                background: 'rgba(15, 23, 42, 0.86)',
+                backdropFilter: 'blur(8px)',
+                border: '1.5px solid #f59e0b',
+                borderRadius: 10,
+                padding: '7px 12px',
+                fontSize: 11.5,
+                fontWeight: 800,
+                color: '#fde68a',
+                boxShadow: '0 0 18px rgba(245, 158, 11, 0.32)',
+              }}
+            >
+              🃏 {unsealedCount} UNSEALED POCKET CARD{unsealedCount > 1 ? 'S' : ''} · Return to 🔥 Campfire to Seal!
+            </div>
+          )}
+          {save.lostPocketBeacon && (
+            <div
+              style={{
+                background: 'rgba(69, 10, 10, 0.84)',
+                border: '1px solid #f87171',
+                borderRadius: 10,
+                padding: '6px 12px',
+                fontSize: 11,
+                fontWeight: 800,
+                color: '#fecaca',
+              }}
+            >
+              💎 {save.lostPocketBeacon.cards.length} Dropped Card(s) — Follow Golden Beacon to Reclaim!
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top-Center Diegetic Directional Compass Ribbon + Objective Bar */}
       <div
         style={{
           position: 'absolute',
-          top: 14,
+          top: 12,
           left: '50%',
           transform: 'translateX(-50%)',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          gap: 8,
+          gap: 6,
         }}
       >
+        {/* Horizontal Compass Tape */}
         <div
           style={{
+            position: 'relative',
+            width: 'min(360px, 68vw)',
+            height: 26,
             background: 'rgba(10, 15, 24, 0.72)',
             backdropFilter: 'blur(10px)',
             border: '1px solid rgba(148, 163, 184, 0.25)',
             borderRadius: 999,
-            padding: '6px 18px',
-            fontSize: 12,
+            overflow: 'hidden',
+            boxShadow: '0 4px 16px rgba(0,0,0,0.35)',
+          }}
+        >
+          {/* Center Heading Tick */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: '50%',
+              width: 1.5,
+              background: 'rgba(251, 191, 36, 0.65)',
+              transform: 'translateX(-50%)',
+            }}
+          />
+          {CARDINALS.map((c) => {
+            const rel = wrapAngle(c.angle - playerYaw);
+            if (Math.abs(rel) > Math.PI * 0.58) return null;
+            const pct = 50 + (rel / (Math.PI * 0.58)) * 46;
+            return (
+              <span
+                key={c.label}
+                style={{
+                  position: 'absolute',
+                  left: `${pct}%`,
+                  top: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  fontSize: c.label.length === 1 ? 10.5 : 9,
+                  fontWeight: c.label.length === 1 ? 900 : 700,
+                  color: c.label === 'N' ? '#fbbf24' : 'rgba(203, 213, 225, 0.65)',
+                }}
+              >
+                {c.label}
+              </span>
+            );
+          })}
+          {compassMarkers.map((m) => {
+            const clamped = Math.max(-Math.PI * 0.55, Math.min(Math.PI * 0.55, m.relAngle));
+            const pct = 50 + (clamped / (Math.PI * 0.58)) * 46;
+            return (
+              <span
+                key={m.id}
+                style={{
+                  position: 'absolute',
+                  left: `${pct}%`,
+                  top: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  fontSize: 13,
+                  color: m.color,
+                  textShadow: `0 0 8px ${m.color}`,
+                }}
+              >
+                {m.icon}
+              </span>
+            );
+          })}
+        </div>
+
+        <div
+          style={{
+            background: 'rgba(10, 15, 24, 0.68)',
+            backdropFilter: 'blur(8px)',
+            border: '1px solid rgba(148, 163, 184, 0.2)',
+            borderRadius: 999,
+            padding: '4px 15px',
+            fontSize: 11.5,
             fontWeight: 700,
-            letterSpacing: 0.4,
+            letterSpacing: 0.35,
             color: '#e2e8f0',
-            boxShadow: '0 4px 18px rgba(0,0,0,0.35)',
           }}
         >
           🧭 {objectiveHint}
@@ -138,7 +307,7 @@ export function GameHUD({
         {glideTrial && (
           <div
             style={{
-              background: 'rgba(15, 23, 42, 0.85)',
+              background: 'rgba(15, 23, 42, 0.88)',
               border: '1px solid #38bdf8',
               borderRadius: 12,
               padding: '6px 16px',
@@ -153,14 +322,34 @@ export function GameHUD({
           </div>
         )}
 
-        {/* Spiritheart Guardian Boss Health & Stagger Bar */}
+        {/* Active Combat Wave / No-Hit Duel Trial Banner */}
+        {combatTrial && (
+          <div
+            style={{
+              background: 'rgba(15, 23, 42, 0.9)',
+              border: `1.5px solid ${combatTrial.kind === 'no_hit_duel' ? '#c084fc' : '#fb923c'}`,
+              borderRadius: 12,
+              padding: '6px 16px',
+              fontSize: 13,
+              fontWeight: 800,
+              color: combatTrial.kind === 'no_hit_duel' ? '#e9d5ff' : '#fed7aa',
+              boxShadow: '0 0 18px rgba(251, 146, 60, 0.35)',
+            }}
+          >
+            {combatTrial.kind === 'no_hit_duel'
+              ? `🛡️ NO-HIT GUARDIAN DUEL · DO NOT GET HIT · ${combatTrial.elapsedSec.toFixed(1)}s`
+              : `⚔️ COMBAT WAVE TRIAL · ${combatTrial.totalEnemies - combatTrial.remainingEnemies}/${combatTrial.totalEnemies} DEFEATED · ${combatTrial.elapsedSec.toFixed(1)}s`}
+          </div>
+        )}
+
+        {/* Spiritheart Guardian Boss Health, Crystal Shield & Stagger Bar */}
         {bossHud && (
           <div
             style={{
               width: 'min(520px, 84vw)',
-              background: 'rgba(9, 13, 22, 0.84)',
+              background: 'rgba(9, 13, 22, 0.86)',
               backdropFilter: 'blur(10px)',
-              border: '1px solid rgba(94, 234, 212, 0.45)',
+              border: `1.5px solid ${bossHud.phase === 2 ? 'rgba(244, 63, 94, 0.65)' : 'rgba(94, 234, 212, 0.45)'}`,
               borderRadius: 12,
               padding: '10px 14px',
               boxShadow: '0 8px 28px rgba(0,0,0,0.55)',
@@ -175,12 +364,14 @@ export function GameHUD({
                 letterSpacing: 1.2,
                 textTransform: 'uppercase',
                 marginBottom: 5,
-                color: '#5eead4',
+                color: bossHud.phase === 2 ? '#fda4af' : '#5eead4',
               }}
             >
               <span>✦ {bossHud.name} ✦</span>
               <span>
-                {bossHud.staggered
+                {bossHud.crystalShield > 0
+                  ? `💎 CRYSTAL SHIELD ${bossHud.crystalShield}`
+                  : bossHud.staggered
                   ? '★ STAGGERED 2× DMG'
                   : bossHud.elementalMark === 'gale'
                   ? '🌀 GALE PRIMED'
@@ -201,11 +392,33 @@ export function GameHUD({
                 style={{
                   width: `${Math.max(0, (bossHud.hp / bossHud.maxHp) * 100)}%`,
                   height: '100%',
-                  background: 'linear-gradient(90deg, #0d9488, #2dd4bf, #99f6e4)',
+                  background:
+                    bossHud.phase === 2
+                      ? 'linear-gradient(90deg, #e11d48, #fb7185, #fde047)'
+                      : 'linear-gradient(90deg, #0d9488, #2dd4bf, #99f6e4)',
                   transition: 'width 120ms ease',
                 }}
               />
             </div>
+            {bossHud.crystalShield > 0 && (
+              <div
+                style={{
+                  height: 5,
+                  marginTop: 4,
+                  borderRadius: 4,
+                  background: 'rgba(30, 41, 59, 0.9)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.min(100, (bossHud.crystalShield / Math.max(1, bossHud.maxCrystalShield)) * 100)}%`,
+                    height: '100%',
+                    background: 'linear-gradient(90deg, #22d3ee, #a5f3fc)',
+                  }}
+                />
+              </div>
+            )}
             <div
               style={{
                 height: 4,
@@ -229,7 +442,7 @@ export function GameHUD({
         )}
       </div>
 
-      {/* Top-Right Quick Binder & FX Toggle */}
+      {/* Top-Right Quick Binder, Wisps Counter & FX Toggle */}
       <div
         style={{
           position: 'absolute',
@@ -238,8 +451,23 @@ export function GameHUD({
           display: 'flex',
           gap: 8,
           pointerEvents: 'auto',
+          alignItems: 'center',
         }}
       >
+        <div
+          title="Forest Spirit Wisps Rescued (Each upgrades Campfire Max HP & Nen Gain!)"
+          style={{
+            background: 'rgba(15, 23, 42, 0.78)',
+            border: '1px solid rgba(94, 234, 212, 0.4)',
+            color: '#99f6e4',
+            borderRadius: 10,
+            padding: '7px 10px',
+            fontWeight: 800,
+            fontSize: 11.5,
+          }}
+        >
+          ✧ {stats.wispsRescued}/5
+        </div>
         <button
           onClick={onOpenBinder}
           style={{
@@ -305,7 +533,7 @@ export function GameHUD({
             position: 'absolute',
             top: 84,
             right: 20,
-            width: 280,
+            width: 288,
             background: 'linear-gradient(135deg, rgba(15,23,42,0.95), rgba(30,41,59,0.94))',
             border: `2px solid ${RANK_COLORS[bookToast.card.rank]}`,
             borderRadius: 14,
@@ -324,7 +552,11 @@ export function GameHUD({
               color: RANK_COLORS[bookToast.card.rank],
             }}
           >
-            <span>✦ BOOK! {bookToast.isNew ? 'NEW CARD' : `RANK UP Lv.${bookToast.level}`}</span>
+            <span>
+              {bookToast.unsealedNotice
+                ? '🃏 FREE POCKET DROP!'
+                : `✦ BOOK! ${bookToast.isNew ? 'NEW CARD' : `RANK UP Lv.${bookToast.level}`}`}
+            </span>
             <span>
               #{String(bookToast.card.slotNumber).padStart(3, '0')} · {bookToast.card.rank}
             </span>
@@ -335,6 +567,11 @@ export function GameHUD({
           <div style={{ fontSize: 11.5, color: '#cbd5e1', marginTop: 4, lineHeight: 1.35 }}>
             {bookToast.card.shortEffect}
           </div>
+          {bookToast.unsealedNotice && (
+            <div style={{ fontSize: 11, fontWeight: 800, color: '#fbbf24', marginTop: 6 }}>
+              🔥 Unsealed! Rest at Campfire [E] to Seal into Binder!
+            </div>
+          )}
           {bookToast.autoEquippedSlot !== null && (
             <div style={{ fontSize: 11, fontWeight: 800, color: '#34d399', marginTop: 6 }}>
               ✓ Auto-equipped to Deck Slot [{bookToast.autoEquippedSlot + 1}]!
@@ -343,12 +580,12 @@ export function GameHUD({
         </div>
       )}
 
-      {/* Contextual Interact Prompt ([E] Campfire / Brazier) */}
+      {/* Contextual Interact Prompt ([E] Campfire / Brazier / Trial Shrine) */}
       {nearbyPrompt && !isDead && (
         <div
           style={{
             position: 'absolute',
-            bottom: 132,
+            bottom: 142,
             left: '50%',
             transform: 'translateX(-50%)',
             pointerEvents: 'auto',
@@ -357,15 +594,15 @@ export function GameHUD({
           <button
             onClick={onTriggerInteract}
             style={{
-              background: 'rgba(15, 23, 42, 0.9)',
-              border: '1px solid #fbbf24',
+              background: 'rgba(15, 23, 42, 0.92)',
+              border: '1.5px solid #fbbf24',
               color: '#fef08a',
               borderRadius: 10,
               padding: '9px 18px',
               fontWeight: 800,
               fontSize: 13,
               cursor: 'pointer',
-              boxShadow: '0 4px 20px rgba(251, 191, 36, 0.25)',
+              boxShadow: '0 4px 20px rgba(251, 191, 36, 0.28)',
             }}
           >
             ✦ {nearbyPrompt.label}
@@ -387,16 +624,15 @@ export function GameHUD({
           padding: '11px 14px',
         }}
       >
-        {/* Active Buff Chips */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 7 }}>
           {isFlying && <BuffChip label="🪽 FLIGHT" color="#2dd4bf" />}
+          {counterSlashReady && <BuffChip label="⚡ COUNTER-SLASH!" color="#38bdf8" />}
           {aegisTimer > 0 && <BuffChip label={`🛡️ PARRY+ ${Math.ceil(aegisTimer)}s`} color="#60a5fa" />}
           {spiritSightTimer > 0 && <BuffChip label={`👁️ SIGHT ${Math.ceil(spiritSightTimer)}s`} color="#fde047" />}
           {gamblersDiceTimer > 0 && <BuffChip label={`🎲 GREED 2× ${Math.ceil(gamblersDiceTimer)}s`} color="#f59e0b" />}
           {shadowOverdriveTimer > 0 && <BuffChip label={`👑 OVERDRIVE ${Math.ceil(shadowOverdriveTimer)}s`} color="#c084fc" />}
         </div>
 
-        {/* HP Bar */}
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 800 }}>
           <span style={{ color: '#f87171' }}>HP</span>
           <span>
@@ -424,7 +660,6 @@ export function GameHUD({
           />
         </div>
 
-        {/* Earned Nen Gauge */}
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 800 }}>
           <span style={{ color: ultReady ? '#fde047' : '#38bdf8' }}>
             {ultReady ? '⚡ NEN MAX — ULT READY!' : 'NEN AURA'}
@@ -467,6 +702,24 @@ export function GameHUD({
           gap: 7,
         }}
       >
+        {counterSlashReady && !isDead && (
+          <div
+            style={{
+              background: 'rgba(2, 132, 199, 0.92)',
+              border: '1px solid #7dd3fc',
+              color: '#f0f9ff',
+              borderRadius: 999,
+              padding: '3px 14px',
+              fontSize: 11,
+              fontWeight: 900,
+              letterSpacing: 0.7,
+              boxShadow: '0 0 16px rgba(56, 189, 248, 0.65)',
+            }}
+          >
+            ⚡ COUNTER-SLASH PRIMED — CLICK LMB TO BLINK-CRIT!
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 10, pointerEvents: 'auto' }}>
           {([0, 1, 2, 3] as const).map((slotIdx) => {
             const cardId = save.activeDeck[slotIdx];
@@ -620,8 +873,10 @@ export function GameHUD({
           <div style={{ fontSize: 34, fontWeight: 900, color: '#f87171', letterSpacing: 2 }}>
             HUNTER FALLEN
           </div>
-          <div style={{ fontSize: 14, color: '#cbd5e1' }}>
-            Your Binder cards are safe. Recover at the Hunter Campfire!
+          <div style={{ fontSize: 14, color: '#cbd5e1', textAlign: 'center', maxWidth: 420 }}>
+            {save.lostPocketBeacon
+              ? `Your Binder is safe! ${save.lostPocketBeacon.cards.length} Unsealed Pocket Card(s) await at your Golden Recovery Beacon.`
+              : 'Your Binder cards are safe. Recover at the Hunter Campfire!'}
           </div>
           <button
             onClick={onRevive}

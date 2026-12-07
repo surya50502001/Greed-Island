@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CARD_FUSION_RECIPES,
   GREED_CARDS_CATALOG,
@@ -30,6 +30,12 @@ export function CardBinderModal({
   const [tab, setTab] = useState<'binder' | 'fusion'>(initialTab);
   const [selectedSlot, setSelectedSlot] = useState<0 | 1 | 2 | 3>(0);
   const [fusionMsg, setFusionMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   if (!isOpen) return null;
 
@@ -320,13 +326,35 @@ export function CardBinderModal({
                 <StatRow label="Stagger Break Power" value={`${Math.round(stats.staggerMult * 100)}%`} />
                 <StatRow label="Move Speed" value={`${Math.round(stats.moveSpeedMult * 100)}%`} />
                 <hr style={{ borderColor: 'rgba(148,163,184,0.2)', width: '100%' }} />
+                <StatRow label="Spirit Wisps Rescued (Camp Buff)" value={`${stats.wispsRescued} / 5`} />
+                <StatRow label="Unsealed Free Pocket Cards" value={`${save.unsealedPocketCards.length}`} />
                 <StatRow label="Temple Braziers Awakened" value={`${save.litBraziers.filter(Boolean).length} / 3`} />
                 <StatRow label="Perfect Parries" value={`${save.perfectParries}`} />
                 <StatRow label="Perfect Dodges" value={`${save.perfectDodges}`} />
                 <StatRow label="Spiritheart Boss Defeats" value={`${save.bossDefeatedCount}`} />
                 <StatRow
                   label="Sky-Ring Glide Best"
-                  value={save.glideTrialBestSec !== null ? `${save.glideTrialBestSec}s` : 'Not Cleared'}
+                  value={
+                    save.glideTrialBestSec !== null
+                      ? `${save.glideTrialBestSec}s (${(save.trialMedals.glide ?? 'bronze').toUpperCase()})`
+                      : 'Not Cleared'
+                  }
+                />
+                <StatRow
+                  label="Combat Wave Trial Best"
+                  value={
+                    save.combatTrialBestSec !== null
+                      ? `${save.combatTrialBestSec}s (${(save.trialMedals.combat_wave ?? 'bronze').toUpperCase()})`
+                      : 'Not Cleared'
+                  }
+                />
+                <StatRow
+                  label="No-Hit Guardian Duel Best"
+                  value={
+                    save.duelTrialBestSec !== null
+                      ? `${save.duelTrialBestSec}s (${(save.trialMedals.no_hit_duel ?? 'bronze').toUpperCase()})`
+                      : 'Not Cleared'
+                  }
                 />
               </div>
             </div>
